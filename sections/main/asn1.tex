@@ -1,0 +1,906 @@
+\clearpage
+\section{ASN.1}
+
+\subsection{What is ASN.1?}
+\acrfull{asn1} is an ISO/ITU-T joint standard 
+(X.680–X.699 series) established in the 1980s that defines a formal, 
+language-agnostic data description notation. ASN.1 separates the 
+\emph{abstract syntax} (the conceptual model and data schema) from the 
+\emph{transfer syntax} (the concrete binary or text encoding format 
+used on the wire). This decoupled design ensures that applications 
+running on heterogeneous hardware 
+architectures (e.g., big-endian vs. little-endian,
+32-bit vs. 64-bit systems) can exchange complex data structures 
+deterministically.
+
+\subsection{Where is it used?}
+ASN.1 is ubiquitous in mission-critical, high-assurance distributed 
+systems:
+\begin{itemize}
+    \item \textbf{Public Key Infrastructure (PKI):} X.509 Public Key Certificates, Certificate Revocation Lists (CRLs), PKCS\#10 Certification Requests, and PKCS\#12 KeyStores.
+    \item \textbf{Cryptographic Messaging:} Cryptographic Message Syntax (CMS), PKCS\#7, S/MIME, and Time-Stamp Protocol (TSP).
+    \item \textbf{Identity and Directory Services:} LDAP (Lightweight Directory Access Protocol) and X.500 directories.
+    \item \textbf{Telecommunications \& Networking:} 4G/5G Radio Access Networks (RAN), LTE Radio Resource Control (RRC), Cellular roaming (MAP/CAP), and SNMP (Simple Network Management Protocol).
+    \item \textbf{Transportation \& Embedded Systems:} Vehicle-to-Everything (V2X) communications and Aviation Telecommunication Networks (ATN).
+\end{itemize}
+
+\subsection{Why that is important for Cryptography}
+In cryptographic protocols, data structures must possess an unambiguous, 
+deterministic binary representation. When a digital signature or Message 
+Authentication Code (MAC) is calculated over a data structure, both the 
+signer and the verifier must evaluate \emph{exact byte-for-byte matches}. 
+
+Without a formal data notation and canonical encoding rules (such as DER), 
+minor differences in field ordering, whitespace, default field inclusion, 
+or integer padding would alter the calculated cryptographic hash, 
+resulting in signature verification failures. ASN.1 provides the 
+structural rigor required to guaranty bit-exact serializations across 
+disparate computer architectures.
+
+\subsection{Define Data}
+
+\subsubsection{Basic Syntax}
+ASN.1 syntax uses structural assignments (`::=`), type definitions, and specific capitalization rules:
+\begin{itemize}
+    \item \textbf{Type Names:} Must begin with an uppercase letter (e.g., 
+    \texttt{UserProfile}, \texttt{CertificateSerialNumber}).
+    \item \textbf{Identifier/Field Names:} Must begin with a lowercase letter (e.g., 
+    \texttt{userName}, \texttt{dateOfBirth}).
+    \item \textbf{Assignments:} The operator \texttt{::=} binds a type or value to an 
+    identifier.
+\end{itemize}
+
+\subsubsection{Basic Organization}
+
+ASN.1 specifications are organized into self-contained modules.
+A module defines a scope for types and values, governed by an optional Object Identifier (OID):
+
+\begin{listing}[H]
+\caption{ASN.1 Module Organization}
+\label{lst:asn1-module}
+\begin{minted}{text}
+MyModule { iso(1) identified-organization(3) dod(6) internet(1) security(5) myModule(99) }
+DEFINITIONS EXPLICIT TAGS ::=
+BEGIN
+
+EXPORTS UserProfile, CustomStatus;
+
+-- Module Body Definitions --
+
+END
+\end{minted}
+\end{listing}
+
+\subsubsection{Comments}
+ASN.1 supports two comment forms:
+\begin{itemize}
+    \item \textbf{Single-line Comments:} Initiated by \texttt{--} and terminated by another \texttt{--} or the end of the line.
+    \item \textbf{Block Comments:} Enclosed between \texttt{/*} and \texttt{*/}. Block comments can be nested.
+\end{itemize}
+
+\subsubsection{Object Identifiers (OIDs)}
+An Object Identifier is a dot-delimited sequence of integers representing a node in a global hierarchical registration tree managed jointly by ITU-T and ISO:
+\begin{itemize}
+    \item \texttt{0}: ITU-T
+    \item \texttt{1}: ISO
+    \item \texttt{2}: Joint ISO/ITU-T
+\end{itemize}
+For example, the OID \texttt{2.16.840.1.101.3.4.2.1} resolves to NIST's SHA-256 algorithm registration.
+
+\subsubsection{Explicit vs. Implicit Tagging}
+Tagging resolves ambiguities when encoding optional or 
+context-specific fields within structured containers:
+\begin{itemize}
+    \item \textbf{EXPLICIT Tagging:} Encapsulates the primitive 
+    within a new outer context-specific tag envelope. It preserves 
+    the underlying type's primitive tag byte inside.
+    \item \textbf{IMPLICIT Tagging:} Overwrites the underlying 
+    type's original tag byte with a new context-specific tag byte, 
+    saving space.
+    \item \textbf{The CHOICE Rule:} Fields of type 
+    \texttt{CHOICE} \textbf{must always be tagged EXPLICITLY}, 
+    regardless of module defaults, to preserve the tag identifying 
+    the selected variant.
+\end{itemize}
+
+Standard RFC modules demonstrate this tagging organization: \texttt{PKIX1Explicit88} defaults to explicit tagging for unambiguous
+parsing, while \texttt{PKIX1Implicit88} utilizes implicit tagging to 
+minimize bandwidth.
+
+\subsubsection{Imports}
+The \texttt{IMPORTS} clause allows an ASN.1 module to incorporate 
+types, values, or Object Identifiers defined in external modules. 
+This promotes modularity and prevents redundant schema definitions. 
+
+When importing entities, the destination module must specify both 
+the names of the required types/values and the exact module 
+name (and optional Object Identifier) from which they originate:
+
+\begin{listing}[H]
+\caption{ASN.1 IMPORTS Clause Example}
+\label{lst:asn1-imports}
+\begin{minted}{text}
+IMPORTS 
+    AlgorithmIdentifier, Certificate, Name 
+    FROM PKIX1Explicit88 { iso(1) identified-organization(3) dod(6) 
+                          internet(1) security(5) mechanisms(5) pkix(7) 
+                          id-mod(0) id-pkix1-explicit(18) };
+\end{minted}
+\end{listing}
+
+If a module contains an \texttt{IMPORTS} section with no listed 
+entities (e.g., \texttt{IMPORTS ;}), it explicitly declares that 
+it depends on no external ASN.1 definitions.
+
+\subsubsection{Exports}
+The \texttt{EXPORTS} clause specifies which local types, values, 
+or Object Identifiers defined within the current module are made 
+visible and available for other modules to import.
+
+\begin{itemize}
+    \item \textbf{Explicit Export List:} Defines a specific, comma-separated list of exported identifiers:
+\begin{listing}[H]
+\caption{Explicit EXPORTS Clause Example}
+\label{lst:asn1-exports-explicit}
+\begin{minted}{text}
+EXPORTS UserProfile, UserProfileMetadata, id-userProfile-OID;
+\end{minted}
+\end{listing}
+
+    \item \textbf{Export All (Omitted Clause):} If the \texttt{EXPORTS} 
+    clause is omitted entirely from the module header, ASN.1 defaults 
+    to exporting \emph{all} types and values defined within that module.
+    
+    \item \textbf{Export Nothing:} If the header specifies 
+    \texttt{EXPORTS ;} (an empty export statement), the module 
+    prevents any of its internal definitions from being imported by 
+    external modules:
+\begin{listing}[H]
+\caption{Export Nothing Statement Example}
+\label{lst:asn1-exports-none}
+\begin{minted}{text}
+EXPORTS ; -- Prevents external modules from importing any definitions
+\end{minted}
+\end{listing}
+\end{itemize}
+
+\subsubsection{Basic Types}
+ASN.1 provides foundational primitive types:
+\begin{itemize}
+    \item \texttt{BOOLEAN}: Evaluates to \texttt{TRUE} or \texttt{FALSE}.
+    \item \texttt{INTEGER}: Arbitrary-precision signed 
+    integer (two's-complement).
+    \item \texttt{NULL}: Represents an explicit null 
+    value (distinct from an absent field).
+    \item \texttt{OBJECT IDENTIFIER}: Hierarchical path 
+    notation for registered entities.
+    \item \texttt{Date}, \texttt{Time-of-Day}, 
+    \texttt{Date-Time}: Modern ISO 8601-compliant primitive 
+    types (X.680 Annex F).
+    \item \texttt{UTCTime}: Two-digit year timestamp 
+    (\texttt{YYMMDDhhmmssZ}).
+    \item \texttt{GeneralizedTime}: Full four-digit year timestamp 
+    with optional fractional seconds (\texttt{YYYYMMDDhhmmss.sZ}).
+\end{itemize}
+
+\subsubsection{Restricted Types}
+Types can be restricted using subtyping constraints:
+\begin{itemize}
+    \item \textbf{Range Constraints:} \texttt{INTEGER (1..120)} 
+    limits integer bounds.
+    \item \textbf{Value Set Constraints:} 
+    \texttt{INTEGER (1 | 2 | 4 | 8)} restricts acceptable values.
+    \item \textbf{ENUMERATED Values:} A discrete set of named 
+    integer constants:
+\begin{listing}[H]
+\caption{Enumerated Type Example}
+\begin{minted}{text}
+UserRole ::= ENUMERATED { admin(0), operator(1), auditor(2) }
+\end{minted}
+\end{listing}
+    \item \textbf{Default Values:} Fields assigned a default 
+    value via the \texttt{DEFAULT} keyword. In canonical 
+    encoding (DER), fields matching their default values are omitted
+    from serialization.
+\end{itemize}
+
+\subsubsection{String Types}
+ASN.1 defines specialized string types suited for distinct character sets:
+\begin{itemize}
+    \item \texttt{BIT STRING}: An arbitrary sequence of bits, prefixed
+    by an indicator of trailing unused pad bits.
+    \item \texttt{OCTET STRING}: Unstructured byte arrays.
+    \item \texttt{IA5String}: International Alphabet 5 (ASCII, 0–127).
+    \item \texttt{UTF8String}: Universal Transformation Format 
+    8-bit characters.
+    \item \texttt{VisibleString}: Printable ASCII characters 
+    excluding control codes.
+    \item \textbf{Other Strings:} \texttt{PrintableString}, \texttt{BMPString} (Unicode UCS-2), \texttt{NumericString}, \texttt{UniversalString} (UCS-4), \texttt{TeletexString} (T.61), and \texttt{VideotexString}.
+\end{itemize}
+
+\subsubsection{Structured Types}
+Structured types act as containers:
+\begin{itemize}
+    \item \texttt{SEQUENCE}: An \textbf{ordered} collection of named 
+    fields of distinct types.
+    \item \texttt{SEQUENCE OF}: An ordered array of zero or more 
+    items of a single uniform type.
+    \item \texttt{SET}: An \textbf{unordered} collection of fields.
+    \item \texttt{SET OF}: An unordered collection of items of a
+    single type.
+    \item \texttt{CHOICE}: A union type permitting exactly one 
+    type from a listed set.
+    \item \texttt{OPTIONAL}: Modifier indicating a field may be 
+    omitted from the structure.
+\end{itemize}
+
+\begin{listing}[H]
+\caption{Sequency Structured Type Example}
+\begin{minted}{text}
+SimpleStructure ::= SEQUENCE {
+  version INTEGER DEFAULT 0,
+  created GeneralizedTime,
+  data OCTET STRING
+  comment [0] UTF8String OPTIONAL
+}
+\end{minted}
+\end{listing}
+
+\subsubsection{Advanced Types}
+Advanced ASN.1 features include:
+\begin{itemize}
+    \item \textbf{Information Object Classes (X.681):} Schema 
+    templates used to define extensible frameworks (analogous to 
+    interfaces or generic classes in OOP).
+    \item \textbf{Parameterization (X.683):} Enables types to be 
+    parameterized by values, types, or object sets.
+    \item \textbf{ANY / ANY DEFINED BY:} Legacy constructs (now 
+    superseded by Information Object Classes) used to encapsulate 
+    arbitrary structures identified by an accompanying OID.
+\end{itemize}
+
+\subsection{Send Data}
+
+Once an abstract ASN.1 data structure is populated, it is serialized 
+using a concrete encoding rule set.
+
+\subsubsection{Basic Encoding Rules (BER)}
+\acrfull{ber} uses the \textbf{Tag-Length-Value (TLV)} format:
+\begin{itemize}
+    \item \textbf{Tag:} Identifies the class (Universal, Application, 
+    Context-Specific, Private), primitive/constructed flag, and tag 
+    number.
+    \item \textbf{Length:} Encoded in short form (1 byte for $< 128$) 
+    or long form (multiple bytes). Supports indefinite-length encoding
+    (\texttt{0x80}) terminated by two \texttt{0x00} end-of-contents
+    bytes.
+    \item \textbf{Value:} The payload.
+\end{itemize}
+\textbf{DER (Distinguished Encoding Rules)} is a strict, deterministic
+subset of \acrshort{ber} mandatory for digital signatures. 
+\acrfull{der} requires 
+definite-length encoding, exact minimum length bytes, sorted 
+\texttt{SET} elements, and omission of \texttt{DEFAULT} fields.
+
+\begin{figure}[H]
+\centering
+\caption{BER encoding of the example value: each element is a Tag--Length--Value triplet.}
+\label{fig:asn1-ber}
+\adjustbox{max width=\linewidth}{%
+\begin{tikzpicture}
+\berbyte{0}{30}{tcol}\berbyte{1}{0A}{lcol}
+\berbyte{2}{02}{tcol}\berbyte{3}{01}{lcol}\berbyte{4}{05}{vcol}
+\berbyte{5}{01}{tcol}\berbyte{6}{01}{lcol}\berbyte{7}{FF}{vcol}
+\berbyte{8}{16}{tcol}\berbyte{9}{02}{lcol}\berbyte{10}{48}{vcol}\berbyte{11}{69}{vcol}
+\node[above=2pt of b0,font=\footnotesize] {Tag};
+\node[above=2pt of b1,font=\footnotesize] {Len};
+\draw[decorate,decoration={brace,amplitude=4pt}] ([yshift=0.95cm]b2.west) -- ([yshift=0.95cm]b11.east)
+  node[midway,above=6pt,font=\small] {Value of SEQUENCE: 10 bytes (\texttt{0A})};
+\node[above=1.15cm of b0.north,font=\small\bfseries,xshift=0.5cm] {SEQUENCE};
+\draw[decorate,decoration={brace,mirror,amplitude=4pt}] ([yshift=-0.1cm]b2.south west) -- ([yshift=-0.1cm]b4.south east)
+  node[midway,below=6pt,align=center,font=\small] {INTEGER\\\texttt{id} = 5};
+\draw[decorate,decoration={brace,mirror,amplitude=4pt}] ([yshift=-0.1cm]b5.south west) -- ([yshift=-0.1cm]b7.south east)
+  node[midway,below=6pt,align=center,font=\small] {BOOLEAN\\\texttt{flag} = TRUE};
+\draw[decorate,decoration={brace,mirror,amplitude=4pt}] ([yshift=-0.1cm]b8.south west) -- ([yshift=-0.1cm]b11.south east)
+  node[midway,below=6pt,align=center,font=\small] {IA5String\\\texttt{name} = ``Hi''};
+\begin{scope}[shift={(0,-3.1)},font=\small]
+\node[draw,fill=tcol,minimum size=0.3cm,inner sep=0] at (0,0) {};\node[anchor=west] at (0.25,0) {Tag (T)};
+\node[draw,fill=lcol,minimum size=0.3cm,inner sep=0] at (2.5,0) {};\node[anchor=west] at (2.75,0) {Length (L)};
+\node[draw,fill=vcol,minimum size=0.3cm,inner sep=0] at (5.5,0) {};\node[anchor=west] at (5.75,0) {Value (V)};
+\node[anchor=west] at (8,0) {Total: 12 bytes};
+\end{scope}
+\end{tikzpicture}
+}
+\end{figure}
+
+\subsubsection{Packed Encoding Rules (PER)}
+\acrfull{per} (X.691) eliminates tag and length bytes wherever the schema 
+already defines them.
+\begin{itemize}
+    \item \textbf{Aligned PER (APER):} Pads fields to byte boundaries.
+    \item \textbf{Unaligned PER (UPER):} Packs bits continuously 
+    without byte padding.
+\end{itemize}
+\textit{Decoding Process:} The receiver must possess the exact 
+compile-time schema. Reading consists of unpacking raw bit-fields 
+based on schema-defined ranges and constraints.
+
+\begin{figure}[H]
+\centering
+\caption{PER encoding of the example value, unaligned (UPER) and aligned (APER).}
+\label{fig:asn1-per}
+\adjustbox{max width=\linewidth}{%
+\begin{tikzpicture}
+\node[anchor=east,font=\bfseries] at (-0.5,0) {UPER};
+\bitfield{0}{0}{0,0,0,0,0,1,0,1}{idc}
+\bitfield{0}{8}{1}{flc}
+\bitfield{0}{9}{0,0,1}{lnc}
+\bitfield{0}{12}{1,0,0,1,0,0,0}{chc}
+\bitfield{0}{19}{1,1,0,1,0,0,1}{chc}
+\bitfield{0}{26}{0,0,0,0,0,0}{pdc}
+\hexrow{0}{05}{99}{1A}{40}
+\fbrace{0}{0}{7}{\texttt{id}\\8 bits (0..255)}
+\fbrace{0}{8}{8}{\texttt{flag}\\1 bit}
+\fbrace{0}{9}{11}{length\\3 bits}
+\fbrace{0}{12}{18}{`H'\\7 bits}
+\fbrace{0}{19}{25}{`i'\\7 bits}
+\fbrace{0}{26}{31}{pad}
+\begin{scope}[yshift=-2.9cm]
+\node[anchor=east,font=\bfseries] at (-0.5,0) {APER};
+\bitfield{0}{0}{0,0,0,0,0,1,0,1}{idc}
+\bitfield{0}{8}{1}{flc}
+\bitfield{0}{9}{0,0,1}{lnc}
+\bitfield{0}{12}{0,0,0,0}{pdc}
+\bitfield{0}{16}{0,1,0,0,1,0,0,0}{chc}
+\bitfield{0}{24}{0,1,1,0,1,0,0,1}{chc}
+\hexrow{0}{05}{90}{48}{69}
+\fbrace{0}{0}{7}{\texttt{id}\\8 bits}
+\fbrace{0}{8}{8}{\texttt{flag}\\1 bit}
+\fbrace{0}{9}{11}{length\\3 bits}
+\fbrace{0}{12}{15}{pad to\\octet}
+\fbrace{0}{16}{23}{`H'\\8 bits}
+\fbrace{0}{24}{31}{`i'\\8 bits}
+\end{scope}
+\node[font=\small] at ({0.42*15.5},-5.6) {Both: 4 bytes. No tags, no field lengths, no field names --- the schema is the context.};
+\end{tikzpicture}
+}
+\end{figure}
+
+\subsubsection{XML Encoding Rules (XER)}
+\acrfull{xer} (X.693) maps ASN.1 structures directly into XML documents.
+\begin{itemize}
+    \item Tags map to XML element tags (\texttt{<UserProfile>}).
+    \item Values are serialized as human-readable text strings.
+    \item \textbf{CXER (Canonical XER):} Removes whitespace 
+    variations and enforces strict element ordering for deterministic hashing.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\caption{XER encoding of the example value: XML text derived from the ASN.1 type.}
+\label{fig:asn1-xer}
+\adjustbox{max width=\linewidth}{%
+\begin{tikzpicture}[note/.style={font=\small,anchor=west,align=left}]
+\node[draw,rounded corners=3pt,fill=gray!8,inner sep=8pt,align=left,font=\ttfamily\large] (xml) at (0,0)
+{\textless Msg\textgreater\\
+\hspace*{1.2em}\textless id\textgreater 5\textless /id\textgreater\\
+\hspace*{1.2em}\textless flag\textgreater\textless true/\textgreater\textless /flag\textgreater\\
+\hspace*{1.2em}\textless name\textgreater Hi\textless /name\textgreater\\
+\textless /Msg\textgreater};
+\node[note] (n1) at (5.6,1.2) {SEQUENCE $\rightarrow$ element named after the type};
+\node[note] (n2) at (5.6,0.6) {INTEGER $\rightarrow$ decimal text};
+\node[note] (n3) at (5.6,0) {BOOLEAN $\rightarrow$ empty element \texttt{true} / \texttt{false}};
+\node[note] (n4) at (5.6,-0.6) {IA5String $\rightarrow$ character data};
+\foreach \n/\y in {n1/1.2,n2/0.6,n3/0,n4/-0.6}{\draw[ptr] (\n.west) -- (xml.east |- 0,\y);}
+\node[font=\small,below=6pt of xml] {Human-readable text (UTF-8), 56 bytes without whitespace};
+\end{tikzpicture}
+}
+\end{figure}
+
+\subsubsection{Encoding Control Notation (ECN)}
+\acrfull{ecn} (X.695) allows developers to define specialized, custom 
+binary encoding layouts (such as legacy hardware formats or bit-mapped 
+fields) for standard ASN.1 schemas without altering the 
+underlying abstract notation.
+
+\begin{figure}[H]
+\centering
+\caption{ECN: a user-defined encoding specification drives the encoder.}
+\label{fig:asn1-ecn}
+\adjustbox{max width=\linewidth}{%
+\begin{tikzpicture}
+\node[ecnbox,fill=blue!8] (asn) at (0,0) {\textbf{ASN.1 type}\\(abstract syntax)\\\texttt{Msg ::= SEQUENCE \{ \ldots\ \}}};
+\node[ecnbox,fill=orange!12] (ecn) at (0,-2.2) {\textbf{ECN specification}\\encoding classes + encoding objects\\(ITU-T X.692)};
+\node[ecnbox,fill=gray!12,minimum height=1.6cm] (enc) at (8.2,-1.1) {\textbf{ECN-aware}\\\textbf{encoder / decoder}};
+\node[ecnbox,fill=green!10] (out) at (12.6,-1.1) {\textbf{Custom}\\\textbf{transfer syntax}};
+\draw[arr] (asn.east) -| (enc.north);
+\draw[arr] (ecn.east) -| (enc.south);
+\draw[arr] (enc) -- (out);
+\node[font=\scriptsize,align=center] at (8.2,-3.0) {designer chooses field widths, byte order,\\length determinants, padding \ldots};
+\node[anchor=east,font=\small\bfseries] at (0.3,-5.2) {Example layout:};
+\foreach \hx/\c/\i in {05/idc/0,00/idc/1,01/flc/2,02/lnc/3,48/chc/4,69/chc/5}{\node[ebyte,fill=\c] at (0.9+1.1*\i,-5.2) {\hx};}
+\ecnbrace{0}{1}{\texttt{id}: 16 bit,\\little-endian}
+\ecnbrace{2}{2}{\texttt{flag}:\\1 octet}
+\ecnbrace{3}{3}{length:\\1 octet}
+\ecnbrace{4}{5}{\texttt{name}: 8 bit/char}
+\node[font=\scriptsize,anchor=west,align=left] at (7.3,-5.2) {Illustrative only: 6 bytes.\\The layout is defined by you,\\not fixed by the encoding rules.};
+\end{tikzpicture}
+}
+\end{figure}
+
+\subsubsection{Encoding Rules and Encoded Size}
+\label{sec:asn1-encoding-size}
+
+Figure~\ref{fig:asn1-overview} shows that a single ASN.1 abstract 
+value can
+be serialised by several encoding rules: BER/DER/CER (tag--length--value
+bytes), PER (bit-packed, driven by the schema), XER (XML text) and ECN
+(a layout defined by the designer). Each rule produces a different transfer
+syntax, which is the sequence of bytes sent on the wire.
+
+Figure~\ref{fig:asn1-size} compares the size of the same value,
+\texttt{\{id 5, flag TRUE, name ``Hi''\}}, under each rule. XER is the
+largest at 56 bytes because of its tag names, BER takes 12 bytes, and the
+illustrative ECN layout takes 6 bytes. PER is the smallest at 4 bytes in
+both its aligned and unaligned forms, since it leaves out tags and encodes
+each field with only the bits its constraint needs.
+
+\begin{figure}[H]
+\centering
+\caption{One abstract value, several encoding rules, different transfer syntaxes.}
+\label{fig:asn1-overview}
+\adjustbox{max width=\linewidth}{%
+\begin{tikzpicture}
+\node[ovbox,fill=blue!8,minimum height=3.4cm,minimum width=3cm] (abs) at (0,0)
+ {\textbf{Abstract value}\\[2pt]\texttt{Msg ::= SEQUENCE \{}\\\texttt{id INTEGER,}\\\texttt{flag BOOLEAN,}\\\texttt{name IA5String \}}\\[2pt]\texttt{\{5, TRUE, ``Hi''\}}};
+\node[ovbox,fill=blue!15] (ber) at (6,2.4) {\textbf{BER / DER / CER}\\TLV, byte-oriented};
+\node[ovbox,fill=green!15] (per) at (6,0.8) {\textbf{PER} (aligned / unaligned)\\bit-packed, schema-driven};
+\node[ovbox,fill=yellow!20] (xer) at (6,-0.8) {\textbf{XER} (+ E-XER)\\XML text};
+\node[ovbox,fill=orange!18] (ecn) at (6,-2.4) {\textbf{ECN}\\user-defined layout};
+\node[ovbox,fill=gray!12,minimum height=3.4cm,minimum width=2.6cm] (ts) at (11.4,0) {\textbf{Transfer}\\\textbf{syntax}\\(bytes on the wire)};
+\draw (abs.east) -- (2.6,0); \draw (2.6,2.4) -- (2.6,-2.4);
+\draw (8.7,2.4) -- (8.7,-2.4); \draw[arr] (8.7,0) -- (ts.west);
+\foreach \n in {ber,per,xer,ecn}{\draw[arr] (2.6,0 |- \n.west) -- (\n.west); \draw (\n.east) -- (8.7,0 |- \n.east);}
+\node[font=\scriptsize\itshape,above=3pt of ber] {encoding rules};
+\end{tikzpicture}
+}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\caption{Encoded size of the same value under each encoding.}
+\label{fig:asn1-size}
+\adjustbox{max width=\linewidth}{%
+\begin{tikzpicture}[x=0.2cm,y=0.8cm]
+\foreach \name/\val/\col [count=\i from 0] in {XER/56/yellow!40, BER/12/blue!30, {ECN (example)}/6/orange!35, APER/4/green!30, UPER/4/green!30} {
+  \node[anchor=east,font=\small] at (-0.4,-\i) {\name};
+  \fill[\col,draw=black] (0,-\i-0.33) rectangle (\val,-\i+0.33);
+  \node[anchor=west,font=\small] at (\val+0.4,-\i) {\val\ bytes};
+}
+\draw (0,0.6) -- (0,-4.6);
+\node[font=\footnotesize,anchor=north] at (28,-5) {Encoded size of \texttt{\{id 5, flag TRUE, name ``Hi''\}}};
+\end{tikzpicture}
+}
+\end{figure}
+
+\subsubsection{ASN.1 Tools}
+To integrate ASN.1 specifications into modern application stacks, software engineering workflows utilize:
+\begin{itemize}
+    \item \textbf{Compilers and Generators:} Tools (such as OSS Nokalva, Objective Systems ASN1C, or open-source \texttt{asn1c}) parse \texttt{.asn} files and generate target-language bindings (Java, C++, C\#), as shown in Figure~\ref{fig:asn1-toolchain}.
+    \item \textbf{Specification Description Language (SDL):} Used alongside ASN.1 in telecommunications to define state machines and system behaviors (Figure~\ref{fig:asn1-ecosystem}).
+    \item \textbf{TTCN-3 (Testing and Test Control Notation):} Standardized test suite framework that integrates directly with ASN.1 data schemas to execute automated protocol testing (Figure~\ref{fig:asn1-ecosystem}).
+\end{itemize}
+
+%% ---- Tool chain ----
+\begin{figure}[H]
+\centering
+\adjustbox{max width=\linewidth}{%
+\begin{tikzpicture}
+\node[ovbox,fill=blue!8,minimum width=4cm] (spec) at (0,0) {\textbf{Specification}\\\texttt{.asn} file};
+\node[ovbox,fill=orange!15,minimum width=4.4cm] (comp) at (7,0) {\textbf{ASN.1 compiler}\\OSS Nokalva, ASN1C,\\\texttt{asn1c}};
+\node[ovbox,fill=green!12,minimum width=4.4cm] (gen) at (7,-2.8) {\textbf{Generated code}\\types + encoder/decoder\\(BER, PER, XER)};
+\node[ovbox,fill=gray!12,minimum width=4cm] (app) at (0,-2.8) {\textbf{Application}\\Java, C++, C\#};
+\draw[arr] (spec) -- node[above,font=\scriptsize] {parse} (comp);
+\draw[arr] (comp) -- node[right,font=\scriptsize] {generate} (gen);
+\draw[arr] (gen) -- node[above,font=\scriptsize] {link / import} (app);
+\end{tikzpicture}}
+\caption{From an ASN.1 specification to language bindings generated by an ASN.1 compiler.}
+\label{fig:asn1-toolchain}
+\end{figure}
+
+%% ---- SDL and TTCN-3 ----
+\begin{figure}[H]
+\centering
+\adjustbox{max width=\linewidth}{%
+\begin{tikzpicture}
+\node[ovbox,fill=blue!10,minimum width=4.2cm,minimum height=1.6cm] (asn) at (0,0) {\textbf{ASN.1}\\data types and values};
+\node[ovbox,fill=orange!15,minimum width=4.2cm,minimum height=1.6cm] (sdl) at (-4.4,-3) {\textbf{SDL}\\state machines,\\system behaviour};
+\node[ovbox,fill=green!12,minimum width=4.2cm,minimum height=1.6cm] (ttcn) at (4.4,-3) {\textbf{TTCN-3}\\automated protocol\\testing};
+\node[ovbox,fill=gray!12,minimum width=4.2cm] (sut) at (4.4,-5.6) {\textbf{System under test}};
+\draw[arr] (asn) -- node[left,font=\scriptsize,xshift=-2pt,align=right] {types for\\signals and data} (sdl);
+\draw[arr] (asn) -- node[right,font=\scriptsize,xshift=2pt,align=left] {types imported\\into test data} (ttcn);
+\draw[arr] (ttcn) -- node[right,font=\scriptsize] {executes tests} (sut);
+\end{tikzpicture}}
+\caption{ASN.1 as the shared data definition for SDL behaviour models and TTCN-3 test suites.}
+\label{fig:asn1-ecosystem}
+\end{figure}
+
+\subsection{Bouncy Castle}
+
+\subsubsection{Libraries, Classes, and Types}
+Bouncy Castle provides an imperative, low-level ASN.1 API inside the \texttt{org.bouncycastle.asn1} package hierarchy:
+\begin{itemize}
+    \item \texttt{ASN1Object}: Base abstract class for all BC ASN.1 structures. Requires implementing \texttt{toASN1Primitive()}.
+    \item \texttt{ASN1Primitive}: Abstract representation of an ASN.1 primitive TLV entity.
+    \item \texttt{ASN1Sequence} / \texttt{DERSequence} / \texttt{BERSequence}: Ordered container implementations.
+    \item \texttt{ASN1Set} / \texttt{DERSet}: Unordered container implementations.
+    \item \texttt{ASN1TaggedObject} / \texttt{DERTaggedObject}: Context-specific explicit/implicit tagging wrappers.
+    \item \texttt{ASN1EncodableVector}: Dynamic container used to assemble items prior to building a \texttt{DERSequence} or \texttt{DERSet}.
+\end{itemize}
+
+\subsection{Tutorial: End-to-End Implementation}
+
+We now construct a complete, standalone Java 25 application managed 
+by Gradle. It uses Bouncy Castle to build a dual-record protocol 
+model (\texttt{UserProfile} and \texttt{UserProfileMetadata}), 
+serialises it over a network socket, outputs the XER-encoded XML 
+representation, and deserialises it on the receiver node.
+
+The example uses several modern Java features: records, pattern 
+matching for \texttt{switch}, text blocks, virtual threads, and the 
+Java 25 simplified entry point (instance \texttt{main} and 
+\texttt{java.lang.IO}).
+
+\begin{listing}[H]
+\caption{build.gradle.kts}
+\label{lst:tutorial-gradle}
+\begin{minted}{kotlin}
+plugins {
+    java
+    application
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Latest Bouncy Castle Provider and PKIX APIs
+    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.80")
+    implementation("org.bouncycastle:bcutil-jdk18on:1.80")
+}
+
+java {
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(25))
+    }
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.release.set(25)
+}
+
+application {
+    mainClass.set("com.crypto.asn1.network.NodeRunner")
+}
+\end{minted}
+\end{listing}
+
+\subsubsection{Bouncy Castle Custom Protocol Records}
+
+We implement two records representing our domain objects: 
+\texttt{UserProfileMetadata} and \texttt{UserProfile}. A record cannot 
+extend \texttt{ASN1Object}, so both implement the \texttt{ASN1Encodable} 
+interface, which only requires \texttt{toASN1Primitive()}. Validation 
+lives in the compact constructors, and \texttt{getInstance} uses a 
+pattern-matching \texttt{switch}.
+
+\begin{listing}[H]
+\caption{UserProfileMetadata.java}
+\label{lst:tutorial-metadata}
+\begin{minted}{java}
+package com.crypto.asn1.model;
+
+import org.bouncycastle.asn1.*;
+
+import java.util.Objects;
+
+public record UserProfileMetadata(String department, boolean active)
+        implements ASN1Encodable {
+
+    public UserProfileMetadata {
+        Objects.requireNonNull(department, "department");
+    }
+
+    public static UserProfileMetadata getInstance(Object obj) {
+        return switch (obj) {
+            case null -> null;
+            case UserProfileMetadata metadata -> metadata;
+            default -> {
+                var seq = ASN1Sequence.getInstance(obj);
+                yield new UserProfileMetadata(
+                        DERUTF8String.getInstance(seq.getObjectAt(0)).getString(),
+                        ASN1Boolean.getInstance(seq.getObjectAt(1)).isTrue());
+            }
+        };
+    }
+
+    @Override
+    public ASN1Primitive toASN1Primitive() {
+        return new DERSequence(new ASN1Encodable[] {
+                new DERUTF8String(department),
+                ASN1Boolean.getInstance(active)
+        });
+    }
+}
+\end{minted}
+\end{listing}
+
+\begin{listing}[H]
+\caption{UserProfile.java}
+\label{lst:tutorial-profile}
+\begin{minted}{java}
+package com.crypto.asn1.model;
+
+import org.bouncycastle.asn1.*;
+
+import java.time.LocalDate;
+import java.util.Objects;
+
+public record UserProfile(String name, int age, LocalDate dateOfBirth,
+                          UserProfileMetadata metadata)
+        implements ASN1Encodable {
+
+    public UserProfile {
+        Objects.requireNonNull(name, "name");
+        Objects.requireNonNull(dateOfBirth, "dateOfBirth");
+        Objects.requireNonNull(metadata, "metadata");
+        if (age < 0 || age > 150) {
+            throw new IllegalArgumentException("age out of range: " + age);
+        }
+    }
+
+    public static UserProfile getInstance(Object obj) {
+        return switch (obj) {
+            case null -> null;
+            case UserProfile profile -> profile;
+            default -> {
+                var seq = ASN1Sequence.getInstance(obj);
+                yield new UserProfile(
+                        DERUTF8String.getInstance(seq.getObjectAt(0)).getString(),
+                        ASN1Integer.getInstance(seq.getObjectAt(1)).intValueExact(),
+                        LocalDate.parse(DERIA5String.getInstance(seq.getObjectAt(2)).getString()),
+                        UserProfileMetadata.getInstance(seq.getObjectAt(3)));
+            }
+        };
+    }
+
+    @Override
+    public ASN1Primitive toASN1Primitive() {
+        return new DERSequence(new ASN1Encodable[] {
+                new DERUTF8String(name),
+                new ASN1Integer(age),
+                new DERIA5String(dateOfBirth.toString()), // ISO format: YYYY-MM-DD
+                metadata.toASN1Primitive()                // Nested sequence
+        });
+    }
+}
+\end{minted}
+\end{listing}
+
+\subsubsection{BER Codec}
+
+The records encode themselves as DER through \texttt{toASN1Primitive()}. To show the 
+difference between the two rule sets, the \texttt{BERCodec} class builds the same value 
+with \texttt{BERSequence}, which uses the BER \emph{indefinite-length} form: the length
+byte is \texttt{0x80} and the contents end with two \texttt{0x00} end-of-contents bytes. 
+Decoding needs no special handling, because a BER parser accepts both forms.
+
+\begin{listing}[H]
+\caption{BERCodec.java}
+\label{lst:tutorial-bercodec}
+\begin{minted}{java}
+package com.crypto.asn1.ber;
+
+import com.crypto.asn1.model.UserProfile;
+import org.bouncycastle.asn1.*;
+
+import java.io.IOException;
+
+public final class BERCodec {
+
+    private BERCodec() {}
+
+    public static byte[] toBER(UserProfile profile) throws IOException {
+        var metadata = new BERSequence(new ASN1Encodable[] {
+                new DERUTF8String(profile.metadata().department()),
+                ASN1Boolean.getInstance(profile.metadata().active())
+        });
+        var sequence = new BERSequence(new ASN1Encodable[] {
+                new DERUTF8String(profile.name()),
+                new ASN1Integer(profile.age()),
+                new DERIA5String(profile.dateOfBirth().toString()),
+                metadata
+        });
+        return sequence.getEncoded(ASN1Encoding.BER);
+    }
+
+    public static UserProfile fromBER(byte[] ber) throws IOException {
+        try (var in = new ASN1InputStream(ber)) {
+            return UserProfile.getInstance(in.readObject());
+        }
+    }
+}
+\end{minted}
+\end{listing}
+
+\subsubsection{Networking Nodes and Executable Runner}
+
+We build a receiver node (server) and a sender node (client) over a TCP socket. The r
+eceiver runs on a virtual thread. The sender transmits the same profile twice, first as a 
+DER packet and then as a BER packet, each as a length-prefixed frame. Both packets are 
+also printed as hex so the encodings can be compared. The entry point uses the Java 25 
+simplified \texttt{main} and \texttt{IO.println} from \texttt{java.lang.IO}.
+
+\Needspace{10\baselineskip}
+\captionof{listing}{NodeRunner.java}
+\label{lst:tutorial-noderunner}
+\begin{minted}{java}
+package com.crypto.asn1.network;
+
+import com.crypto.asn1.ber.BERCodec;
+import com.crypto.asn1.model.UserProfile;
+import com.crypto.asn1.model.UserProfileMetadata;
+import org.bouncycastle.asn1.ASN1Encoding;
+import org.bouncycastle.asn1.ASN1InputStream;
+
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.time.LocalDate;
+import java.util.HexFormat;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+public class NodeRunner {
+    private static final int PORT = 19850;
+    private static final int MAX_FRAME_BYTES = 1 << 20;
+    private static final HexFormat HEX = HexFormat.ofDelimiter(" ").withUpperCase();
+    private static final CountDownLatch serverReady = new CountDownLatch(1);
+
+    // Java 25 (JEP 512): instance main, no "public static" or String[] required
+    void main() throws Exception {
+        // Start Receiver Node (Server) on a virtual thread
+        var receiver = Thread.ofVirtual()
+                .name("receiver-node")
+                .start(NodeRunner::runReceiverNode);
+
+        // Wait for server socket initialization
+        if (!serverReady.await(5, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("Receiver node did not start in time");
+        }
+
+        // Start Sender Node (Client)
+        runSenderNode();
+
+        receiver.join();
+    }
+
+    private static void runReceiverNode() {
+        try (var serverSocket = new ServerSocket(PORT)) {
+            serverReady.countDown();
+            IO.println("[Receiver Node] Listening on port " + PORT + "...");
+
+            try (var socket = serverSocket.accept();
+                 var in = new DataInputStream(socket.getInputStream())) {
+
+                IO.println("[Receiver Node] Client connected.");
+
+                // 1. Receive & Deserialize DER Format
+                var derBytes = readFrame(in);
+                IO.println("\n--- [Receiver Node] Received DER Packet ---");
+                IO.println(HEX.formatHex(derBytes));
+                try (var asn1In = new ASN1InputStream(derBytes)) {
+                    var derProfile = UserProfile.getInstance(asn1In.readObject());
+                    IO.println(describe(derProfile));
+                }
+
+                // 2. Receive & Deserialize BER Format (indefinite length)
+                var berBytes = readFrame(in);
+                IO.println("\n--- [Receiver Node] Received BER Packet ---");
+                IO.println(HEX.formatHex(berBytes));
+                var berProfile = BERCodec.fromBER(berBytes);
+                IO.println(describe(berProfile));
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    private static void runSenderNode() {
+        try (var socket = new Socket("localhost", PORT);
+             var out = new DataOutputStream(socket.getOutputStream())) {
+
+            IO.println("[Sender Node] Connected to Receiver Server.");
+
+            // Construct Protocol Payload
+            var profile = new UserProfile(
+                    "Alice Smith", 34, LocalDate.of(1992, 5, 14),
+                    new UserProfileMetadata("Cyber Security Architecture", true));
+
+            // 1. Serialize & Send DER Payload
+            var derBytes = profile.toASN1Primitive().getEncoded(ASN1Encoding.DER);
+            writeFrame(out, derBytes);
+            IO.println("[Sender Node] Transmitted DER packet (" + derBytes.length + " bytes).");
+            IO.println(HEX.formatHex(derBytes));
+
+            // 2. Serialize & Send BER Payload (indefinite length)
+            var berBytes = BERCodec.toBER(profile);
+            writeFrame(out, berBytes);
+            IO.println("[Sender Node] Transmitted BER packet (" + berBytes.length + " bytes).");
+            IO.println(HEX.formatHex(berBytes));
+
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    private static String describe(UserProfile profile) {
+        return """
+                Name: %s
+                Age: %d
+                DOB: %s
+                Department: %s
+                Active: %b""".formatted(
+                profile.name(), profile.age(), profile.dateOfBirth(),
+                profile.metadata().department(), profile.metadata().active());
+    }
+
+    private static byte[] readFrame(DataInputStream in) throws IOException {
+        int length = in.readInt();
+        if (length < 0 || length > MAX_FRAME_BYTES) {
+            throw new IOException("Invalid frame length: " + length);
+        }
+        var buffer = new byte[length];
+        in.readFully(buffer);
+        return buffer;
+    }
+
+    private static void writeFrame(DataOutputStream out, byte[] data) throws IOException {
+        out.writeInt(data.length);
+        out.write(data);
+        out.flush();
+    }
+}
+\end{minted}
+
+\subsection{Chapter Summary}
+\label{sec:asn1-summary}
+
+This chapter introduced ASN.1 as a way to describe data independently of how it is stored 
+or transmitted. We separated the \emph{abstract syntax}, which is the schema, from the 
+\emph{transfer syntax}, which is the bytes on the wire. That separation allows 
+heterogeneous systems to exchange the same structures reliably.
+
+\begin{itemize}
+    \item \textbf{Data description.} ASN.1 provides primitive, string, restricted and structured types, organised into modules with imports, exports, object identifiers and tagging rules.
+    \item \textbf{Why it matters for cryptography.} Signatures and MACs require a single, bit-exact serialisation of a structure. DER provides it, which is why it underlies X.509 certificates, CMS and many other formats.
+    \item \textbf{Encoding rules.} BER, PER, XER and ECN encode the same abstract value in different ways (Figure~\ref{fig:asn1-overview}). The size comparison in Figure~\ref{fig:asn1-size} shows the trade-off: the more an encoding relies on the schema, the smaller the message, but the less self-describing it is.
+    \item \textbf{Tooling.} ASN.1 compilers generate language bindings and codecs from a specification (Figure~\ref{fig:asn1-toolchain}), and the notation is used alongside SDL and TTCN-3 in telecommunications (Figure~\ref{fig:asn1-ecosystem}).
+    \item \textbf{Bouncy Castle.} The \texttt{org.bouncycastle.asn1} package gives low-level, hand-written control over ASN.1 structures. In the tutorial, two Java records modelled a protocol message, which was sent over a socket as DER and as BER (Listings~\ref{lst:tutorial-profile}--\ref{lst:tutorial-noderunner}).
+\end{itemize}
+
+Two practical points are worth remembering when working with real systems. First, always decode with the same schema the sender used, especially for PER and ECN, which cannot be parsed without it. Second, whenever a value is signed or hashed, re-encode it with DER, or verify the original bytes. Never sign a structure that has been decoded and re-serialised with a more permissive rule set.
+
+\subsection{Further Reading}
+
+\begin{itemize}
+    \item ITU-T Recommendations X.680--X.683 (ASN.1 notation) and X.690--X.693 (BER/DER/CER, PER, ECN, XER), available free of charge from the ITU-T website.
+    \item Olivier Dubuisson, \emph{ASN.1: Communication Between Heterogeneous Systems}, and John Larmouth, \emph{ASN.1 Complete}. Both are freely available online and cover the notation in depth.
+    \item RFC 5280 (X.509 certificates and CRLs) and RFC 5652 (Cryptographic Message Syntax), for ASN.1 modules used in real PKI deployments.
+    \item The Bouncy Castle documentation and the Javadoc for \texttt{org.bouncycastle.asn1}.
+\end{itemize}
+

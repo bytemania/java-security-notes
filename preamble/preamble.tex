@@ -1,0 +1,98 @@
+\usepackage{a4wide}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+
+\usepackage[acronym]{glossaries}
+\makeglossaries
+
+
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    filecolor=magenta,      
+    urlcolor=cyan,
+    pdfpagemode=FullScreen,
+    bookmarksdepth=3
+    }
+\urlstyle{same}
+
+\renewcommand{\contentsname}{Table of Contents}
+
+\usepackage{float}
+% \usepackage[style=apa,backend=biber]{biblatex}
+% \addbibresource{sections/back/refs.bib}
+
+\usepackage{graphics}
+\usepackage{graphicx}
+\graphicspath{{./img/}}
+
+\usepackage{caption}
+\usepackage{tabularx}
+\usepackage{subcaption}
+\usepackage{array}
+\usepackage[table]{xcolor}
+\usepackage{longtable}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{multirow}
+\renewcommand{\arraystretch}{1.5} 
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{tablefootnote}
+
+\usepackage{minted}
+\usepackage{caption}
+\usepackage{xcolor}
+
+\definecolor{lightgray}{gray}{0.9}
+\definecolor{codebg}{gray}{0.98}
+
+\setminted{
+    linenos, 
+    fontsize=\small, 
+    bgcolor=codebg,
+    style=tango,
+    breaklines=true,
+    tabsize=2
+}
+
+\makeatletter
+\let\l@listing\l@figure
+\makeatother
+
+\setlength{\parskip}{8pt}
+\setlength{\parindent}{0pt}
+
+% ---- ASN.1 encoding figures: preamble ----
+\usepackage{tikz}
+\usepackage[export]{adjustbox}
+\usepackage[T1]{fontenc}
+\usetikzlibrary{arrows.meta,positioning,decorations.pathreplacing}
+\definecolor{tcol}{HTML}{BCD3EE}\definecolor{lcol}{HTML}{FAD7A0}\definecolor{vcol}{HTML}{C8E6C9}
+\definecolor{idc}{HTML}{BCD3EE}\definecolor{flc}{HTML}{FAD7A0}\definecolor{lnc}{HTML}{E1BEE7}
+\definecolor{chc}{HTML}{C8E6C9}\definecolor{pdc}{HTML}{DDDDDD}
+\tikzset{
+  arr/.style={-{Stealth[length=6pt]},thick},
+  ptr/.style={-{Stealth[length=5pt]},gray,thick},
+  bbyte/.style={draw,minimum width=1cm,minimum height=0.8cm,inner sep=0,font=\ttfamily\large},
+  ebyte/.style={draw,minimum width=1.1cm,minimum height=0.75cm,inner sep=0,font=\ttfamily\large},
+  bit/.style={draw,minimum size=0.42cm,inner sep=0,font=\ttfamily\footnotesize},
+  ovbox/.style={draw,rounded corners=3pt,minimum height=1cm,minimum width=3.6cm,align=center,font=\small,inner sep=5pt},
+  ecnbox/.style={draw,rounded corners=3pt,minimum height=1.3cm,align=center,font=\small,inner sep=6pt},
+}
+\newcommand{\berbyte}[3]{\node[bbyte,fill=#3] (b#1) at (#1*1.0,0) {#2};}
+\newcommand{\bitfield}[4]{\foreach \b [count=\i from 0] in {#3} {\node[bit,fill=#4] at ({0.42*(#2+\i)},#1) {\b};}}
+\newcommand{\fbrace}[4]{\draw[decorate,decoration={brace,mirror,amplitude=3pt}] ({0.42*#2-0.21},#1-0.3) -- ({0.42*(#3+1)-0.21},#1-0.3) node[midway,below=5pt,align=center,font=\scriptsize] {#4};}
+\newcommand{\hexrow}[5]{%
+ \foreach \h [count=\k from 0] in {#2,#3,#4,#5} {\node[font=\ttfamily\small\bfseries] at ({0.42*(8*\k+3.5)},#1+0.45) {\h};}
+ \foreach \k in {0,...,4} {\draw[dashed,gray] ({0.42*(8*\k)-0.21},#1-0.25) -- ({0.42*(8*\k)-0.21},#1+0.25);}}
+\newcommand{\ecnbrace}[3]{\draw[decorate,decoration={brace,mirror,amplitude=3pt}] (0.35+1.1*#1,-5.65) -- (0.35+1.1*#2+1.1,-5.65) node[midway,below=5pt,font=\scriptsize,align=center] {#3};}
+
+\usepackage{needspace}
+
+%\usepackage{verbatim}
+
+% \usepackage{calligra}

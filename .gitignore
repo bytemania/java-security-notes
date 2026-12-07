@@ -1,0 +1,44 @@
+# LaTeX auxiliary files
+*.aux
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.synctex(busy)
+
+# Glossaries / acronyms / index
+*.acn
+*.acr
+*.alg
+*.glo
+*.gls
+*.glg
+*.glsdefs
+*.ist
+*.xdy
+*.idx
+*.ind
+*.ilg
+
+# Bibliography
+*.bbl
+*.bcf
+*.blg
+*.run.xml
+
+# minted
+_minted*/
+
+# Build output
+/main.pdf
+
+# OS and editors
+.DS_Store
+*.swp
+*~
+.vscode/
+.idea/
