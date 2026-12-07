@@ -44,12 +44,14 @@ If the scripts are not executable, run `chmod +x build.sh clean.sh`.
 ├── main.tex            Entry point: selects which sections are included
 ├── preamble/
 │   ├── preamble.tex    Packages, styles and custom commands
+│   ├── acronyms.tex    Acronym definitions
 │   ├── title.tex       Title, author and date
 │   └── draft.tex       DRAFT watermark
 ├── sections/
 │   ├── front/          Cover, acronyms and table of contents
 │   └── main/           Chapters (asn1.tex)
 ├── img/                Images
+├── examples/           Example java.security override file
 ├── .latexmkrc          latexmk settings, including the makeglossaries rule
 ├── build.sh            Build script
 └── clean.sh            Clean script
@@ -63,13 +65,13 @@ If the scripts are not executable, run `chmod +x build.sh clean.sh`.
 \import{sections/main}{<name>}
 ```
 
-**Add an acronym.** Define it in `sections/front/acronyms.tex`:
+**Add an acronym.** Define it in `preamble/acronyms.tex`:
 
 ```latex
 \newacronym{tls}{TLS}{Transport Layer Security}
 ```
 
-Then use `\gls{tls}` in the text. Only acronyms used in the text appear in the list.
+Then use `\gls{tls}` in the text. Only acronyms used in the text appear in the list. The list is printed by the `acronyms` line in `main.tex`.
 
 **Show the cover or table of contents.** Uncomment the `cover` or `toc` line in `main.tex`.
 

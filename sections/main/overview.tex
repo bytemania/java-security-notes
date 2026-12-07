@@ -1,0 +1,638 @@
+\clearpage
+\section{Overview}
+
+
+\subsection{The Java Provider Architecture}
+
+\subsubsection{Core Concept and Scope}
+The Provider Architecture associated with the \gls{jca} provides the foundation for security services across the \gls{jvm}. In addition to core cryptographic primitives, it underpins:
+\begin{itemize}
+    \item \textbf{\gls{jsse}:} \gls{ssl} and \gls{tls} implementations.
+    \item \textbf{\gls{jgss}:} Kerberos and \gls{gssapi} authentication.
+    \item \textbf{\gls{sasl}:} Protocol-level authentication mechanisms.
+\end{itemize}
+
+While pre-Java 1.4 releases bundled the \textbf{\gls{jce}} separately from the \gls{jca}, modern Java treats \gls{jce} (ciphers, \glspl{mac}, key agreement, and secret key factories) as an integrated part of the \gls{jca}. The primary remaining distinction between the two is \textbf{provider signing}.
+
+\subsubsection{Service Classes vs. SPI Layer}
+The \gls{jca} separates developer-facing \glspl{api} from vendor-specific cryptographic engines:
+\begin{itemize}
+    \raggedright
+    \item \textbf{JCA Service Classes (Application Layer):} Uniform classes exposed to developers—such as \texttt{java.security.Signature}, \texttt{javax.crypto.Cipher}, and \texttt{java.security.MessageDigest}—instantiated via static \texttt{getInstance(...)} factory methods.
+    \item \textbf{\gls{spi} Layer:} Abstract engine classes ending in \texttt{Spi} (such as \texttt{javax.crypto.CipherSpi} and \texttt{java.security.MessageDigestSpi}) implemented by cryptographic providers. When an application invokes \texttt{getInstance()}, the \gls{jca} locates the matching \gls{spi} implementation, wraps it inside the service class, and delegates all execution calls (\texttt{init}, \texttt{update}, \texttt{doFinal}) to that \gls{spi}.
+\end{itemize}
+
+Figure~\ref{fig:overview-jca-provider} shows the path of a call from the application to a provider and back.
+
+\begin{figure}[H]
+\centering
+\caption{A provider invoked through the Java Cryptography Architecture.}
+\label{fig:overview-jca-provider}
+\begin{tikzpicture}[
+    box/.style={draw=blue!50!black!60, thick, align=center, inner sep=4pt, font=\sffamily},
+    layer/.style={box, minimum width=7cm, minimum height=0.8cm},
+    provider/.style={box, minimum width=2.6cm, minimum height=1.8cm},
+    lbl/.style={above, font=\sffamily}
+]
+    \node[box, minimum width=4cm, minimum height=2.6cm] (app) at (0,0) {Application};
+    \node[layer, anchor=north west] (api) at (2.3,-1.7) {JCA Service APIs};
+    \node[layer, anchor=north west] (spi) at (2.3,-3.0) {JCA SPI Layer};
+    \node[provider, anchor=north west] (p1) at (2.3,-4.5) {Provider 1};
+    \node[provider, anchor=north west] (p2) at (5.2,-4.5) {Provider 2};
+    \node[anchor=south west, font=\sffamily\Large] at (p2.south east) {\ldots};
+
+    % Application <-> service APIs
+    \draw[arr] ([yshift=-5mm]app.east) -| node[lbl, pos=0.25] {Invocation} ([xshift=-5mm]api.north);
+    \draw[arr] ([xshift=5mm]api.north) |- node[lbl, pos=0.75] {Response} ([yshift=6mm]app.east);
+
+    % Service APIs <-> SPI layer
+    \draw[arr] ([xshift=-5mm]api.south) -- ([xshift=-5mm]spi.north);
+    \draw[arr] ([xshift=5mm]spi.north) -- ([xshift=5mm]api.south);
+
+    % SPI layer <-> selected provider
+    \draw[arr] ([xshift=-3mm]spi.south) -- ([xshift=-6mm]p2.north);
+    \draw[arr] ([xshift=8mm]p2.north) -- ([xshift=11mm]spi.south);
+\end{tikzpicture}
+\end{figure}
+
+\paragraph{Provider Selection Modes}
+Developers can select providers in three ways:
+\begin{enumerate}
+    \item \textbf{Implicit (\gls{jvm} Precedence):} \texttt{Cipher.getInstance("Blowfish/CBC/PKCS5Padding")} queries installed providers in priority order.
+    \item \textbf{Explicit by Name:} \texttt{Cipher.getInstance("Blowfish/CBC/PKCS5Padding", "BC")} targets a specific registered provider (e.g., Bouncy Castle).
+    \item \textbf{Explicit by Instance (Java 1.5+):} Passing a \texttt{Provider} object directly avoids global \gls{jvm} registration.
+\end{enumerate}
+
+\subsubsection{Provider Precedence and \texttt{java.security}}
+When no provider is explicitly named, the \gls{jca} consults the priority table defined in the \gls{jvm}'s \texttt{java.security} configuration file (\texttt{security.provider.1}, \texttt{security.provider.2}, etc.):
+\begin{itemize}
+    \item \textbf{Java 1.8 and earlier:} \texttt{\$JAVA\_HOME/jre/lib/security/java.security}
+    \item \textbf{Java 1.9 and later:} \texttt{\$JAVA\_HOME/conf/security/java.security}
+\end{itemize}
+
+Calling \texttt{Security.addProvider(...)} at runtime appends the provider to the \textbf{end} of the precedence list. Consequently, requesting a standard algorithm without specifying a provider name will resolve to the highest-priority built-in provider (such as \texttt{SUN}) rather than Bouncy Castle.
+
+\begin{listing}[H]
+\caption{Provider Precedence and Explicit Selection in JCA/JCE}
+\label{lst:ch1-precedence}
+\begin{minted}{java}
+package com.crypto.ch1;
+
+import java.security.MessageDigest;
+import java.security.Security;
+import javax.crypto.Cipher;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+public class PrecedenceAndSelectionDemo {
+    public static void main(String[] args) throws Exception {
+        // Appends Bouncy Castle ("BC") to the end of the JVM precedence list
+        Security.addProvider(new BouncyCastleProvider());
+
+        // 1. Implicit selection: resolves via JVM precedence (typically "SUN")
+        MessageDigest defaultMd = MessageDigest.getInstance("SHA-256");
+        System.out.println("Default SHA-256 Provider : " + defaultMd.getProvider().getName());
+
+        // 2. Explicit selection by provider name ("BC")
+        MessageDigest bcMd = MessageDigest.getInstance("SHA-256", "BC");
+        System.out.println("Explicit SHA-256 Provider: " + bcMd.getProvider().getName());
+
+        // 3. Explicit selection by passing a Provider instance directly
+        Cipher cipher = Cipher.getInstance(
+            "Blowfish/CBC/PKCS5Padding", new BouncyCastleProvider());
+        System.out.println("Instance Cipher Provider : " + cipher.getProvider().getName());
+    }
+}
+\end{minted}
+\end{listing}
+
+Running Listing~\ref{lst:ch1-precedence} with the default \gls{jdk} configuration prints the output in Listing~\ref{lst:ch1-precedence-output}.
+
+\begin{listing}[H]
+\caption{Output of the Precedence and Selection Demo}
+\label{lst:ch1-precedence-output}
+\begin{minted}[linenos=false]{text}
+Default SHA-256 Provider : SUN
+Explicit SHA-256 Provider: BC
+Instance Cipher Provider : BC
+\end{minted}
+\end{listing}
+
+\begin{itemize}
+    \item \textbf{Default (\texttt{SUN}):} no provider was named, so the \gls{jca} took the first one in the precedence list that offers SHA-256. Bouncy Castle was added at the end of the list.
+    \item \textbf{Explicit by name (\texttt{BC}):} naming the provider bypasses the precedence order. It must already be registered, here by \texttt{Security.addProvider}.
+    \item \textbf{Explicit by instance (\texttt{BC}):} the \texttt{Provider} object is used directly, so this call would work even without registration.
+\end{itemize}
+
+\needspace{22\baselineskip}
+\paragraph{Example Security Properties File}
+The file \texttt{examples/custom.security} puts Bouncy Castle first and keeps the \gls{jdk} providers after it, as shown in Listing~\ref{lst:ch1-security-file}.
+
+\begin{listing}[H]
+\caption{Example Security Properties File (custom.security)}
+\label{lst:ch1-security-file}
+\inputminted{properties}{../../examples/custom.security}
+\end{listing}
+
+Every position is listed because reusing a number \textbf{replaces} the provider at that position; it does not shift the list down. The provider names depend on the \gls{jdk} and operating system (\texttt{Apple} exists only on macOS), so compare them with your own \texttt{java.security} file.
+
+\paragraph{Overriding the Security File Location}
+You do not need to edit the file inside the \gls{jdk}. Point the \texttt{java.security.properties} system property to your own file, using a path or a \texttt{file:} \gls{url}. The number of equals signs changes its effect, as shown in Listing~\ref{lst:ch1-override}.
+
+\begin{listing}[H]
+\caption{Overriding the Security File Location}
+\label{lst:ch1-override}
+\begin{minted}[linenos=false]{bash}
+# One "=": loaded after the JDK file; keys in your file take priority
+java -Djava.security.properties=examples/custom.security \
+     -cp <classpath> com.crypto.ch1.PrecedenceAndSelectionDemo
+
+# Two "==": your file replaces the JDK file completely
+java -Djava.security.properties==/path/to/full.security -cp <classpath> <MainClass>
+
+# Same option through an environment variable (Java 9 and later)
+export JDK_JAVA_OPTIONS="-Djava.security.properties=examples/custom.security"
+\end{minted}
+\end{listing}
+
+\begin{itemize}
+    \item With \texttt{=}, only the keys to be changed are needed.
+    \item With \texttt{==}, the file must contain every setting the application needs. The example file above is \emph{not} complete enough for this.
+    \item The option works only if the \gls{jdk} allows it, as explained below.
+    \item The Bouncy Castle \gls{jar} must be on the classpath.
+\end{itemize}
+
+With the example file, the same demo now prints the output in Listing~\ref{lst:ch1-override-output}.
+
+\begin{listing}[H]
+\caption{Output with the Example Security File}
+\label{lst:ch1-override-output}
+\begin{minted}[linenos=false]{text}
+Default SHA-256 Provider : BC
+Explicit SHA-256 Provider: BC
+Instance Cipher Provider : BC
+\end{minted}
+\end{listing}
+
+
+\paragraph{The \texttt{security.overridePropertiesFile} Setting}
+\texttt{security.overridePropertiesFile} is a setting in the \gls{jdk}'s \textbf{master} \texttt{java.security} file. It controls whether security properties can be overridden from the command line with \texttt{-Djava.security.properties}. The master file is located at:
+\begin{itemize}
+    \item \textbf{Java 9 and later:} \texttt{\$JAVA\_HOME/conf/security/java.security}
+    \item \textbf{Java 8:} \texttt{jre/lib/security/java.security}, inside the \gls{jdk} folder
+\end{itemize}
+
+The default value is \texttt{true}. Listing~\ref{lst:ch1-override-flag} shows how to check it on Java 9 and later.
+
+\begin{listing}[H]
+\caption{Checking Whether Command-Line Overrides Are Allowed}
+\label{lst:ch1-override-flag}
+\begin{minted}[linenos=false]{bash}
+grep '^security.overridePropertiesFile' "$JAVA_HOME/conf/security/java.security"
+# security.overridePropertiesFile=true
+\end{minted}
+\end{listing}
+
+\begin{itemize}
+    \item \textbf{\texttt{true}:} the file given on the command line is applied, with either \texttt{=} or \texttt{==}.
+    \item \textbf{\texttt{false}:} the option is ignored, with either form, and the master file stays in effect. No error is reported (observed on Java 25), so check this setting if an override seems to have no effect.
+\end{itemize}
+
+An administrator can set it to \texttt{false} to stop users from changing the security configuration at launch. The setting must be changed in the master file itself.
+
+\subsubsection{Provider Signing and Jurisdiction Policy Files}
+\begin{itemize}
+    \item \textbf{JCE Provider Signing:} Commercial \glspl{jvm} (such as Oracle and IBM, unlike standard OpenJDK builds) require any provider offering encryption, key agreement, or key wrapping (\texttt{CipherSpi}, \texttt{KeyAgreementSpi}, \texttt{MacSpi}) to be signed with a specialized \textbf{JCE signing certificate}. Message digests and digital signatures do not require \gls{jce} signing. Official Bouncy Castle \glspl{jar} are signed with an Oracle-issued \gls{jce} certificate.
+    \item \textbf{Jurisdiction Policy Files:} Legacy \glspl{jvm} restricted maximum cryptographic key sizes unless Unlimited Strength Jurisdiction Policy Files were installed. Since Java 1.8u161 and Java 1.9+, the \texttt{crypto.policy} property in \texttt{java.security} defaults to \texttt{"unlimited"}.
+\end{itemize}
+
+\subsubsection{Standard Providers and Inspecting Capabilities}
+The default \gls{jdk} provider suite expanded from 5 providers in Java 1.4 to 12 in Java 1.9+ (adding Elliptic Curve, \gls{xml} signatures, \gls{ldap}, two \gls{sasl} providers, \gls{pcsc} for smart cards, and \gls{pkcs11} for \glspl{hsm}). Because every \texttt{java.security.Provider} extends \texttt{java.util.Properties}, applications can programmatically inspect installed providers, supported \texttt{Service.Algorithm} mappings, and \texttt{Alg.Alias.*} entries.
+
+\begin{listing}[H]
+\caption{Programmatic Inspection of JCA Providers and Capabilities}
+\label{lst:ch1-inspect}
+\begin{minted}{java}
+package com.crypto.ch1;
+
+import java.security.Provider;
+import java.security.Security;
+import java.util.TreeSet;
+
+public class InspectProvidersDemo {
+    private static final String ALIAS_PREFIX = "Alg.Alias.";
+
+    public static void main(String[] args) {
+        for (Provider provider : Security.getProviders()) {
+            System.out.println("=== " + provider.getName() + ": " + provider.getInfo());
+            printCapabilities(provider);
+        }
+    }
+
+    private static void printCapabilities(Provider provider) {
+        // Sorted copy of the property names, for a stable output
+        for (String key : new TreeSet<>(provider.stringPropertyNames())) {
+            // Skip provider metadata and service attributes
+            if (key.startsWith("Provider.") || key.contains(" ")) {
+                continue;
+            }
+
+            boolean isAlias = key.startsWith(ALIAS_PREFIX);
+            String entry = isAlias ? key.substring(ALIAS_PREFIX.length()) : key;
+
+            int dotIndex = entry.indexOf('.');
+            if (dotIndex > 0) {
+                String serviceName = entry.substring(0, dotIndex);
+                String algorithmName = entry.substring(dotIndex + 1);
+                String target = isAlias
+                    ? " (alias for " + provider.getProperty(key) + ")"
+                    : "";
+                System.out.println("  " + serviceName + ": " + algorithmName + target);
+            }
+        }
+    }
+}
+\end{minted}
+\end{listing}
+
+Listing~\ref{lst:ch1-inspect} lists the capabilities of every installed provider: each service type with its algorithms and aliases. The full output has 790 lines on Java 25 for macOS with the default configuration, so Listing~\ref{lst:ch1-inspect-output} shows only an excerpt. To include Bouncy Castle, run it with \texttt{examples/custom.security}.
+
+\begin{listing}[H]
+\caption{Excerpt of the Provider Inspection Output}
+\label{lst:ch1-inspect-output}
+\begin{minted}[linenos=false]{text}
+=== SUN: SUN (DSA key/parameter generation; ...)
+  AlgorithmParameterGenerator: 1.2.840.10040.4.1 (alias for DSA)
+  AlgorithmParameterGenerator: 1.3.14.3.2.12 (alias for DSA)
+  AlgorithmParameterGenerator: OID.1.2.840.10040.4.1 (alias for DSA)
+  ...
+=== SunJGSS: Sun (Kerberos v5, SPNEGO)
+  GssApiMechanism: 1.2.840.113554.1.2.2
+  GssApiMechanism: 1.3.6.1.5.5.2
+...
+=== Apple: Apple Provider
+  KeyStore: KeychainStore
+  KeyStore: KeychainStore-ROOT
+...
+=== SunPKCS11: Unconfigured and unusable PKCS11 provider
+\end{minted}
+\end{listing}
+
+\subsubsection{Writing a Custom Provider}
+A security provider has two parts: one or more \textbf{engine classes} that extend an \gls{spi} class, and a \textbf{\texttt{Provider} subclass} that registers them under a service type and an algorithm name. Listing~\ref{lst:ch1-custom-provider} defines a provider named \texttt{Study} that offers a toy message digest, which XORs all input bytes together. It is \textbf{not secure} and only shows the structure.
+
+\begin{listing}[H]
+\caption{A Custom Security Provider with a Toy Message Digest}
+\label{lst:ch1-custom-provider}
+\begin{minted}[fontsize=\footnotesize]{java}
+package com.crypto.ch1;
+
+import java.security.MessageDigest;
+import java.security.MessageDigestSpi;
+import java.security.Provider;
+import java.security.Security;
+import java.util.HexFormat;
+
+public class CustomProviderDemo {
+
+    // 1. The engine: implements the SPI (toy XOR, NOT secure)
+    public static final class XorDigest extends MessageDigestSpi {
+        private byte state;
+
+        @Override
+        protected void engineUpdate(byte input) {
+            state ^= input;
+        }
+
+        @Override
+        protected void engineUpdate(byte[] input, int offset, int len) {
+            for (int i = offset; i < offset + len; i++) {
+                engineUpdate(input[i]);
+            }
+        }
+
+        @Override
+        protected byte[] engineDigest() {
+            byte[] result = {state};
+            engineReset();
+            return result;
+        }
+
+        @Override
+        protected void engineReset() {
+            state = 0;
+        }
+    }
+
+    // 2. The provider: maps (service type, algorithm) to the implementing class
+    public static final class StudyProvider extends Provider {
+        public StudyProvider() {
+            super("Study", "1.0", "Study provider with a toy XOR digest");
+            putService(new Service(this, "MessageDigest", "XOR",
+                XorDigest.class.getName(), null, null));
+        }
+    }
+
+    // 3. The application: uses only the standard JCA service class
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new StudyProvider());
+
+        MessageDigest md = MessageDigest.getInstance("XOR", "Study");
+        byte[] digest = md.digest(new byte[] {0x01, 0x02, 0x04});
+
+        System.out.println("Provider : " + md.getProvider().getName());
+        System.out.println("Algorithm: " + md.getAlgorithm());
+        System.out.println("Digest   : " + HexFormat.of().formatHex(digest));
+    }
+}
+\end{minted}
+\end{listing}
+
+Running Listing~\ref{lst:ch1-custom-provider} prints the output in Listing~\ref{lst:ch1-custom-output}.
+
+\begin{listing}[H]
+\caption{Output of the Custom Provider}
+\label{lst:ch1-custom-output}
+\begin{minted}[linenos=false]{text}
+Provider : Study
+Algorithm: XOR
+Digest   : 07
+\end{minted}
+\end{listing}
+
+The application never refers to \texttt{XorDigest} directly. It asks the \gls{jca} for \texttt{"XOR"} from \texttt{"Study"}, and the \gls{jca} creates the engine and delegates the calls to it. A message digest provider does not need \gls{jce} signing.
+
+\subsection{Architecture of the Bouncy Castle APIs}
+Originally developed to support encryption on the \gls{j2me} platform, Bouncy Castle evolved into a modular, layered architecture (from version 1.46 onward) that decouples high-level cryptographic protocols from underlying cryptographic providers. This layered structure allows applications to run against the BC \gls{jca}/\gls{jce} Provider, Bouncy Castle's low-level lightweight \gls{api}, or third-party \gls{jca}/\gls{jce} providers such as \glspl{hsm}.
+ Figure~\ref{fig:bc-api-layout} shows the layout.
+
+\begin{figure}[H]
+\centering
+\caption{The high-level layout of the Bouncy Castle APIs (FIPS and General)}
+\label{fig:bc-api-layout}
+\begin{tikzpicture}[
+    node distance=0.4cm,
+    box/.style={draw=black, fill=white, thick, minimum height=0.9cm, align=center, font=\small\sffamily},
+    corebg/.style={draw=blue!50!black, fill=blue!15, thick, inner sep=0.35cm}
+]
+    % --- Top Layer: Supporting APIs ---
+    \node[box, minimum width=3.4cm] (pkix) {PKIX APIs};
+    \node[box, minimum width=2.2cm, above=0.25cm of pkix] (smime) {S/MIME};
+    \node[box, minimum width=2.6cm, right=0.45cm of pkix] (openpgp) {OpenPGP APIs};
+    \node[box, minimum width=2.4cm, right=0.45cm of openpgp] (tls) {TLS APIs};
+    \node[box, minimum width=2.4cm, above=0.25cm of tls] (bcjsse) {BC JSSE};
+
+    % --- Bottom Foundation Coordinates ---
+    % Left vertical pillar of the L-shaped BC Core APIs + Horizontal base
+    \coordinate (core_tl) at ([yshift=-0.55cm]pkix.south west);
+    \coordinate (core_bl) at ([yshift=-2.65cm]pkix.south west);
+    \coordinate (core_br) at ([yshift=-2.65cm]tls.south east);
+    \coordinate (core_tr_low) at ([yshift=-1.65cm]tls.south east);
+    \coordinate (core_step_in) at ([xshift=2.2cm, yshift=-1.65cm]pkix.south west);
+    \coordinate (core_step_up) at ([xshift=2.2cm, yshift=-0.55cm]pkix.south west);
+
+    % Blue container background
+    \fill[blue!18, draw=blue!60!black, thick] 
+        ([xshift=-0.3cm, yshift=0.3cm]core_tl) rectangle ([xshift=0.3cm, yshift=-0.3cm]core_br);
+
+    % L-Shaped BC Core APIs Block
+    \filldraw[fill=white, draw=black, thick]
+        (core_tl) -- (core_step_up) -- (core_step_in) -- (core_tr_low) -- (core_br) -- (core_bl) -- cycle;
+    \node[font=\small\sffamily] at ($(core_bl)!0.5!(core_tr_low)$) {BC Core APIs};
+
+    % BC JCA/JCE Provider Block sitting inside the L-notch
+    \filldraw[fill=white, draw=black, thick]
+        ([xshift=0.25cm]core_step_up) rectangle ([yshift=0.25cm]core_tr_low);
+    \node[font=\small\sffamily] at ($([xshift=0.25cm]core_step_up)!0.5!([yshift=0.25cm]core_tr_low)$) {BC JCA/JCE Provider};
+
+\end{tikzpicture}
+\end{figure}
+
+\subsubsection{The BC Core API}
+Located primarily under \texttt{org.bouncycastle.crypto}, the BC Core \gls{api} is traditionally referred to as the \textbf{lightweight API}. Designed originally for resource-constrained devices, it acts as a low-level cryptographic ``algebra'' that allows ciphers, digests, modes, \glspl{mac}, and signature engines to be mixed and matched directly without \gls{jca} overhead. 
+\begin{itemize}
+    \item \textbf{Usage Caution:} Because the lightweight \gls{api} permits arbitrary combinations without \gls{jca} guardrails, developers must ensure they only assemble vetted, secure algorithm/mode combinations.
+    \item \textbf{ASN.1 Library:} The core layer also includes Bouncy Castle's low-level \gls{asn1} classes (\texttt{org.bouncycastle.asn1.*}) for encoding keys, timestamps, and protocol primitives across all supported platforms.
+\end{itemize}
+
+\subsubsection{The BC Provider}
+The Bouncy Castle \gls{jca}/\gls{jce} Provider is constructed directly on top of the BC Core lightweight classes and \gls{asn1} library. Rather than duplicating cryptographic math, the provider layer implements standard \gls{jca}/\gls{jce} \glspl{spi} (\texttt{*Spi} classes) to expose the underlying lightweight engines and \gls{asn1} key/parameter encodings through standard Java security \glspl{api}.
+
+\subsection{The Supporting APIs}
+The supporting \glspl{api} implement higher-level protocols—such as \gls{cms}, PKCS\#10, PKCS\#12, \gls{smime}, OpenPGP, \gls{dtls}/\gls{tls}, \gls{ocsp}, \gls{tsp}, \gls{cmp}, \gls{crmf}, \gls{est}, \gls{pem}, and X.509 certificates. Built around stream-based \textbf{operator interfaces} (such as \texttt{DigestCalculator} and \texttt{ContentSigner}), these \glspl{api} are provider-agnostic and separate their backend implementations by package suffix:
+\begin{itemize}
+    \item \textbf{\texttt{.jcajce} packages:} Operators backed by any standard \gls{jca}/\gls{jce} provider (e.g., \texttt{BC}, \texttt{BCFIPS}, or an \gls{hsm}).
+    \item \textbf{\texttt{.bc} packages:} Operators backed directly by the Bouncy Castle lightweight \gls{api}.
+\end{itemize}
+
+In the general Bouncy Castle distribution, the supporting \glspl{api} are packaged across four \glspl{jar}:
+\begin{enumerate}
+    \item \textbf{\texttt{bcpkix}:} X.509 certificates, \gls{cms}, PKCS\#10/\#12, \gls{ocsp}, \gls{tsp}, \gls{cmp}, and \gls{est}.
+    \item \textbf{\texttt{bcpg}:} OpenPGP message and key ring processing.
+    \item \textbf{\texttt{bcmail}:} JavaMail-based \gls{smime} processing (built atop \texttt{bcpkix}).
+    \item \textbf{\texttt{bctls}:} Low-level (D)\gls{tls} \glspl{api} and the \texttt{BCJSSE} provider.
+\end{enumerate}
+
+Listing~\ref{lst:ch1-operators} computes the same digest through both kinds of operator.
+
+\begin{listing}[H]
+\caption{Provider-Agnostic Operator Pattern (\texttt{.jcajce} vs. \texttt{.bc})}
+\label{lst:ch1-operators}
+\begin{minted}{java}
+package com.crypto.ch1;
+
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.Security;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.operator.DigestCalculator;
+import org.bouncycastle.operator.DigestCalculatorProvider;
+import org.bouncycastle.operator.bc.BcDigestCalculatorProvider;
+import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder;
+import org.bouncycastle.util.encoders.Hex;
+
+public class SupportingApiOperatorDemo {
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        byte[] payload = "Enterprise Security Manual".getBytes(StandardCharsets.UTF_8);
+        AlgorithmIdentifier sha256Id = new AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256);
+
+        // 1. JCA/JCE-backed Operator (.jcajce package)
+        DigestCalculatorProvider jcaProv = new JcaDigestCalculatorProviderBuilder()
+                .setProvider("BC")
+                .build();
+        System.out.println("JCA Operator SHA-256 : " + hashWithOperator(jcaProv.get(sha256Id), payload));
+
+        // 2. Lightweight Core-backed Operator (.bc package)
+        DigestCalculatorProvider bcProv = new BcDigestCalculatorProvider();
+        System.out.println("Core Operator SHA-256: " + hashWithOperator(bcProv.get(sha256Id), payload));
+    }
+
+    private static String hashWithOperator(DigestCalculator calc, byte[] data) throws Exception {
+        try (OutputStream os = calc.getOutputStream()) {
+            os.write(data);
+        }
+        return Hex.toHexString(calc.getDigest());
+    }
+}
+\end{minted}
+\end{listing}
+
+\subsection{The Bouncy Castle FIPS Distribution}
+The Bouncy Castle FIPS distributions are built on cryptographic modules certified to \textbf{\gls{fips} 140-3 Level 1}. They enable organizations to develop Java applications for environments requiring FIPS-approved cryptography or formal FIPS compliance, and also serve as a foundation for higher-level certifications such as Common Criteria.
+
+Certificates are issued by the \gls{cmvp} for a specific module version. Table~\ref{tab:ch1-fips-certificates} lists the \gls{fips} 140-3 certificates of the Java module, BC-FJA, as checked in December 2026. Both apply only when the module is operated in approved mode.
+
+\begin{table}[H]
+\caption{FIPS 140-3 certificates of BC-FJA}
+\label{tab:ch1-fips-certificates}
+\centering
+\footnotesize
+\begin{tabular}{|l|l|l|l|}
+\hline
+\textbf{Certificate} & \textbf{Module version} & \textbf{Sunset date} & \textbf{Note} \\ \hline
+\href{https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4743}{\#4743} & 2.0.0 & 28 July 2029 & \\ \hline
+\href{https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4943}{\#4943} & 2.1.1 & 16 January 2030 & Interim validation \\ \hline
+\end{tabular}
+\end{table}
+
+The older \gls{fips} 140-2 certificates moved to the \gls{cmvp} historical list in September 2026. \gls{nist} still supports using those modules in existing systems, but federal agencies should not include them in new procurements. Check the certificate pages for the current status before relying on a version.
+
+\begin{quote}
+\textbf{Compliance Warning:} Simply adding the \gls{fips} \glspl{jar} to your classpath does \emph{not} automatically make an application FIPS-compliant. The \gls{fips} \gls{api} must be configured and operated strictly in accordance with the official \gls{nist}-accepted \emph{FIPS Security Policy} document associated with that specific module release.
+\end{quote}
+
+\subsubsection{How the FIPS Distribution is Different}
+When architecting applications that run across both standard (non-FIPS) and regulated (FIPS) environments, teams must account for three fundamental differences between the general Bouncy Castle distribution and the FIPS distribution:
+
+{\raggedright
+\begin{enumerate}
+    \item \textbf{Locked-Down Low-Level API:} In the general distribution, the lightweight API (\texttt{org.bouncycastle.crypto}) allows developers to mix and match primitives freely. In the FIPS distribution, this flexible low-level API is hidden so developers can only invoke cryptographic operations along vetted, FIPS-compliant pathways. A low-level API still exists beneath the provider, but it is strictly constrained.
+    \item \textbf{Approved-Only vs. Non-Approved Operating Modes:} The FIPS provider can execute in two distinct modes:
+    \begin{itemize}
+        \item \textbf{Approved-Only Mode:} Restricts execution strictly to NIST FIPS-approved algorithms and key sizes. Any attempt to use non-approved algorithms is blocked. The system property \texttt{org.bouncycastle.fips.approved\_only=true} starts the module in this mode.
+        \item \textbf{Non-Approved Mode:} Exposes the full set of algorithms implemented inside the FIPS module (useful when migrating legacy systems or operating in mixed environments).
+    \end{itemize}
+    \item \textbf{Curated Algorithm Scope:} Not every algorithm available in the general Bouncy Castle distribution is present in the FIPS distribution. Because FIPS validation is costly and time-consuming, the FIPS module focuses primarily on algorithms referenced in current \gls{ietf} standards.
+\end{enumerate}
+\par}
+
+\subsubsection{The BC FIPS Providers}
+There are three variations of the Bouncy Castle FIPS provider---one for general \glspl{jvm} and two for Android platforms, listed in Table~\ref{tab:ch1-fips-providers}:
+
+\begin{table}[H]
+\caption{Bouncy Castle FIPS provider names and provider classes}
+\label{tab:ch1-fips-providers}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{|l|l|l|}
+\hline
+\textbf{Name} & \textbf{Provider Class} & \textbf{Platform} \\ \hline
+\texttt{BCFIPS} & \texttt{org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider} & General JVM \\ \hline
+\texttt{SCFIPS} & \texttt{org.stripycastle.jcajce.provider.StripyCastleFipsProvider} & Android (installed on device) \\ \hline
+\texttt{SCFDEX} & \texttt{org.spongycastle.jcajce.provider.SpongyCastleFipsProvider} & Android (Application DEX) \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{\texttt{BCFIPS}:} The primary distribution under \texttt{org.bouncycastle} certified for general JVM environments.
+    \item \textbf{\texttt{SCFIPS}:} The \texttt{org.stripycastle} module, installed on the device itself so that its start-up tests run correctly. Android 5.1, 6.0 and 8.1 were tested under the \gls{fips} 140-2 certificate \#3152, which is now historical. The two 140-3 certificates list no Android test platform. Bouncy Castle provides the Android releases only through its early access program.
+    \item \textbf{\texttt{SCFDEX}:} Follows the \texttt{org.spongycastle} package convention for bundling inside an Android application \gls{dex} file. Some start-up tests are disabled, so Bouncy Castle describes it as \gls{fips} \emph{derived}, not \gls{fips} \emph{compliant}.
+\end{itemize}
+
+\subsubsection{The BC FIPS Supporting APIs}
+The higher-level supporting \glspl{api} (\gls{pkix}, \gls{smime}, OpenPGP, and \gls{tls}) are also available for the FIPS distributions, but with key architectural constraints compared to the general distribution:
+
+\begin{itemize}
+    \item \textbf{JCA/JCE Operators Only:} Supporting APIs in the FIPS distribution rely exclusively on JCA/JCE provider operators (\texttt{.jcajce} packages). There are no \texttt{.bc} lightweight operator implementations.
+    \item \textbf{Approved-Mode Filtering:} When \texttt{BCFIPS} is configured in \textbf{approved-only mode}, algorithms supported by the high-level protocol APIs that are not FIPS-approved will be unavailable at runtime.
+    \item \textbf{Artifact Naming Conventions:} Each FIPS provider variant has its own corresponding set of four supporting \glspl{jar}, listed in Table~\ref{tab:ch1-fips-jars}:
+\end{itemize}
+
+\begin{table}[H]
+\caption{Supporting API JAR prefixes across BC FIPS distributions}
+\label{tab:ch1-fips-jars}
+\centering
+\footnotesize
+\begin{tabular}{|l|l|l|l|l|}
+\hline
+\textbf{Provider} & \textbf{PKIX / CMS / TSP} & \textbf{S/MIME} & \textbf{OpenPGP} & \textbf{(D)TLS / JSSE} \\ \hline
+\texttt{BCFIPS} & \texttt{bcpkix-fips} & \texttt{bcmail-fips} & \texttt{bcpg-fips} & \texttt{bctls-fips} \\ \hline
+\texttt{SCFIPS} & \texttt{scpkix-fips} & \texttt{scmail-fips} & \texttt{scpg-fips} & \texttt{sctls-fips} \\ \hline
+\texttt{SCFDEX} & \texttt{scpkix-fipsdx} & \texttt{scmail-fipsdx} & \texttt{scpg-fips} & \texttt{sctls-fipsdx} \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Practical Pattern: Supporting Both FIPS and Non-FIPS Environments}
+When an application is deployed in both \gls{fips} and non-\gls{fips} environments, avoid hardcoding \texttt{"BC"} or \texttt{"BCFIPS"} throughout your business logic. Instead, centralize provider initialization at application startup and pass the resolved \texttt{Provider} instance (or provider name) into \gls{jca}/\gls{jce} calls and \texttt{.jcajce} operator builders, as in Listing~\ref{lst:ch1-dual-env}.
+
+\captionof{listing}{Environment-Agnostic Provider Initialization for FIPS and Non-FIPS Deployments}
+\label{lst:ch1-dual-env}
+\begin{minted}{java}
+package com.crypto.ch1;
+
+import java.security.Provider;
+import java.security.Security;
+import javax.crypto.Cipher;
+import org.bouncycastle.operator.DigestCalculatorProvider;
+import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder;
+
+public class DualEnvironmentProviderFactory {
+
+    /**
+     * Registers and returns either BCFIPS (approved-only or general) or standard BC
+     * based on environment configuration, keeping downstream protocol code identical.
+     */
+    public static Provider initCryptoProvider(boolean fipsRequired, boolean approvedOnly) throws Exception {
+        Provider provider;
+
+        if (fipsRequired) {
+            // Load BouncyCastleFipsProvider reflectively so non-FIPS builds still compile
+            // without requiring both bcprov and bc-fips on the same classpath.
+            Class<?> fipsClass = Class.forName(
+                "org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider");
+
+            if (approvedOnly) {
+                // Approved-only mode: blocks non-FIPS algorithms (e.g., ChaCha20, MD5)
+                // The method exists only in bc-fips, hence reflection again.
+                Class.forName("org.bouncycastle.crypto.CryptoServicesRegistrar")
+                    .getMethod("setApprovedOnlyMode", boolean.class)
+                    .invoke(null, true);
+            }
+            // Configure HYBRID entropy pool on construction
+            provider = (Provider) fipsClass
+                .getConstructor(String.class)
+                .newInstance("C:HYBRID;ENABLE{ALL};");
+        } else {
+            Class<?> bcClass = Class.forName(
+                "org.bouncycastle.jce.provider.BouncyCastleProvider");
+            provider = (Provider) bcClass.getDeclaredConstructor().newInstance();
+        }
+
+        if (Security.getProvider(provider.getName()) == null) {
+            Security.addProvider(provider);
+        }
+        return provider;
+    }
+
+    public static void main(String[] args) throws Exception {
+        boolean fipsMode = Boolean.getBoolean("app.crypto.fips");
+        Provider activeProvider = initCryptoProvider(fipsMode, fipsMode);
+
+        // Downstream JCA and .jcajce operator code works identically in both modes
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding", activeProvider);
+        DigestCalculatorProvider digCalcProv = new JcaDigestCalculatorProviderBuilder()
+                .setProvider(activeProvider)
+                .build();
+
+        System.out.println("Active Provider : " + activeProvider.getName());
+        System.out.println("Cipher Algorithm: " + cipher.getAlgorithm());
+    }
+}
+\end{minted}
+
+\begin{quote}
+\textbf{Classpath Rule for Teams:} Never place the general \texttt{bcprov-jdk18on} JAR and the \texttt{bc-fips} JAR on the runtime classpath at the same time---they share package namespaces and will cause classloading conflicts. Use separate Gradle source sets, profiles, or deployment configurations for FIPS vs. non-FIPS builds.
+\end{quote}

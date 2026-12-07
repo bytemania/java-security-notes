@@ -5,6 +5,7 @@
 
 \usepackage[acronym]{glossaries}
 \makeglossaries
+\input{preamble/acronyms.tex}
 
 
 \usepackage{hyperref}
@@ -44,6 +45,9 @@
 \usepackage{tablefootnote}
 
 \usepackage{minted}
+% Print listing captions above the code
+\floatstyle{plaintop}
+\restylefloat{listing}
 \usepackage{caption}
 \usepackage{xcolor}
 
@@ -70,7 +74,7 @@
 \usepackage{tikz}
 \usepackage[export]{adjustbox}
 \usepackage[T1]{fontenc}
-\usetikzlibrary{arrows.meta,positioning,decorations.pathreplacing}
+\usetikzlibrary{arrows.meta,positioning,decorations.pathreplacing,calc}
 \definecolor{tcol}{HTML}{BCD3EE}\definecolor{lcol}{HTML}{FAD7A0}\definecolor{vcol}{HTML}{C8E6C9}
 \definecolor{idc}{HTML}{BCD3EE}\definecolor{flc}{HTML}{FAD7A0}\definecolor{lnc}{HTML}{E1BEE7}
 \definecolor{chc}{HTML}{C8E6C9}\definecolor{pdc}{HTML}{DDDDDD}

@@ -194,6 +194,7 @@ Types can be restricted using subtyping constraints:
     integer constants:
 \begin{listing}[H]
 \caption{Enumerated Type Example}
+\label{lst:asn1-enumerated}
 \begin{minted}{text}
 UserRole ::= ENUMERATED { admin(0), operator(1), auditor(2) }
 \end{minted}
@@ -236,6 +237,7 @@ Structured types act as containers:
 
 \begin{listing}[H]
 \caption{Sequency Structured Type Example}
+\label{lst:asn1-sequence}
 \begin{minted}{text}
 SimpleStructure ::= SEQUENCE {
   version INTEGER DEFAULT 0,
@@ -904,3 +906,14 @@ Two practical points are worth remembering when working with real systems. First
     \item The Bouncy Castle documentation and the Javadoc for \texttt{org.bouncycastle.asn1}.
 \end{itemize}
 
+
+\subsection{Videos}
+
+The following videos help with understanding the topics of this chapter:
+
+\begin{itemize}
+    \item PragmaDev Software, \href{https://www.youtube.com/watch?v=EccHushRhWs}{\emph{Introduction to ASN.1}} (YouTube).\\
+    \url{https://www.youtube.com/watch?v=EccHushRhWs}
+    \item Zariga Tongy, \href{https://www.youtube.com/watch?v=7FGsigYILJo}{\emph{x.509 certificate tutorial OID rfc 2986, Algorithms Identifiers for Public Key Infrastructure ASN.1}} (YouTube).\\
+    \url{https://www.youtube.com/watch?v=7FGsigYILJo}
+\end{itemize}
