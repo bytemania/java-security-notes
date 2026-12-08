@@ -1,0 +1,211 @@
+\clearpage
+\section{Installing Bouncy Castle}
+\label{app:installation}
+
+This appendix describes how to install and configure the Bouncy Castle providers. The commands and output were tested with Temurin 25 on macOS and Bouncy Castle 1.87.
+
+\subsection{Getting the Libraries}
+
+The artifacts are published on Maven Central under the group \texttt{org.bouncycastle}. The suffix \texttt{jdk18on} means Java~1.8 and later. Table~\ref{tab:app-artifacts} lists the ones used most often.
+
+\begin{table}[H]
+\caption{Main Bouncy Castle artifacts}
+\label{tab:app-artifacts}
+\centering
+\begin{tabular}{|l|l|l|}
+\hline
+\textbf{Artifact} & \textbf{Contents} & \textbf{Also needs} \\ \hline
+\texttt{bcprov-jdk18on} & The \texttt{BC} provider and the lightweight \gls{api} & Nothing \\ \hline
+\texttt{bcutil-jdk18on} & Supporting \gls{asn1} classes & \texttt{bcprov} \\ \hline
+\texttt{bcpkix-jdk18on} & Certificates, \gls{cms}, \gls{ocsp}, \gls{tsp} & \texttt{bcutil} \\ \hline
+\texttt{bctls-jdk18on} & \gls{tls} and the \texttt{BCJSSE} provider & See its \texttt{pom} file \\ \hline
+\end{tabular}
+\end{table}
+
+A build tool resolves these dependencies by itself, as in Listing~\ref{lst:app-dependency}. When copying \glspl{jar} by hand, include every artifact in the ``Also needs'' column, and keep all of them on the same version.
+
+\begin{listing}[H]
+\caption{Declaring Bouncy Castle with Gradle and Maven}
+\label{lst:app-dependency}
+\begin{minted}{kotlin}
+// Gradle (Kotlin DSL)
+implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
+\end{minted}
+\begin{minted}{xml}
+<!-- Maven -->
+<dependency>
+    <groupId>org.bouncycastle</groupId>
+    <artifactId>bcpkix-jdk18on</artifactId>
+    <version>1.87</version>
+</dependency>
+\end{minted}
+\end{listing}
+
+\subsection{Ways to Install a Provider}
+
+A provider can be installed \emph{statically}, by configuring the Java runtime, or at \emph{runtime}, from application code. Static installation tends to cause fewer problems. Table~\ref{tab:app-install-ways} compares the options.
+
+\begin{table}[H]
+\caption{Ways to install a provider}
+\label{tab:app-install-ways}
+\centering
+\begin{tabularx}{\textwidth}{|l|X|X|}
+\hline
+\textbf{Method} & \textbf{Advantage} & \textbf{Drawback} \\ \hline
+Static & No code changes; every application on that configuration sees the provider & Depends on how each machine is set up \\ \hline
+\texttt{Security.addProvider} & Travels with the application & Must run before the first use of the provider \\ \hline
+Provider object & No change to the global provider list & Every call has to pass the object \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Static Installation}
+
+Static installation adds a \texttt{security.provider.N} entry, where \texttt{N} is the precedence and 1 is the highest. Table~\ref{tab:app-java-versions} shows what changed in Java~9.
+
+\begin{table}[H]
+\caption{Static installation by Java version}
+\label{tab:app-java-versions}
+\centering
+\begin{tabularx}{\textwidth}{|l|X|X|}
+\hline
+ & \textbf{Java 8 and earlier} & \textbf{Java 9 and later} \\ \hline
+Configuration file & \texttt{\$JAVA\_HOME/jre/lib/security/ java.security} & \texttt{\$JAVA\_HOME/conf/security/ java.security} \\ \hline
+Where the \gls{jar} goes & \texttt{jre/lib/ext}, or the class path & Class path or module path (\texttt{lib/ext} was removed) \\ \hline
+\end{tabularx}
+\end{table}
+
+The entry can name the provider class. Older Bouncy Castle releases did not support service loading, but release 1.87 ships a \texttt{META-INF/services/java.security.Provider} file, so on Java~9 and later the short name \texttt{BC} works too. Both forms in Listing~\ref{lst:app-static} were tested, with the \gls{jar} on the class path.
+
+\begin{listing}[H]
+\caption{Two forms of the static entry (use only one)}
+\label{lst:app-static}
+\begin{minted}{properties}
+# By class name
+security.provider.14=org.bouncycastle.jce.provider.BouncyCastleProvider
+
+# By provider name (Java 9 and later, tested with BC 1.87)
+security.provider.14=BC
+\end{minted}
+\end{listing}
+
+Use the first free number: 14 on the \gls{jdk} used here, which already defines 13 providers. If you insert \texttt{BC} higher up, renumber the entries below it. The Bouncy Castle wiki advises against placing it at position~1, because parts of the \gls{jdk} can depend on the provider there. The entry can also go in your own override file, loaded with \texttt{-Djava.security.properties}, so that the \gls{jdk} stays untouched.
+
+\subsection{Runtime Installation}
+
+Listing~\ref{lst:app-runtime} shows both runtime methods. The first registers the provider for the whole \gls{jvm}; the second uses it for one service only.
+
+\begin{listing}[H]
+\caption{Installing the provider from code}
+\label{lst:app-runtime}
+\begin{minted}{java}
+// 1. Register once, early, then refer to the provider by name
+Security.addProvider(new BouncyCastleProvider());
+Cipher byName = Cipher.getInstance("AES/GCM/NoPadding", "BC");
+
+// 2. Pass the object; the global provider list does not change
+Cipher byObject = Cipher.getInstance("AES/GCM/NoPadding",
+        new BouncyCastleProvider());
+\end{minted}
+\end{listing}
+
+\texttt{addProvider} appends to the end of the list. Use \texttt{Security.insertProviderAt} to choose a position.
+
+\subsection{Verifying the Installation}
+
+The program in Listing~\ref{lst:app-check} reports whether \texttt{BC} is installed, its version, the \gls{jar} it was loaded from, and its precedence.
+
+\begin{listing}[H]
+\caption{Checking which provider is installed}
+\label{lst:app-check}
+\begin{minted}{java}
+import java.security.Provider;
+import java.security.Security;
+
+public class InstallCheck {
+    public static void main(String[] args) {
+        Provider bc = Security.getProvider("BC");
+        if (bc == null) {
+            System.out.println("BC is not installed");
+            return;
+        }
+        System.out.println(bc.getName() + " " + bc.getVersionStr());
+        System.out.println(bc.getClass().getProtectionDomain().getCodeSource()
+                .getLocation().getPath().replaceAll(".*/", ""));
+        int position = 1;
+        for (Provider p : Security.getProviders()) {
+            if (p == bc) System.out.println("Position: " + position);
+            position++;
+        }
+    }
+}
+\end{minted}
+\end{listing}
+
+With the static entry in a file called \texttt{bc.security}, the commands in Listing~\ref{lst:app-check-run} produce the output in Listing~\ref{lst:app-check-output}.
+
+\begin{listing}[H]
+\caption{Running the check}
+\label{lst:app-check-run}
+\begin{minted}[linenos=false]{bash}
+javac InstallCheck.java
+java -Djava.security.properties=bc.security \
+     -cp .:bcprov-jdk18on-1.87.jar InstallCheck
+\end{minted}
+\end{listing}
+
+\begin{listing}[H]
+\caption{Output of the installation check}
+\label{lst:app-check-output}
+\begin{minted}[linenos=false]{text}
+BC 1.87
+bcprov-jdk18on-1.87.jar
+Position: 14
+\end{minted}
+\end{listing}
+
+\subsection{Configuring the Providers}
+
+Providers are configured through system properties, through a string passed to the constructor, or through a configuration object. Table~\ref{tab:app-properties} lists the three system properties of the \texttt{BC} provider. All three names are present in release 1.87.
+
+\begin{table}[H]
+\caption{System properties of the BC provider}
+\label{tab:app-properties}
+\centering
+\begin{tabularx}{\textwidth}{|l|X|}
+\hline
+\textbf{Property} & \textbf{Effect} \\ \hline
+\texttt{org.bouncycastle.asn1.allow\_unsafe\_integer} & Accepts \gls{asn1} integers padded with redundant sign bytes \\ \hline
+\texttt{org.bouncycastle.ec.disable\_mqv} & Removes the \gls{ec} \gls{mqv} key agreement \\ \hline
+\texttt{org.bouncycastle.dsa.FIPS186-2for1024bits} & Legacy: generates 1024-bit \gls{dsa} keys the \gls{fips} 186-2 way \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Installing the FIPS Providers}
+
+The same methods apply to \texttt{BCFIPS}, with these differences:
+
+\begin{itemize}
+    \item The artifact is \texttt{bc-fips}. Choose the version named on the certificate you rely on.
+    \item The user guide recommends \texttt{--module-path} rather than the class path after Java~8.
+    \item Do not combine \texttt{bc-fips} with the general \texttt{bcprov} \gls{jar}.
+    \item The constructor accepts a configuration string. \texttt{HYBRID} creates an entropy pool.
+    \item \texttt{BCJSSE} accepts \texttt{fips:BCFIPS}: \texttt{fips} restricts it to compliant cipher suites, and \texttt{BCFIPS} makes that its only cryptographic provider.
+\end{itemize}
+
+Listing~\ref{lst:app-fips} shows the static entries. These have not been tested here, because the \gls{fips} \glspl{jar} were not available.
+
+\begin{listing}[H]
+\caption{Static entries for a FIPS configuration (not tested)}
+\label{lst:app-fips}
+\begin{minted}[fontsize=\footnotesize]{properties}
+security.provider.1=org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider C:HYBRID;ENABLE{ALL};
+security.provider.2=org.bouncycastle.jsse.provider.BouncyCastleJsseProvider fips:BCFIPS
+\end{minted}
+\end{listing}
+
+\subsection{Further Reading}
+
+\begin{itemize}
+    \item \href{https://github.com/bcgit/bc-java/wiki/Provider-Installation}{Bouncy Castle wiki: Provider Installation}
+    \item \href{https://downloads.bouncycastle.org/fips-java/docs/BC-FJA-UserGuide-2.1.1.pdf}{BC-FJA User Guide 2.1.1}
+\end{itemize}

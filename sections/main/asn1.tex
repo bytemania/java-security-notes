@@ -2,9 +2,9 @@
 \section{ASN.1}
 
 \subsection{What is ASN.1?}
-\acrfull{asn1} is an ISO/ITU-T joint standard 
+\acrfull{asn1}\glsunset{asn1} is an \gls{iso}/\gls{itu}-T joint standard 
 (X.680–X.699 series) established in the 1980s that defines a formal, 
-language-agnostic data description notation. ASN.1 separates the 
+language-agnostic data description notation. \gls{asn1} separates the 
 \emph{abstract syntax} (the conceptual model and data schema) from the 
 \emph{transfer syntax} (the concrete binary or text encoding format 
 used on the wire). This decoupled design ensures that applications 
@@ -14,33 +14,33 @@ architectures (e.g., big-endian vs. little-endian,
 deterministically.
 
 \subsection{Where is it used?}
-ASN.1 is ubiquitous in mission-critical, high-assurance distributed 
+\gls{asn1} is ubiquitous in mission-critical, high-assurance distributed 
 systems:
 \begin{itemize}
-    \item \textbf{Public Key Infrastructure (PKI):} X.509 Public Key Certificates, Certificate Revocation Lists (CRLs), PKCS\#10 Certification Requests, and PKCS\#12 KeyStores.
-    \item \textbf{Cryptographic Messaging:} Cryptographic Message Syntax (CMS), PKCS\#7, S/MIME, and Time-Stamp Protocol (TSP).
-    \item \textbf{Identity and Directory Services:} LDAP (Lightweight Directory Access Protocol) and X.500 directories.
-    \item \textbf{Telecommunications \& Networking:} 4G/5G Radio Access Networks (RAN), LTE Radio Resource Control (RRC), Cellular roaming (MAP/CAP), and SNMP (Simple Network Management Protocol).
-    \item \textbf{Transportation \& Embedded Systems:} Vehicle-to-Everything (V2X) communications and Aviation Telecommunication Networks (ATN).
+    \item \textbf{\gls{pki}:} X.509 Public Key Certificates, \glspl{crl}, \gls{pkcs}~\#10 Certification Requests, and \gls{pkcs}~\#12 KeyStores.
+    \item \textbf{Cryptographic Messaging:} \gls{cms}, \gls{pkcs}~\#7, \gls{smime}, and \gls{tsp}.
+    \item \textbf{Identity and Directory Services:} \gls{ldap} and X.500 directories.
+    \item \textbf{Telecommunications \& Networking:} 4G/5G \glspl{ran}, \gls{lte} \gls{rrc}, Cellular roaming (\gls{map}/\gls{cap}), and \gls{snmp}.
+    \item \textbf{Transportation \& Embedded Systems:} \gls{v2x} communications and \glspl{atn}.
 \end{itemize}
 
 \subsection{Why that is important for Cryptography}
 In cryptographic protocols, data structures must possess an unambiguous, 
-deterministic binary representation. When a digital signature or Message 
-Authentication Code (MAC) is calculated over a data structure, both the 
+deterministic binary representation. When a digital signature or \gls{mac} 
+ is calculated over a data structure, both the 
 signer and the verifier must evaluate \emph{exact byte-for-byte matches}. 
 
-Without a formal data notation and canonical encoding rules (such as DER), 
+Without a formal data notation and canonical encoding rules (such as \gls{der}), 
 minor differences in field ordering, whitespace, default field inclusion, 
 or integer padding would alter the calculated cryptographic hash, 
-resulting in signature verification failures. ASN.1 provides the 
+resulting in signature verification failures. \gls{asn1} provides the 
 structural rigor required to guaranty bit-exact serializations across 
 disparate computer architectures.
 
 \subsection{Define Data}
 
 \subsubsection{Basic Syntax}
-ASN.1 syntax uses structural assignments (`::=`), type definitions, and specific capitalization rules:
+\gls{asn1} syntax uses structural assignments (`::=`), type definitions, and specific capitalization rules:
 \begin{itemize}
     \item \textbf{Type Names:} Must begin with an uppercase letter (e.g., 
     \texttt{UserProfile}, \texttt{CertificateSerialNumber}).
@@ -52,8 +52,8 @@ ASN.1 syntax uses structural assignments (`::=`), type definitions, and specific
 
 \subsubsection{Basic Organization}
 
-ASN.1 specifications are organized into self-contained modules.
-A module defines a scope for types and values, governed by an optional Object Identifier (OID):
+\gls{asn1} specifications are organized into self-contained modules.
+A module defines a scope for types and values, governed by an optional \gls{oid}:
 
 \begin{listing}[H]
 \caption{ASN.1 Module Organization}
@@ -72,20 +72,20 @@ END
 \end{listing}
 
 \subsubsection{Comments}
-ASN.1 supports two comment forms:
+\gls{asn1} supports two comment forms:
 \begin{itemize}
     \item \textbf{Single-line Comments:} Initiated by \texttt{--} and terminated by another \texttt{--} or the end of the line.
     \item \textbf{Block Comments:} Enclosed between \texttt{/*} and \texttt{*/}. Block comments can be nested.
 \end{itemize}
 
 \subsubsection{Object Identifiers (OIDs)}
-An Object Identifier is a dot-delimited sequence of integers representing a node in a global hierarchical registration tree managed jointly by ITU-T and ISO:
+An Object Identifier is a dot-delimited sequence of integers representing a node in a global hierarchical registration tree managed jointly by \gls{itu}-T and \gls{iso}:
 \begin{itemize}
-    \item \texttt{0}: ITU-T
-    \item \texttt{1}: ISO
-    \item \texttt{2}: Joint ISO/ITU-T
+    \item \texttt{0}: \gls{itu}-T
+    \item \texttt{1}: \gls{iso}
+    \item \texttt{2}: Joint \gls{iso}/\gls{itu}-T
 \end{itemize}
-For example, the OID \texttt{2.16.840.1.101.3.4.2.1} resolves to NIST's SHA-256 algorithm registration.
+For example, the \gls{oid} \texttt{2.16.840.1.101.3.4.2.1} resolves to \gls{nist}'s \gls{sha}-256 algorithm registration.
 
 \subsubsection{Explicit vs. Implicit Tagging}
 Tagging resolves ambiguities when encoding optional or 
@@ -103,12 +103,12 @@ context-specific fields within structured containers:
     the selected variant.
 \end{itemize}
 
-Standard RFC modules demonstrate this tagging organization: \texttt{PKIX1Explicit88} defaults to explicit tagging for unambiguous
+Standard \gls{rfc} modules demonstrate this tagging organization: \texttt{PKIX1Explicit88} defaults to explicit tagging for unambiguous
 parsing, while \texttt{PKIX1Implicit88} utilizes implicit tagging to 
 minimize bandwidth.
 
 \subsubsection{Imports}
-The \texttt{IMPORTS} clause allows an ASN.1 module to incorporate 
+The \texttt{IMPORTS} clause allows an \gls{asn1} module to incorporate 
 types, values, or Object Identifiers defined in external modules. 
 This promotes modularity and prevents redundant schema definitions. 
 
@@ -130,7 +130,7 @@ IMPORTS
 
 If a module contains an \texttt{IMPORTS} section with no listed 
 entities (e.g., \texttt{IMPORTS ;}), it explicitly declares that 
-it depends on no external ASN.1 definitions.
+it depends on no external \gls{asn1} definitions.
 
 \subsubsection{Exports}
 The \texttt{EXPORTS} clause specifies which local types, values, 
@@ -148,7 +148,7 @@ EXPORTS UserProfile, UserProfileMetadata, id-userProfile-OID;
 \end{listing}
 
     \item \textbf{Export All (Omitted Clause):} If the \texttt{EXPORTS} 
-    clause is omitted entirely from the module header, ASN.1 defaults 
+    clause is omitted entirely from the module header, \gls{asn1} defaults 
     to exporting \emph{all} types and values defined within that module.
     
     \item \textbf{Export Nothing:} If the header specifies 
@@ -165,7 +165,7 @@ EXPORTS ; -- Prevents external modules from importing any definitions
 \end{itemize}
 
 \subsubsection{Basic Types}
-ASN.1 provides foundational primitive types:
+\gls{asn1} provides foundational primitive types:
 \begin{itemize}
     \item \texttt{BOOLEAN}: Evaluates to \texttt{TRUE} or \texttt{FALSE}.
     \item \texttt{INTEGER}: Arbitrary-precision signed 
@@ -175,7 +175,7 @@ ASN.1 provides foundational primitive types:
     \item \texttt{OBJECT IDENTIFIER}: Hierarchical path 
     notation for registered entities.
     \item \texttt{Date}, \texttt{Time-of-Day}, 
-    \texttt{Date-Time}: Modern ISO 8601-compliant primitive 
+    \texttt{Date-Time}: Modern \gls{iso} 8601-compliant primitive 
     types (X.680 Annex F).
     \item \texttt{UTCTime}: Two-digit year timestamp 
     (\texttt{YYMMDDhhmmssZ}).
@@ -201,22 +201,22 @@ UserRole ::= ENUMERATED { admin(0), operator(1), auditor(2) }
 \end{listing}
     \item \textbf{Default Values:} Fields assigned a default 
     value via the \texttt{DEFAULT} keyword. In canonical 
-    encoding (DER), fields matching their default values are omitted
+    encoding (\gls{der}), fields matching their default values are omitted
     from serialization.
 \end{itemize}
 
 \subsubsection{String Types}
-ASN.1 defines specialized string types suited for distinct character sets:
+\gls{asn1} defines specialized string types suited for distinct character sets:
 \begin{itemize}
     \item \texttt{BIT STRING}: An arbitrary sequence of bits, prefixed
     by an indicator of trailing unused pad bits.
     \item \texttt{OCTET STRING}: Unstructured byte arrays.
-    \item \texttt{IA5String}: International Alphabet 5 (ASCII, 0–127).
+    \item \texttt{IA5String}: International Alphabet 5 (\gls{ascii}, 0–127).
     \item \texttt{UTF8String}: Universal Transformation Format 
     8-bit characters.
-    \item \texttt{VisibleString}: Printable ASCII characters 
+    \item \texttt{VisibleString}: Printable \gls{ascii} characters 
     excluding control codes.
-    \item \textbf{Other Strings:} \texttt{PrintableString}, \texttt{BMPString} (Unicode UCS-2), \texttt{NumericString}, \texttt{UniversalString} (UCS-4), \texttt{TeletexString} (T.61), and \texttt{VideotexString}.
+    \item \textbf{Other Strings:} \texttt{PrintableString}, \texttt{BMPString} (Unicode \gls{ucs}-2), \texttt{NumericString}, \texttt{UniversalString} (\gls{ucs}-4), \texttt{TeletexString} (T.61), and \texttt{VideotexString}.
 \end{itemize}
 
 \subsubsection{Structured Types}
@@ -249,25 +249,25 @@ SimpleStructure ::= SEQUENCE {
 \end{listing}
 
 \subsubsection{Advanced Types}
-Advanced ASN.1 features include:
+Advanced \gls{asn1} features include:
 \begin{itemize}
     \item \textbf{Information Object Classes (X.681):} Schema 
     templates used to define extensible frameworks (analogous to 
-    interfaces or generic classes in OOP).
+    interfaces or generic classes in \gls{oop}).
     \item \textbf{Parameterization (X.683):} Enables types to be 
     parameterized by values, types, or object sets.
     \item \textbf{ANY / ANY DEFINED BY:} Legacy constructs (now 
     superseded by Information Object Classes) used to encapsulate 
-    arbitrary structures identified by an accompanying OID.
+    arbitrary structures identified by an accompanying \gls{oid}.
 \end{itemize}
 
 \subsection{Send Data}
 
-Once an abstract ASN.1 data structure is populated, it is serialized 
+Once an abstract \gls{asn1} data structure is populated, it is serialized 
 using a concrete encoding rule set.
 
 \subsubsection{Basic Encoding Rules (BER)}
-\acrfull{ber} uses the \textbf{Tag-Length-Value (TLV)} format:
+\acrfull{ber}\glsunset{ber} uses the \textbf{\gls{tlv}} format:
 \begin{itemize}
     \item \textbf{Tag:} Identifies the class (Universal, Application, 
     Context-Specific, Private), primitive/constructed flag, and tag 
@@ -278,9 +278,9 @@ using a concrete encoding rule set.
     bytes.
     \item \textbf{Value:} The payload.
 \end{itemize}
-\textbf{DER (Distinguished Encoding Rules)} is a strict, deterministic
+\textbf{\gls{der}} is a strict, deterministic
 subset of \acrshort{ber} mandatory for digital signatures. 
-\acrfull{der} requires 
+\acrfull{der}\glsunset{der} requires 
 definite-length encoding, exact minimum length bytes, sorted 
 \texttt{SET} elements, and omission of \texttt{DEFAULT} fields.
 
@@ -316,11 +316,11 @@ definite-length encoding, exact minimum length bytes, sorted
 \end{figure}
 
 \subsubsection{Packed Encoding Rules (PER)}
-\acrfull{per} (X.691) eliminates tag and length bytes wherever the schema 
+\acrfull{per}\glsunset{per} (X.691) eliminates tag and length bytes wherever the schema 
 already defines them.
 \begin{itemize}
-    \item \textbf{Aligned PER (APER):} Pads fields to byte boundaries.
-    \item \textbf{Unaligned PER (UPER):} Packs bits continuously 
+    \item \textbf{\gls{aper}:} Pads fields to byte boundaries.
+    \item \textbf{\gls{uper}:} Packs bits continuously 
     without byte padding.
 \end{itemize}
 \textit{Decoding Process:} The receiver must possess the exact 
@@ -369,9 +369,9 @@ based on schema-defined ranges and constraints.
 \end{figure}
 
 \subsubsection{XML Encoding Rules (XER)}
-\acrfull{xer} (X.693) maps ASN.1 structures directly into XML documents.
+\acrfull{xer}\glsunset{xer} (X.693) maps \gls{asn1} structures directly into \gls{xml} documents.
 \begin{itemize}
-    \item Tags map to XML element tags (\texttt{<UserProfile>}).
+    \item Tags map to \gls{xml} element tags (\texttt{<UserProfile>}).
     \item Values are serialized as human-readable text strings.
     \item \textbf{CXER (Canonical XER):} Removes whitespace 
     variations and enforces strict element ordering for deterministic hashing.
@@ -400,9 +400,9 @@ based on schema-defined ranges and constraints.
 \end{figure}
 
 \subsubsection{Encoding Control Notation (ECN)}
-\acrfull{ecn} (X.695) allows developers to define specialized, custom 
+\acrfull{ecn}\glsunset{ecn} (X.695) allows developers to define specialized, custom 
 binary encoding layouts (such as legacy hardware formats or bit-mapped 
-fields) for standard ASN.1 schemas without altering the 
+fields) for standard \gls{asn1} schemas without altering the 
 underlying abstract notation.
 
 \begin{figure}[H]
@@ -433,17 +433,17 @@ underlying abstract notation.
 \subsubsection{Encoding Rules and Encoded Size}
 \label{sec:asn1-encoding-size}
 
-Figure~\ref{fig:asn1-overview} shows that a single ASN.1 abstract 
+Figure~\ref{fig:asn1-overview} shows that a single \gls{asn1} abstract 
 value can
-be serialised by several encoding rules: BER/DER/CER (tag--length--value
-bytes), PER (bit-packed, driven by the schema), XER (XML text) and ECN
+be serialised by several encoding rules: \gls{ber}/\gls{der}/\gls{cer} (tag--length--value
+bytes), \gls{per} (bit-packed, driven by the schema), \gls{xer} (\gls{xml} text) and \gls{ecn}
 (a layout defined by the designer). Each rule produces a different transfer
 syntax, which is the sequence of bytes sent on the wire.
 
 Figure~\ref{fig:asn1-size} compares the size of the same value,
-\texttt{\{id 5, flag TRUE, name ``Hi''\}}, under each rule. XER is the
-largest at 56 bytes because of its tag names, BER takes 12 bytes, and the
-illustrative ECN layout takes 6 bytes. PER is the smallest at 4 bytes in
+\texttt{\{id 5, flag TRUE, name ``Hi''\}}, under each rule. \gls{xer} is the
+largest at 56 bytes because of its tag names, \gls{ber} takes 12 bytes, and the
+illustrative \gls{ecn} layout takes 6 bytes. \gls{per} is the smallest at 4 bytes in
 both its aligned and unaligned forms, since it leaves out tags and encodes
 each field with only the bits its constraint needs.
 
@@ -486,11 +486,11 @@ each field with only the bits its constraint needs.
 \end{figure}
 
 \subsubsection{ASN.1 Tools}
-To integrate ASN.1 specifications into modern application stacks, software engineering workflows utilize:
+To integrate \gls{asn1} specifications into modern application stacks, software engineering workflows utilize:
 \begin{itemize}
     \item \textbf{Compilers and Generators:} Tools (such as OSS Nokalva, Objective Systems ASN1C, or open-source \texttt{asn1c}) parse \texttt{.asn} files and generate target-language bindings (Java, C++, C\#), as shown in Figure~\ref{fig:asn1-toolchain}.
-    \item \textbf{Specification Description Language (SDL):} Used alongside ASN.1 in telecommunications to define state machines and system behaviors (Figure~\ref{fig:asn1-ecosystem}).
-    \item \textbf{TTCN-3 (Testing and Test Control Notation):} Standardized test suite framework that integrates directly with ASN.1 data schemas to execute automated protocol testing (Figure~\ref{fig:asn1-ecosystem}).
+    \item \textbf{\gls{sdl}:} Used alongside \gls{asn1} in telecommunications to define state machines and system behaviors (Figure~\ref{fig:asn1-ecosystem}).
+    \item \textbf{\gls{ttcn}-3:} Standardized test suite framework that integrates directly with \gls{asn1} data schemas to execute automated protocol testing (Figure~\ref{fig:asn1-ecosystem}).
 \end{itemize}
 
 %% ---- Tool chain ----
@@ -530,10 +530,10 @@ To integrate ASN.1 specifications into modern application stacks, software engin
 \subsection{Bouncy Castle}
 
 \subsubsection{Libraries, Classes, and Types}
-Bouncy Castle provides an imperative, low-level ASN.1 API inside the \texttt{org.bouncycastle.asn1} package hierarchy:
+Bouncy Castle provides an imperative, low-level \gls{asn1} \gls{api} inside the \texttt{org.bouncycastle.asn1} package hierarchy:
 \begin{itemize}
-    \item \texttt{ASN1Object}: Base abstract class for all BC ASN.1 structures. Requires implementing \texttt{toASN1Primitive()}.
-    \item \texttt{ASN1Primitive}: Abstract representation of an ASN.1 primitive TLV entity.
+    \item \texttt{ASN1Object}: Base abstract class for all \gls{bc} \gls{asn1} structures. Requires implementing \texttt{toASN1Primitive()}.
+    \item \texttt{ASN1Primitive}: Abstract representation of an \gls{asn1} primitive \gls{tlv} entity.
     \item \texttt{ASN1Sequence} / \texttt{DERSequence} / \texttt{BERSequence}: Ordered container implementations.
     \item \texttt{ASN1Set} / \texttt{DERSet}: Unordered container implementations.
     \item \texttt{ASN1TaggedObject} / \texttt{DERTaggedObject}: Context-specific explicit/implicit tagging wrappers.
@@ -545,7 +545,7 @@ Bouncy Castle provides an imperative, low-level ASN.1 API inside the \texttt{org
 We now construct a complete, standalone Java 25 application managed 
 by Gradle. It uses Bouncy Castle to build a dual-record protocol 
 model (\texttt{UserProfile} and \texttt{UserProfileMetadata}), 
-serialises it over a network socket, outputs the XER-encoded XML 
+serialises it over a network socket, outputs the \gls{xer}-encoded \gls{xml} 
 representation, and deserialises it on the receiver node.
 
 The example uses several modern Java features: records, pattern 
@@ -693,11 +693,11 @@ public record UserProfile(String name, int age, LocalDate dateOfBirth,
 
 \subsubsection{BER Codec}
 
-The records encode themselves as DER through \texttt{toASN1Primitive()}. To show the 
+The records encode themselves as \gls{der} through \texttt{toASN1Primitive()}. To show the 
 difference between the two rule sets, the \texttt{BERCodec} class builds the same value 
-with \texttt{BERSequence}, which uses the BER \emph{indefinite-length} form: the length
+with \texttt{BERSequence}, which uses the \gls{ber} \emph{indefinite-length} form: the length
 byte is \texttt{0x80} and the contents end with two \texttt{0x00} end-of-contents bytes. 
-Decoding needs no special handling, because a BER parser accepts both forms.
+Decoding needs no special handling, because a \gls{ber} parser accepts both forms.
 
 \begin{listing}[H]
 \caption{BERCodec.java}
@@ -739,9 +739,9 @@ public final class BERCodec {
 
 \subsubsection{Networking Nodes and Executable Runner}
 
-We build a receiver node (server) and a sender node (client) over a TCP socket. The r
+We build a receiver node (server) and a sender node (client) over a \gls{tcp} socket. The r
 eceiver runs on a virtual thread. The sender transmits the same profile twice, first as a 
-DER packet and then as a BER packet, each as a length-prefixed frame. Both packets are 
+\gls{der} packet and then as a \gls{ber} packet, each as a length-prefixed frame. Both packets are 
 also printed as hex so the encodings can be compared. The entry point uses the Java 25 
 simplified \texttt{main} and \texttt{IO.println} from \texttt{java.lang.IO}.
 
@@ -882,27 +882,27 @@ public class NodeRunner {
 \subsection{Chapter Summary}
 \label{sec:asn1-summary}
 
-This chapter introduced ASN.1 as a way to describe data independently of how it is stored 
+This chapter introduced \gls{asn1} as a way to describe data independently of how it is stored 
 or transmitted. We separated the \emph{abstract syntax}, which is the schema, from the 
 \emph{transfer syntax}, which is the bytes on the wire. That separation allows 
 heterogeneous systems to exchange the same structures reliably.
 
 \begin{itemize}
-    \item \textbf{Data description.} ASN.1 provides primitive, string, restricted and structured types, organised into modules with imports, exports, object identifiers and tagging rules.
-    \item \textbf{Why it matters for cryptography.} Signatures and MACs require a single, bit-exact serialisation of a structure. DER provides it, which is why it underlies X.509 certificates, CMS and many other formats.
-    \item \textbf{Encoding rules.} BER, PER, XER and ECN encode the same abstract value in different ways (Figure~\ref{fig:asn1-overview}). The size comparison in Figure~\ref{fig:asn1-size} shows the trade-off: the more an encoding relies on the schema, the smaller the message, but the less self-describing it is.
-    \item \textbf{Tooling.} ASN.1 compilers generate language bindings and codecs from a specification (Figure~\ref{fig:asn1-toolchain}), and the notation is used alongside SDL and TTCN-3 in telecommunications (Figure~\ref{fig:asn1-ecosystem}).
-    \item \textbf{Bouncy Castle.} The \texttt{org.bouncycastle.asn1} package gives low-level, hand-written control over ASN.1 structures. In the tutorial, two Java records modelled a protocol message, which was sent over a socket as DER and as BER (Listings~\ref{lst:tutorial-profile}--\ref{lst:tutorial-noderunner}).
+    \item \textbf{Data description.} \gls{asn1} provides primitive, string, restricted and structured types, organised into modules with imports, exports, object identifiers and tagging rules.
+    \item \textbf{Why it matters for cryptography.} Signatures and \glspl{mac} require a single, bit-exact serialisation of a structure. \gls{der} provides it, which is why it underlies X.509 certificates, \gls{cms} and many other formats.
+    \item \textbf{Encoding rules.} \gls{ber}, \gls{per}, \gls{xer} and \gls{ecn} encode the same abstract value in different ways (Figure~\ref{fig:asn1-overview}). The size comparison in Figure~\ref{fig:asn1-size} shows the trade-off: the more an encoding relies on the schema, the smaller the message, but the less self-describing it is.
+    \item \textbf{Tooling.} \gls{asn1} compilers generate language bindings and codecs from a specification (Figure~\ref{fig:asn1-toolchain}), and the notation is used alongside \gls{sdl} and \gls{ttcn}-3 in telecommunications (Figure~\ref{fig:asn1-ecosystem}).
+    \item \textbf{Bouncy Castle.} The \texttt{org.bouncycastle.asn1} package gives low-level, hand-written control over \gls{asn1} structures. In the tutorial, two Java records modelled a protocol message, which was sent over a socket as \gls{der} and as \gls{ber} (Listings~\ref{lst:tutorial-profile}--\ref{lst:tutorial-noderunner}).
 \end{itemize}
 
-Two practical points are worth remembering when working with real systems. First, always decode with the same schema the sender used, especially for PER and ECN, which cannot be parsed without it. Second, whenever a value is signed or hashed, re-encode it with DER, or verify the original bytes. Never sign a structure that has been decoded and re-serialised with a more permissive rule set.
+Two practical points are worth remembering when working with real systems. First, always decode with the same schema the sender used, especially for \gls{per} and \gls{ecn}, which cannot be parsed without it. Second, whenever a value is signed or hashed, re-encode it with \gls{der}, or verify the original bytes. Never sign a structure that has been decoded and re-serialised with a more permissive rule set.
 
 \subsection{Further Reading}
 
 \begin{itemize}
-    \item ITU-T Recommendations X.680--X.683 (ASN.1 notation) and X.690--X.693 (BER/DER/CER, PER, ECN, XER), available free of charge from the ITU-T website.
+    \item \gls{itu}-T Recommendations X.680--X.683 (\gls{asn1} notation) and X.690--X.693 (\gls{ber}/\gls{der}/\gls{cer}, \gls{per}, \gls{ecn}, \gls{xer}), available free of charge from the \gls{itu}-T website.
     \item Olivier Dubuisson, \emph{ASN.1: Communication Between Heterogeneous Systems}, and John Larmouth, \emph{ASN.1 Complete}. Both are freely available online and cover the notation in depth.
-    \item RFC 5280 (X.509 certificates and CRLs) and RFC 5652 (Cryptographic Message Syntax), for ASN.1 modules used in real PKI deployments.
+    \item \gls{rfc} 5280 (X.509 certificates and \glspl{crl}) and \gls{rfc} 5652 (Cryptographic Message Syntax), for \gls{asn1} modules used in real \gls{pki} deployments.
     \item The Bouncy Castle documentation and the Javadoc for \texttt{org.bouncycastle.asn1}.
 \end{itemize}
 

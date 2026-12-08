@@ -118,7 +118,7 @@ Instance Cipher Provider : BC
 \end{listing}
 
 \begin{itemize}
-    \item \textbf{Default (\texttt{SUN}):} no provider was named, so the \gls{jca} took the first one in the precedence list that offers SHA-256. Bouncy Castle was added at the end of the list.
+    \item \textbf{Default (\texttt{SUN}):} no provider was named, so the \gls{jca} took the first one in the precedence list that offers \gls{sha}-256. Bouncy Castle was added at the end of the list.
     \item \textbf{Explicit by name (\texttt{BC}):} naming the provider bypasses the precedence order. It must already be registered, here by \texttt{Security.addProvider}.
     \item \textbf{Explicit by instance (\texttt{BC}):} the \texttt{Provider} object is used directly, so this call would work even without registration.
 \end{itemize}
@@ -362,7 +362,7 @@ Digest   : 07
 The application never refers to \texttt{XorDigest} directly. It asks the \gls{jca} for \texttt{"XOR"} from \texttt{"Study"}, and the \gls{jca} creates the engine and delegates the calls to it. A message digest provider does not need \gls{jce} signing.
 
 \subsection{Architecture of the Bouncy Castle APIs}
-Originally developed to support encryption on the \gls{j2me} platform, Bouncy Castle evolved into a modular, layered architecture (from version 1.46 onward) that decouples high-level cryptographic protocols from underlying cryptographic providers. This layered structure allows applications to run against the BC \gls{jca}/\gls{jce} Provider, Bouncy Castle's low-level lightweight \gls{api}, or third-party \gls{jca}/\gls{jce} providers such as \glspl{hsm}.
+Originally developed to support encryption on the \gls{j2me} platform, Bouncy Castle evolved into a modular, layered architecture (from version 1.46 onward) that decouples high-level cryptographic protocols from underlying cryptographic providers. This layered structure allows applications to run against the \gls{bc} \gls{jca}/\gls{jce} Provider, Bouncy Castle's low-level lightweight \gls{api}, or third-party \gls{jca}/\gls{jce} providers such as \glspl{hsm}.
  Figure~\ref{fig:bc-api-layout} shows the layout.
 
 \begin{figure}[H]
@@ -408,17 +408,17 @@ Originally developed to support encryption on the \gls{j2me} platform, Bouncy Ca
 \end{figure}
 
 \subsubsection{The BC Core API}
-Located primarily under \texttt{org.bouncycastle.crypto}, the BC Core \gls{api} is traditionally referred to as the \textbf{lightweight API}. Designed originally for resource-constrained devices, it acts as a low-level cryptographic ``algebra'' that allows ciphers, digests, modes, \glspl{mac}, and signature engines to be mixed and matched directly without \gls{jca} overhead. 
+Located primarily under \texttt{org.bouncycastle.crypto}, the \gls{bc} Core \gls{api} is traditionally referred to as the \textbf{lightweight API}. Designed originally for resource-constrained devices, it acts as a low-level cryptographic ``algebra'' that allows ciphers, digests, modes, \glspl{mac}, and signature engines to be mixed and matched directly without \gls{jca} overhead. 
 \begin{itemize}
     \item \textbf{Usage Caution:} Because the lightweight \gls{api} permits arbitrary combinations without \gls{jca} guardrails, developers must ensure they only assemble vetted, secure algorithm/mode combinations.
     \item \textbf{ASN.1 Library:} The core layer also includes Bouncy Castle's low-level \gls{asn1} classes (\texttt{org.bouncycastle.asn1.*}) for encoding keys, timestamps, and protocol primitives across all supported platforms.
 \end{itemize}
 
 \subsubsection{The BC Provider}
-The Bouncy Castle \gls{jca}/\gls{jce} Provider is constructed directly on top of the BC Core lightweight classes and \gls{asn1} library. Rather than duplicating cryptographic math, the provider layer implements standard \gls{jca}/\gls{jce} \glspl{spi} (\texttt{*Spi} classes) to expose the underlying lightweight engines and \gls{asn1} key/parameter encodings through standard Java security \glspl{api}.
+The Bouncy Castle \gls{jca}/\gls{jce} Provider is constructed directly on top of the \gls{bc} Core lightweight classes and \gls{asn1} library. Rather than duplicating cryptographic math, the provider layer implements standard \gls{jca}/\gls{jce} \glspl{spi} (\texttt{*Spi} classes) to expose the underlying lightweight engines and \gls{asn1} key/parameter encodings through standard Java security \glspl{api}.
 
 \subsection{The Supporting APIs}
-The supporting \glspl{api} implement higher-level protocols—such as \gls{cms}, PKCS\#10, PKCS\#12, \gls{smime}, OpenPGP, \gls{dtls}/\gls{tls}, \gls{ocsp}, \gls{tsp}, \gls{cmp}, \gls{crmf}, \gls{est}, \gls{pem}, and X.509 certificates. Built around stream-based \textbf{operator interfaces} (such as \texttt{DigestCalculator} and \texttt{ContentSigner}), these \glspl{api} are provider-agnostic and separate their backend implementations by package suffix:
+The supporting \glspl{api} implement higher-level protocols—such as \gls{cms}, \gls{pkcs}~\#10, \gls{pkcs}~\#12, \gls{smime}, OpenPGP, \gls{dtls}/\gls{tls}, \gls{ocsp}, \gls{tsp}, \gls{cmp}, \gls{crmf}, \gls{est}, \gls{pem}, and X.509 certificates. Built around stream-based \textbf{operator interfaces} (such as \texttt{DigestCalculator} and \texttt{ContentSigner}), these \glspl{api} are provider-agnostic and separate their backend implementations by package suffix:
 \begin{itemize}
     \item \textbf{\texttt{.jcajce} packages:} Operators backed by any standard \gls{jca}/\gls{jce} provider (e.g., \texttt{BC}, \texttt{BCFIPS}, or an \gls{hsm}).
     \item \textbf{\texttt{.bc} packages:} Operators backed directly by the Bouncy Castle lightweight \gls{api}.
@@ -426,7 +426,7 @@ The supporting \glspl{api} implement higher-level protocols—such as \gls{cms},
 
 In the general Bouncy Castle distribution, the supporting \glspl{api} are packaged across four \glspl{jar}:
 \begin{enumerate}
-    \item \textbf{\texttt{bcpkix}:} X.509 certificates, \gls{cms}, PKCS\#10/\#12, \gls{ocsp}, \gls{tsp}, \gls{cmp}, and \gls{est}.
+    \item \textbf{\texttt{bcpkix}:} X.509 certificates, \gls{cms}, \gls{pkcs}~\#10/\#12, \gls{ocsp}, \gls{tsp}, \gls{cmp}, and \gls{est}.
     \item \textbf{\texttt{bcpg}:} OpenPGP message and key ring processing.
     \item \textbf{\texttt{bcmail}:} JavaMail-based \gls{smime} processing (built atop \texttt{bcpkix}).
     \item \textbf{\texttt{bctls}:} Low-level (D)\gls{tls} \glspl{api} and the \texttt{BCJSSE} provider.
@@ -480,9 +480,9 @@ public class SupportingApiOperatorDemo {
 \end{listing}
 
 \subsection{The Bouncy Castle FIPS Distribution}
-The Bouncy Castle FIPS distributions are built on cryptographic modules certified to \textbf{\gls{fips} 140-3 Level 1}. They enable organizations to develop Java applications for environments requiring FIPS-approved cryptography or formal FIPS compliance, and also serve as a foundation for higher-level certifications such as Common Criteria.
+The Bouncy Castle \gls{fips} distributions are built on cryptographic modules certified to \textbf{\gls{fips} 140-3 Level 1}. They enable organizations to develop Java applications for environments requiring \gls{fips}-approved cryptography or formal \gls{fips} compliance, and also serve as a foundation for higher-level certifications such as Common Criteria.
 
-Certificates are issued by the \gls{cmvp} for a specific module version. Table~\ref{tab:ch1-fips-certificates} lists the \gls{fips} 140-3 certificates of the Java module, BC-FJA, as checked in December 2026. Both apply only when the module is operated in approved mode.
+Certificates are issued by the \gls{cmvp} for a specific module version. Table~\ref{tab:ch1-fips-certificates} lists the \gls{fips} 140-3 certificates of the Java module, \gls{bcfja}, as checked in December 2026. Both apply only when the module is operated in approved mode.
 
 \begin{table}[H]
 \caption{FIPS 140-3 certificates of BC-FJA}
@@ -500,26 +500,26 @@ Certificates are issued by the \gls{cmvp} for a specific module version. Table~\
 The older \gls{fips} 140-2 certificates moved to the \gls{cmvp} historical list in September 2026. \gls{nist} still supports using those modules in existing systems, but federal agencies should not include them in new procurements. Check the certificate pages for the current status before relying on a version.
 
 \begin{quote}
-\textbf{Compliance Warning:} Simply adding the \gls{fips} \glspl{jar} to your classpath does \emph{not} automatically make an application FIPS-compliant. The \gls{fips} \gls{api} must be configured and operated strictly in accordance with the official \gls{nist}-accepted \emph{FIPS Security Policy} document associated with that specific module release.
+\textbf{Compliance Warning:} Simply adding the \gls{fips} \glspl{jar} to your classpath does \emph{not} automatically make an application \gls{fips}-compliant. The \gls{fips} \gls{api} must be configured and operated strictly in accordance with the official \gls{nist}-accepted \emph{FIPS Security Policy} document associated with that specific module release.
 \end{quote}
 
 \subsubsection{How the FIPS Distribution is Different}
-When architecting applications that run across both standard (non-FIPS) and regulated (FIPS) environments, teams must account for three fundamental differences between the general Bouncy Castle distribution and the FIPS distribution:
+When architecting applications that run across both standard (non-\gls{fips}) and regulated (\gls{fips}) environments, teams must account for three fundamental differences between the general Bouncy Castle distribution and the \gls{fips} distribution:
 
 {\raggedright
 \begin{enumerate}
-    \item \textbf{Locked-Down Low-Level API:} In the general distribution, the lightweight API (\texttt{org.bouncycastle.crypto}) allows developers to mix and match primitives freely. In the FIPS distribution, this flexible low-level API is hidden so developers can only invoke cryptographic operations along vetted, FIPS-compliant pathways. A low-level API still exists beneath the provider, but it is strictly constrained.
-    \item \textbf{Approved-Only vs. Non-Approved Operating Modes:} The FIPS provider can execute in two distinct modes:
+    \item \textbf{Locked-Down Low-Level API:} In the general distribution, the lightweight \gls{api} (\texttt{org.bouncycastle.crypto}) allows developers to mix and match primitives freely. In the \gls{fips} distribution, this flexible low-level \gls{api} is hidden so developers can only invoke cryptographic operations along vetted, \gls{fips}-compliant pathways. A low-level \gls{api} still exists beneath the provider, but it is strictly constrained.
+    \item \textbf{Approved-Only vs. Non-Approved Operating Modes:} The \gls{fips} provider can execute in two distinct modes:
     \begin{itemize}
-        \item \textbf{Approved-Only Mode:} Restricts execution strictly to NIST FIPS-approved algorithms and key sizes. Any attempt to use non-approved algorithms is blocked. The system property \texttt{org.bouncycastle.fips.approved\_only=true} starts the module in this mode.
-        \item \textbf{Non-Approved Mode:} Exposes the full set of algorithms implemented inside the FIPS module (useful when migrating legacy systems or operating in mixed environments).
+        \item \textbf{Approved-Only Mode:} Restricts execution strictly to \gls{nist} \gls{fips}-approved algorithms and key sizes. Any attempt to use non-approved algorithms is blocked. The system property \texttt{org.bouncycastle.fips.approved\_only=true} starts the module in this mode.
+        \item \textbf{Non-Approved Mode:} Exposes the full set of algorithms implemented inside the \gls{fips} module (useful when migrating legacy systems or operating in mixed environments).
     \end{itemize}
-    \item \textbf{Curated Algorithm Scope:} Not every algorithm available in the general Bouncy Castle distribution is present in the FIPS distribution. Because FIPS validation is costly and time-consuming, the FIPS module focuses primarily on algorithms referenced in current \gls{ietf} standards.
+    \item \textbf{Curated Algorithm Scope:} Not every algorithm available in the general Bouncy Castle distribution is present in the \gls{fips} distribution. Because \gls{fips} validation is costly and time-consuming, the \gls{fips} module focuses primarily on algorithms referenced in current \gls{ietf} standards.
 \end{enumerate}
 \par}
 
 \subsubsection{The BC FIPS Providers}
-There are three variations of the Bouncy Castle FIPS provider---one for general \glspl{jvm} and two for Android platforms, listed in Table~\ref{tab:ch1-fips-providers}:
+There are three variations of the Bouncy Castle \gls{fips} provider---one for general \glspl{jvm} and two for Android platforms, listed in Table~\ref{tab:ch1-fips-providers}:
 
 \begin{table}[H]
 \caption{Bouncy Castle FIPS provider names and provider classes}
@@ -530,25 +530,25 @@ There are three variations of the Bouncy Castle FIPS provider---one for general 
 \begin{tabular}{|l|l|l|}
 \hline
 \textbf{Name} & \textbf{Provider Class} & \textbf{Platform} \\ \hline
-\texttt{BCFIPS} & \texttt{org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider} & General JVM \\ \hline
+\texttt{BCFIPS} & \texttt{org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider} & General \acrshort{jvm} \\ \hline
 \texttt{SCFIPS} & \texttt{org.stripycastle.jcajce.provider.StripyCastleFipsProvider} & Android (installed on device) \\ \hline
-\texttt{SCFDEX} & \texttt{org.spongycastle.jcajce.provider.SpongyCastleFipsProvider} & Android (Application DEX) \\ \hline
+\texttt{SCFDEX} & \texttt{org.spongycastle.jcajce.provider.SpongyCastleFipsProvider} & Android (Application \acrshort{dex}) \\ \hline
 \end{tabular}
 \end{table}
 
 \begin{itemize}
-    \item \textbf{\texttt{BCFIPS}:} The primary distribution under \texttt{org.bouncycastle} certified for general JVM environments.
+    \item \textbf{\texttt{BCFIPS}:} The primary distribution under \texttt{org.bouncycastle} certified for general \gls{jvm} environments.
     \item \textbf{\texttt{SCFIPS}:} The \texttt{org.stripycastle} module, installed on the device itself so that its start-up tests run correctly. Android 5.1, 6.0 and 8.1 were tested under the \gls{fips} 140-2 certificate \#3152, which is now historical. The two 140-3 certificates list no Android test platform. Bouncy Castle provides the Android releases only through its early access program.
     \item \textbf{\texttt{SCFDEX}:} Follows the \texttt{org.spongycastle} package convention for bundling inside an Android application \gls{dex} file. Some start-up tests are disabled, so Bouncy Castle describes it as \gls{fips} \emph{derived}, not \gls{fips} \emph{compliant}.
 \end{itemize}
 
 \subsubsection{The BC FIPS Supporting APIs}
-The higher-level supporting \glspl{api} (\gls{pkix}, \gls{smime}, OpenPGP, and \gls{tls}) are also available for the FIPS distributions, but with key architectural constraints compared to the general distribution:
+The higher-level supporting \glspl{api} (\gls{pkix}, \gls{smime}, OpenPGP, and \gls{tls}) are also available for the \gls{fips} distributions, but with key architectural constraints compared to the general distribution:
 
 \begin{itemize}
-    \item \textbf{JCA/JCE Operators Only:} Supporting APIs in the FIPS distribution rely exclusively on JCA/JCE provider operators (\texttt{.jcajce} packages). There are no \texttt{.bc} lightweight operator implementations.
-    \item \textbf{Approved-Mode Filtering:} When \texttt{BCFIPS} is configured in \textbf{approved-only mode}, algorithms supported by the high-level protocol APIs that are not FIPS-approved will be unavailable at runtime.
-    \item \textbf{Artifact Naming Conventions:} Each FIPS provider variant has its own corresponding set of four supporting \glspl{jar}, listed in Table~\ref{tab:ch1-fips-jars}:
+    \item \textbf{JCA/JCE Operators Only:} Supporting \glspl{api} in the \gls{fips} distribution rely exclusively on \gls{jca}/\gls{jce} provider operators (\texttt{.jcajce} packages). There are no \texttt{.bc} lightweight operator implementations.
+    \item \textbf{Approved-Mode Filtering:} When \texttt{BCFIPS} is configured in \textbf{approved-only mode}, algorithms supported by the high-level protocol \glspl{api} that are not \gls{fips}-approved will be unavailable at runtime.
+    \item \textbf{Artifact Naming Conventions:} Each \gls{fips} provider variant has its own corresponding set of four supporting \glspl{jar}, listed in Table~\ref{tab:ch1-fips-jars}:
 \end{itemize}
 
 \begin{table}[H]
@@ -634,5 +634,202 @@ public class DualEnvironmentProviderFactory {
 \end{minted}
 
 \begin{quote}
-\textbf{Classpath Rule for Teams:} Never place the general \texttt{bcprov-jdk18on} JAR and the \texttt{bc-fips} JAR on the runtime classpath at the same time---they share package namespaces and will cause classloading conflicts. Use separate Gradle source sets, profiles, or deployment configurations for FIPS vs. non-FIPS builds.
+\textbf{Classpath Rule for Teams:} Never place the general \texttt{bcprov-jdk18on} \gls{jar} and the \texttt{bc-fips} \gls{jar} on the runtime classpath at the same time---they share package namespaces and will cause classloading conflicts. Use separate Gradle source sets, profiles, or deployment configurations for \gls{fips} vs. non-FIPS builds.
 \end{quote}
+
+\subsection{A Word About Entropy}
+\label{sec:ch1-entropy}
+
+Every key, \gls{iv} and nonce depends on random data. \emph{Entropy} measures how unpredictable that data is, in bits: a value chosen uniformly among $2^{n}$ possibilities has $n$ bits of entropy. The size of a value says nothing about its entropy. A 128-bit key derived from a timestamp that an attacker can narrow down to one day, in milliseconds, has only about 26 bits.
+
+A software provider such as Bouncy Castle cannot create entropy by itself. It relies on the operating system, which collects it from physical events and hardware, and then stretches that seed material with a \gls{drbg}, as Figure~\ref{fig:ch1-entropy} shows. By default, both \texttt{BC} and \texttt{BCFIPS} take their seed material from the \gls{jvm}.
+
+\begin{figure}[H]
+\caption{From physical noise to cryptographic values}
+\label{fig:ch1-entropy}
+\centering
+\begin{tikzpicture}[node distance=0.7cm,
+    stage/.style={draw,rounded corners=3pt,align=center,font=\small,minimum height=1.2cm,text width=2.5cm}]
+\node[stage,fill=orange!15] (noise) {Noise sources\\(hardware, timings)};
+\node[stage,fill=yellow!20,right=of noise] (os) {Operating system\\generator};
+\node[stage,fill=blue!12,right=of os] (drbg) {DRBG\\(\texttt{SecureRandom})};
+\node[stage,fill=green!15,right=of drbg] (use) {Keys, IVs,\\nonces};
+\draw[arr] (noise) -- (os);
+\draw[arr] (os) -- node[above,font=\scriptsize] {seed} (drbg);
+\draw[arr] (drbg) -- (use);
+\end{tikzpicture}
+\end{figure}
+
+A \gls{drbg} is deterministic: the same internal state always produces the same output. Its security therefore rests on a seed that cannot be guessed. \gls{nist} describes the two halves and their combination in SP~800-90A (\gls{drbg} mechanisms), SP~800-90B (entropy sources) and SP~800-90C (how to build a random bit generator from both).
+
+\subsubsection{What a Predictable Seed Does}
+
+\texttt{java.util.Random} is not a cryptographic generator. Anyone who knows or guesses its seed gets the same bytes. Listing~\ref{lst:ch1-seed} demonstrates this, and Listing~\ref{lst:ch1-seed-output} shows two identical keys.
+
+\begin{listing}[H]
+\caption{A predictable seed gives a predictable key (do not copy)}
+\label{lst:ch1-seed}
+\begin{minted}{java}
+import java.util.HexFormat;
+import java.util.Random;
+
+public class PredictableSeedDemo {
+    public static void main(String[] args) {
+        long seed = 1_700_000_000_000L; // e.g. a start-up timestamp
+        System.out.println("Victim  : " + key(seed));
+        System.out.println("Attacker: " + key(seed));
+    }
+
+    // WRONG on purpose: never create keys with java.util.Random
+    private static String key(long seed) {
+        byte[] key = new byte[16];
+        new Random(seed).nextBytes(key);
+        return HexFormat.of().formatHex(key);
+    }
+}
+\end{minted}
+\end{listing}
+
+\begin{listing}[H]
+\caption{Output of PredictableSeedDemo}
+\label{lst:ch1-seed-output}
+\begin{minted}[linenos=false]{text}
+Victim  : 83a93e1389fd89b85dba6376fd46e266
+Attacker: 83a93e1389fd89b85dba6376fd46e266
+\end{minted}
+\end{listing}
+
+\subsubsection{SecureRandom in Java}
+
+Use \texttt{java.security.SecureRandom} for anything security related. It is a service like any other, so the provider precedence list decides which implementation you get. Since Java~9 the \gls{jdk} also offers the \gls{nist} \gls{drbg} mechanisms under the name \texttt{DRBG}. Listing~\ref{lst:ch1-securerandom} shows three ways to obtain an instance.
+
+\begin{listing}[H]
+\caption{Three ways to obtain a SecureRandom}
+\label{lst:ch1-securerandom}
+\begin{minted}{java}
+import java.security.DrbgParameters;
+import java.security.SecureRandom;
+import java.nio.charset.StandardCharsets;
+
+import static java.security.DrbgParameters.Capability.PR_AND_RESEED;
+
+public class SecureRandomDemo {
+    public static void main(String[] args) throws Exception {
+        show("new SecureRandom()", new SecureRandom());
+        show("getInstanceStrong()", SecureRandom.getInstanceStrong());
+
+        SecureRandom drbg = SecureRandom.getInstance("DRBG",
+                DrbgParameters.instantiation(256, PR_AND_RESEED,
+                        "study-notes".getBytes(StandardCharsets.UTF_8)));
+        show("Configured DRBG", drbg);
+        System.out.println(drbg.getParameters());
+        drbg.reseed(); // mix in fresh entropy on demand
+    }
+
+    private static void show(String label, SecureRandom random) {
+        byte[] iv = new byte[16];
+        random.nextBytes(iv);
+        System.out.println(label + ": " + random.getAlgorithm()
+                + " from " + random.getProvider().getName());
+    }
+}
+\end{minted}
+\end{listing}
+
+Listing~\ref{lst:ch1-securerandom-output} was produced with Temurin 25 on macOS. Other platforms choose different algorithms.
+
+\begin{listing}[H]
+\caption{Output of SecureRandomDemo}
+\label{lst:ch1-securerandom-output}
+\begin{minted}[linenos=false]{text}
+new SecureRandom(): NativePRNG from SUN
+getInstanceStrong(): NativePRNGBlocking from SUN
+Configured DRBG: DRBG from SUN
+256,pr_and_reseed,[115, 116, 117, 100, 121, 45, 110, 111, 116, 101, 115]
+\end{minted}
+\end{listing}
+
+The last line shows the configuration: 256 bits of security strength, prediction resistance and reseeding, and the bytes of the personalisation string. The personalisation string separates instances from each other; it is not a substitute for entropy.
+
+\texttt{getInstanceStrong()} returns the first available entry of the security property \texttt{securerandom.strongAlgorithms}. On Linux and macOS the native algorithms differ in the devices they read, as Table~\ref{tab:ch1-native-prng} shows.
+
+\begin{table}[H]
+\caption{Native generators of the SUN provider on Linux and macOS}
+\label{tab:ch1-native-prng}
+\centering
+\begin{tabular}{|l|l|l|}
+\hline
+\textbf{Algorithm} & \textbf{\texttt{nextBytes()}} & \textbf{\texttt{generateSeed()}} \\ \hline
+\texttt{NativePRNG} & \texttt{/dev/urandom} & \texttt{/dev/random} \\ \hline
+\texttt{NativePRNGBlocking} & \texttt{/dev/random} & \texttt{/dev/random} \\ \hline
+\texttt{NativePRNGNonBlocking} & \texttt{/dev/urandom} & \texttt{/dev/urandom} \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Practical Advice}
+
+\begin{itemize}
+    \item Create one \texttt{SecureRandom} and reuse it. Do not seed it yourself with times, counters or process identifiers.
+    \item Use \texttt{new SecureRandom()} by default, and consider \texttt{getInstanceStrong()} for long-lived keys, accepting that it may wait.
+    \item On virtual machines, embedded devices and freshly booted systems, check that a good entropy source is available.
+    \item Use an entropy pool only to seed other \glspl{drbg}, never as direct output.
+\end{itemize}
+
+The Bouncy Castle services \texttt{DEFAULT} and \texttt{NonceAndIV}, building a \gls{drbg} by hand, and what to do when a provider appears to hang are covered in Appendix~\ref{app:troubleshooting}.
+
+\subsection{Summary}
+
+\begin{itemize}
+    \item The \gls{jca} and \gls{jce} separate the service classes that applications call from the \gls{spi} that providers implement.
+    \item The order of the providers in \texttt{java.security} decides which implementation is used when none is named.
+    \item Bouncy Castle offers a lightweight \gls{api}, a \gls{jca}/\gls{jce} provider built on it, and supporting \glspl{api} for higher-level protocols.
+    \item The \gls{fips} distribution is separate and restricted. Compliance depends on the certified version and on operating it as its security policy requires.
+    \item All of this depends on good random numbers: use \texttt{SecureRandom}, and make sure it has real entropy behind it.
+\end{itemize}
+
+Installation is covered in Appendix~\ref{app:installation}, and common problems in Appendix~\ref{app:troubleshooting}.
+
+\subsection{Further Reading}
+
+\begin{itemize}
+    \item \href{https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html}{Oracle: Java Cryptography Architecture Reference Guide}
+    \item \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/SecureRandom.html}{Java 25 \gls{api}: \texttt{SecureRandom}}
+    \item \href{https://openjdk.org/jeps/273}{JEP 273: DRBG-Based SecureRandom Implementations}
+    \item \href{https://www.bouncycastle.org/documentation/}{Bouncy Castle documentation}
+    \item \href{https://www.rfc-editor.org/rfc/rfc4086}{RFC 4086: Randomness Requirements for Security}
+    \item \gls{nist} \href{https://csrc.nist.gov/pubs/sp/800/90/a/r1/final}{SP 800-90A Rev.~1}, \href{https://csrc.nist.gov/pubs/sp/800/90/b/final}{SP 800-90B} and \href{https://csrc.nist.gov/pubs/sp/800/90/c/final}{SP 800-90C}
+    \item \href{https://man7.org/linux/man-pages/man7/random.7.html}{Linux manual page \texttt{random(7)}}
+    \item \href{https://blog.cloudflare.com/randomness-101-lavarand-in-production/}{Cloudflare: Randomness 101, LavaRand in Production}
+\end{itemize}
+
+\subsubsection{Books}
+
+\begin{itemize}
+    \item David Wong, \href{https://www.manning.com/books/real-world-cryptography}{\emph{Real-World Cryptography}} (Manning).
+    \item Jean-Philippe Aumasson, \href{https://nostarch.com/serious-cryptography-2nd-edition}{\emph{Serious Cryptography}, 2nd edition} (No Starch Press).
+    \item Dan Boneh and Victor Shoup, \href{https://toc.cryptobook.us}{\emph{A Graduate Course in Applied Cryptography}} (free online).
+\end{itemize}
+
+\subsubsection{Videos}
+
+\begin{itemize}
+    \item NLJUG, \href{https://www.youtube.com/watch?v=2KciwLKLG2o}{\emph{Michel Schudel: Cryptography 101 for Java developers}} (YouTube).
+    \item Cyber Hashira, \href{https://www.youtube.com/watch?v=ai8CuY-sSy0}{\emph{Java Cryptography: Configuring Java Security Providers}} (YouTube).
+    \item Computerphile, \href{https://www.youtube.com/watch?v=aEJB8IAMMpA}{\emph{True Random Numbers}} (YouTube).
+    \item Tom Scott, \href{https://www.youtube.com/watch?v=1cUUfMeOijg}{\emph{The Lava Lamps That Help Keep The Internet Secure}} (YouTube).
+\end{itemize}
+
+\subsubsection{Online Courses}
+
+\begin{itemize}
+    \item Coursera, Stanford: \href{https://www.coursera.org/learn/crypto}{\emph{Cryptography I}}, taught by Dan Boneh.
+    \item Coursera, University of Colorado: \href{https://www.coursera.org/specializations/applied-crypto}{\emph{Applied Cryptography}} specialisation.
+    \item Udemy: \href{https://www.udemy.com/course/cryptography-from-scratch-master-encryption-in-java/}{\emph{Cryptography from Scratch: Master Cryptography in Java}}, for beginners.
+    \item LinkedIn Learning: \href{https://www.linkedin.com/learning/learn-java-cryptography}{\emph{Learn Java Cryptography}}.
+\end{itemize}
+
+\subsubsection{Practice}
+
+\begin{itemize}
+    \item \href{https://cryptopals.com}{The Cryptopals challenges}: exercises that break weak uses of cryptography.
+\end{itemize}

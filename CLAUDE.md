@@ -14,6 +14,8 @@ LaTeX study notes on Java security.
 - `preamble/`: packages, styles, title and DRAFT watermark.
 - `sections/front/`: cover, printed acronym list, table of contents.
 - `sections/main/`: chapters (`overview.tex`, `asn1.tex`).
+- `sections/back/`: appendices, included after `\appendix` in `main.tex`.
+- The reference PDF in the root is copyrighted and ignored by git. Summarise it in your own words.
 - `examples/`: files printed in the notes, such as `custom.security`.
 
 ## Writing conventions
@@ -34,8 +36,19 @@ Every `minted` or `\inputminted` block goes inside a `listing`, starting with th
 - Use `linenos=false` for program output and shell commands.
 - A listing cannot break across pages. For code longer than a page, use `\captionof{listing}{...}` and `\label` followed by `minted`, without the `listing` environment.
 - Figures also take the caption and label first. Draw diagrams in TikZ.
-- Define acronyms in `preamble/acronyms.tex` and use `\gls{key}` or `\glspl{key}` in the text, not in headings, captions or code.
+- Do not mention the reference book (title, authors or "the book") in chapters or appendices. It will be credited in the introduction once that is written.
+- Add acronyms whenever they are needed: any new or edited text that uses one must define it in `preamble/acronyms.tex`, if it is missing, and use `\gls{key}` or `\glspl{key}`. Do not wait to be asked. Leave headings, captions, code, diagrams and product or keyword names as plain text.
 - Show program output only from a real run, or say where it came from.
+
+## Chapter endings
+
+Every chapter ends with these, in this order. Do not wait to be asked.
+
+1. `Summary`: the main points of the chapter.
+2. `Further Reading`: documentation, specifications and articles.
+3. Subsections for `Books`, `Videos` (YouTube or others), `Online Courses` (Udemy, Coursera or others) and anything else useful, such as `Practice`. Leave out a group only if nothing suitable exists.
+
+Search for current resources and check each link and title before adding it. Never invent a title, author or URL. Say which links could not be checked. The reference book stays out of the `Books` list; it is credited in the introduction.
 
 ## Gotchas
 

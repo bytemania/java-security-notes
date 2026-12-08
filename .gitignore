@@ -42,3 +42,6 @@ _minted*/
 *~
 .vscode/
 .idea/
+
+# Reference books (copyrighted, keep out of the repository)
+/Java_Cryptography_Tools_and_Techniques.pdf

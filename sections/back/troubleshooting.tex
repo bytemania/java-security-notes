@@ -1,0 +1,160 @@
+\clearpage
+\section{Basic Troubleshooting}
+\label{app:troubleshooting}
+
+This appendix covers common problems with the Bouncy Castle providers. Cases with output were reproduced with Temurin 25 and Bouncy Castle 1.87, unless noted otherwise. Stack traces are shortened.
+
+\subsection{Quick Reference}
+
+\begin{table}[H]
+\caption{Common symptoms and where to look}
+\label{tab:app-symptoms}
+\centering
+\begin{tabularx}{\textwidth}{|X|X|}
+\hline
+\textbf{Symptom} & \textbf{Likely cause} \\ \hline
+\texttt{NoSuchProviderException} & Provider not installed, or installed too late \\ \hline
+\texttt{SecurityException: JCE cannot authenticate the provider} & Provider \gls{jar} unsigned or loaded by an untrusted class loader \\ \hline
+\texttt{InvalidKeyException: Illegal key size} & Restricted cryptography policy \\ \hline
+\texttt{NoClassDefFoundError: org/bouncycastle/...} & A companion \gls{jar} is missing \\ \hline
+Unexpected version or missing algorithm & Several Bouncy Castle versions on the class path \\ \hline
+Program appears to hang & Waiting for entropy \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Provider Not Installed}
+
+Asking for a provider by name before it is registered gives the error in Listing~\ref{lst:app-no-provider}.
+
+\begin{listing}[H]
+\caption{Provider not installed}
+\label{lst:app-no-provider}
+\begin{minted}[linenos=false]{text}
+java.security.NoSuchProviderException: No such provider: BC
+    at java.base/javax.crypto.Cipher.getInstance(Cipher.java:664)
+    at NoProvider.main(NoProvider.java:4)
+\end{minted}
+\end{listing}
+
+For a static installation, check that the \texttt{java.security} file being edited belongs to the \gls{jvm} that actually runs, and that the \gls{jar} is on the class path. For a runtime installation, check that \texttt{addProvider} runs before the first request for a service. \texttt{InstallCheck} from Listing~\ref{lst:app-check} answers both questions.
+
+\subsection{Provider Cannot Be Authenticated}
+
+The \gls{jce} can refuse a provider whose \gls{jar} it cannot verify, as in Listing~\ref{lst:app-signature}.
+
+\begin{listing}[H]
+\caption{Provider rejected by the JCE (not reproduced here)}
+\label{lst:app-signature}
+\begin{minted}[linenos=false]{text}
+java.lang.SecurityException: JCE cannot authenticate the provider BC
+\end{minted}
+\end{listing}
+
+Use the signed \gls{jar} exactly as published; \texttt{jarsigner -verify} checks it. Repackaging it into a single application \gls{jar} removes the signature. The behaviour depends on the \gls{jdk}: in a test with Temurin 25, a copy of the provider with its signature removed still created a cipher, so code that works on one \gls{jdk} build can fail on another that enforces signing, such as Oracle's.
+
+\subsection{Key Size Restrictions}
+
+A restricted policy limits \gls{aes} keys to 128 bits. Listing~\ref{lst:app-keysize} was produced by forcing \texttt{crypto.policy=limited} and then initialising an \gls{aes}-256 cipher.
+
+\begin{listing}[H]
+\caption{AES-256 under the limited policy}
+\label{lst:app-keysize}
+\begin{minted}[linenos=false]{text}
+Max AES key length: 128
+java.security.InvalidKeyException: Illegal key size or default parameters
+    at java.base/javax.crypto.Cipher.checkCryptoPerm(Cipher.java:1127)
+    at java.base/javax.crypto.Cipher.implInit(Cipher.java:900)
+\end{minted}
+\end{listing}
+
+\texttt{Cipher.getMaxAllowedKeyLength("AES")} shows which policy is active. The fix depends on the Java version, as Table~\ref{tab:app-policy} shows.
+
+\begin{table}[H]
+\caption{Enabling unlimited key sizes}
+\label{tab:app-policy}
+\centering
+\begin{tabularx}{\textwidth}{|l|>{\raggedright\arraybackslash}X|}
+\hline
+\textbf{Java version} & \textbf{What to do} \\ \hline
+Before Java 8 & Install the unlimited jurisdiction policy files \\ \hline
+Java 8 before update 161 & Set \texttt{crypto.policy=unlimited} in \texttt{lib/security/java.security} \\ \hline
+Java 8 update 161 and later & Already unlimited by default \\ \hline
+Java 9 and later & Already unlimited; check \texttt{conf/security/java.security} if it was changed \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Missing or Conflicting JARs}
+
+Using \texttt{bcpkix} without \texttt{bcutil} compiles if both are present at build time, but fails at run time as in Listing~\ref{lst:app-missing-jar}.
+
+\begin{listing}[H]
+\caption{bcutil missing at run time}
+\label{lst:app-missing-jar}
+\begin{minted}[linenos=false]{text}
+java.lang.NoClassDefFoundError: org/bouncycastle/asn1/misc/MiscObjectIdentifiers
+\end{minted}
+\end{listing}
+
+Two versions on the class path do not necessarily raise an error. With 1.77 listed before 1.87, \texttt{InstallCheck} reported \texttt{BC 1.77}: the first \gls{jar} won silently. Inspect the dependency tree (\texttt{gradle dependencies} or \texttt{mvn dependency:tree}) and keep one version.
+
+\subsection{Unsupported Transformations}
+
+A provider rejects combinations that make no sense. \gls{aes} in \gls{gcm} mode takes no padding, so asking for \texttt{AES/GCM/PKCS7} gives Listing~\ref{lst:app-padding}.
+
+\begin{listing}[H]
+\caption{Padding requested with an authenticated mode}
+\label{lst:app-padding}
+\begin{minted}[linenos=false]{text}
+javax.crypto.NoSuchPaddingException: Only NoPadding can be used with AEAD modes.
+\end{minted}
+\end{listing}
+
+For an unknown name, list what the provider offers with the \texttt{InspectProvidersDemo} program from the overview.
+
+\subsection{The Provider Appears to Hang}
+
+The usual cause is entropy exhaustion. A software provider cannot create randomness on its own: \texttt{BC} and \texttt{BCFIPS} take seed material from the \gls{jvm} and pass it through a \gls{drbg}.
+
+On Linux the \gls{jvm} is normally configured to read \texttt{/dev/random}. It has traditionally blocked when entropy runs out. Since Linux~5.6 it blocks only during early boot, according to the \href{https://man7.org/linux/man-pages/man4/random.4.html}{\texttt{random(4)} manual page}, so this mainly affects older kernels and machines that have just started. Possible remedies are:
+
+\begin{itemize}
+    \item Provide a hardware \gls{rng}, or its virtual equivalent, for example with \texttt{rng-tools}.
+    \item Use an entropy pool. For \texttt{BCFIPS}, configure it with \texttt{HYBRID}.
+    \item Do not switch to a weaker source only to stop the waiting. For \gls{fips} use in particular, check that the source is acceptable: \texttt{/dev/urandom} has not officially been so.
+\end{itemize}
+
+An entropy pool must only produce seed material for other \glspl{drbg}; using its output directly leaks the state of the seed generator.
+
+\subsubsection{Choosing a SecureRandom}
+
+\begin{table}[H]
+\caption{SecureRandom services of BC and BCFIPS}
+\label{tab:app-random}
+\centering
+\begin{tabularx}{\textwidth}{|l|l|X|}
+\hline
+\textbf{Name} & \textbf{Reseeds} & \textbf{Use for} \\ \hline
+\texttt{DEFAULT} & Before every request & Keys, \glspl{iv} and nonces \\ \hline
+\texttt{NonceAndIV} & Periodically & \glspl{iv} and nonces, but not keys \\ \hline
+\end{tabularx}
+\end{table}
+
+A \gls{drbg} can also be built by hand to control its type, nonce, personalisation string and entropy source. Listing~\ref{lst:app-random} shows both approaches with the general \gls{api}. The last argument of \texttt{buildHash} turns on prediction resistance, which is what you normally want for keys.
+
+\begin{listing}[H]
+\caption{Obtaining a SecureRandom}
+\label{lst:app-random}
+\begin{minted}{java}
+SecureRandom forKeys = SecureRandom.getInstance("DEFAULT", "BC");
+SecureRandom forIvs = SecureRandom.getInstance("NonceAndIV", "BC");
+
+SP800SecureRandom byHand =
+        new SP800SecureRandomBuilder(new SecureRandom(), true)
+                .setPersonalizationString(Strings.toByteArray("study notes"))
+                .buildHash(new SHA512Digest(), null, true);
+\end{minted}
+\end{listing}
+
+\subsection{A Note on Security Strength}
+
+Weak parameters raise no error, so check them as part of troubleshooting. Strength is measured in bits: roughly, $n$ bits means an attack needs about $2^{n}$ operations. Use at least 112 bits, and 128 or more for data that must stay secure for more than six years. For current requirements, see \gls{nist} SP~800-57.
