@@ -1,6 +1,6 @@
 # Java Security: Study Notes
 
-Personal study notes on Java security, written in LaTeX. The notes currently cover the Java provider architecture and Bouncy Castle, ASN.1 and its encoding rules, and appendices on installation and troubleshooting.
+Personal study notes on Java security, written in LaTeX. The notes currently cover the Java provider architecture and Bouncy Castle, ASN.1 and its encoding rules, block and stream ciphers, and appendices on installation and troubleshooting.
 
 ## Requirements
 
@@ -49,10 +49,10 @@ If the scripts are not executable, run `chmod +x build.sh clean.sh`.
 │   └── draft.tex       DRAFT watermark
 ├── sections/
 │   ├── front/          Cover, acronyms and table of contents
-│   ├── main/           Chapters (overview.tex, asn1.tex)
+│   ├── main/           Chapters (asn1.tex, overview.tex, ciphers.tex)
 │   └── back/           Appendices (installation, troubleshooting)
 ├── img/                Images
-├── examples/           Example java.security override file
+├── examples/           Example java.security file
 ├── .latexmkrc          latexmk settings, including the makeglossaries rule
 ├── build.sh            Build script
 └── clean.sh            Clean script

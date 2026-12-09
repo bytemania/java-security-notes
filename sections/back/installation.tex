@@ -12,9 +12,9 @@ The artifacts are published on Maven Central under the group \texttt{org.bouncyc
 \caption{Main Bouncy Castle artifacts}
 \label{tab:app-artifacts}
 \centering
-\begin{tabular}{|l|l|l|}
+\begin{tabular}{lll}
 \hline
-\textbf{Artifact} & \textbf{Contents} & \textbf{Also needs} \\ \hline
+\textbf{Artifact} & \textbf{Contents} & \textbf{Also needs} \\ \hline\hline
 \texttt{bcprov-jdk18on} & The \texttt{BC} provider and the lightweight \gls{api} & Nothing \\ \hline
 \texttt{bcutil-jdk18on} & Supporting \gls{asn1} classes & \texttt{bcprov} \\ \hline
 \texttt{bcpkix-jdk18on} & Certificates, \gls{cms}, \gls{ocsp}, \gls{tsp} & \texttt{bcutil} \\ \hline
@@ -49,9 +49,9 @@ A provider can be installed \emph{statically}, by configuring the Java runtime, 
 \caption{Ways to install a provider}
 \label{tab:app-install-ways}
 \centering
-\begin{tabularx}{\textwidth}{|l|X|X|}
+\begin{tabularx}{\textwidth}{lXX}
 \hline
-\textbf{Method} & \textbf{Advantage} & \textbf{Drawback} \\ \hline
+\textbf{Method} & \textbf{Advantage} & \textbf{Drawback} \\ \hline\hline
 Static & No code changes; every application on that configuration sees the provider & Depends on how each machine is set up \\ \hline
 \texttt{Security.addProvider} & Travels with the application & Must run before the first use of the provider \\ \hline
 Provider object & No change to the global provider list & Every call has to pass the object \\ \hline
@@ -66,9 +66,9 @@ Static installation adds a \texttt{security.provider.N} entry, where \texttt{N} 
 \caption{Static installation by Java version}
 \label{tab:app-java-versions}
 \centering
-\begin{tabularx}{\textwidth}{|l|X|X|}
+\begin{tabularx}{\textwidth}{lXX}
 \hline
- & \textbf{Java 8 and earlier} & \textbf{Java 9 and later} \\ \hline
+ & \textbf{Java 8 and earlier} & \textbf{Java 9 and later} \\ \hline\hline
 Configuration file & \texttt{\$JAVA\_HOME/jre/lib/security/ java.security} & \texttt{\$JAVA\_HOME/conf/security/ java.security} \\ \hline
 Where the \gls{jar} goes & \texttt{jre/lib/ext}, or the class path & Class path or module path (\texttt{lib/ext} was removed) \\ \hline
 \end{tabularx}
@@ -171,9 +171,9 @@ Providers are configured through system properties, through a string passed to t
 \caption{System properties of the BC provider}
 \label{tab:app-properties}
 \centering
-\begin{tabularx}{\textwidth}{|l|X|}
+\begin{tabularx}{\textwidth}{lX}
 \hline
-\textbf{Property} & \textbf{Effect} \\ \hline
+\textbf{Property} & \textbf{Effect} \\ \hline\hline
 \texttt{org.bouncycastle.asn1.allow\_unsafe\_integer} & Accepts \gls{asn1} integers padded with redundant sign bytes \\ \hline
 \texttt{org.bouncycastle.ec.disable\_mqv} & Removes the \gls{ec} \gls{mqv} key agreement \\ \hline
 \texttt{org.bouncycastle.dsa.FIPS186-2for1024bits} & Legacy: generates 1024-bit \gls{dsa} keys the \gls{fips} 186-2 way \\ \hline

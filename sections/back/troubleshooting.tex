@@ -10,9 +10,9 @@ This appendix covers common problems with the Bouncy Castle providers. Cases wit
 \caption{Common symptoms and where to look}
 \label{tab:app-symptoms}
 \centering
-\begin{tabularx}{\textwidth}{|X|X|}
+\begin{tabularx}{\textwidth}{XX}
 \hline
-\textbf{Symptom} & \textbf{Likely cause} \\ \hline
+\textbf{Symptom} & \textbf{Likely cause} \\ \hline\hline
 \texttt{NoSuchProviderException} & Provider not installed, or installed too late \\ \hline
 \texttt{SecurityException: JCE cannot authenticate the provider} & Provider \gls{jar} unsigned or loaded by an untrusted class loader \\ \hline
 \texttt{InvalidKeyException: Illegal key size} & Restricted cryptography policy \\ \hline
@@ -73,9 +73,9 @@ java.security.InvalidKeyException: Illegal key size or default parameters
 \caption{Enabling unlimited key sizes}
 \label{tab:app-policy}
 \centering
-\begin{tabularx}{\textwidth}{|l|>{\raggedright\arraybackslash}X|}
+\begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X}
 \hline
-\textbf{Java version} & \textbf{What to do} \\ \hline
+\textbf{Java version} & \textbf{What to do} \\ \hline\hline
 Before Java 8 & Install the unlimited jurisdiction policy files \\ \hline
 Java 8 before update 161 & Set \texttt{crypto.policy=unlimited} in \texttt{lib/security/java.security} \\ \hline
 Java 8 update 161 and later & Already unlimited by default \\ \hline
@@ -131,9 +131,9 @@ An entropy pool must only produce seed material for other \glspl{drbg}; using it
 \caption{SecureRandom services of BC and BCFIPS}
 \label{tab:app-random}
 \centering
-\begin{tabularx}{\textwidth}{|l|l|X|}
+\begin{tabularx}{\textwidth}{llX}
 \hline
-\textbf{Name} & \textbf{Reseeds} & \textbf{Use for} \\ \hline
+\textbf{Name} & \textbf{Reseeds} & \textbf{Use for} \\ \hline\hline
 \texttt{DEFAULT} & Before every request & Keys, \glspl{iv} and nonces \\ \hline
 \texttt{NonceAndIV} & Periodically & \glspl{iv} and nonces, but not keys \\ \hline
 \end{tabularx}

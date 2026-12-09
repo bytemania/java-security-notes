@@ -489,9 +489,9 @@ Certificates are issued by the \gls{cmvp} for a specific module version. Table~\
 \label{tab:ch1-fips-certificates}
 \centering
 \footnotesize
-\begin{tabular}{|l|l|l|l|}
+\begin{tabular}{llll}
 \hline
-\textbf{Certificate} & \textbf{Module version} & \textbf{Sunset date} & \textbf{Note} \\ \hline
+\textbf{Certificate} & \textbf{Module version} & \textbf{Sunset date} & \textbf{Note} \\ \hline\hline
 \href{https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4743}{\#4743} & 2.0.0 & 28 July 2029 & \\ \hline
 \href{https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4943}{\#4943} & 2.1.1 & 16 January 2030 & Interim validation \\ \hline
 \end{tabular}
@@ -527,9 +527,9 @@ There are three variations of the Bouncy Castle \gls{fips} provider---one for ge
 \centering
 \footnotesize
 \setlength{\tabcolsep}{4pt}
-\begin{tabular}{|l|l|l|}
+\begin{tabular}{lll}
 \hline
-\textbf{Name} & \textbf{Provider Class} & \textbf{Platform} \\ \hline
+\textbf{Name} & \textbf{Provider Class} & \textbf{Platform} \\ \hline\hline
 \texttt{BCFIPS} & \texttt{org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider} & General \acrshort{jvm} \\ \hline
 \texttt{SCFIPS} & \texttt{org.stripycastle.jcajce.provider.StripyCastleFipsProvider} & Android (installed on device) \\ \hline
 \texttt{SCFDEX} & \texttt{org.spongycastle.jcajce.provider.SpongyCastleFipsProvider} & Android (Application \acrshort{dex}) \\ \hline
@@ -556,9 +556,9 @@ The higher-level supporting \glspl{api} (\gls{pkix}, \gls{smime}, OpenPGP, and \
 \label{tab:ch1-fips-jars}
 \centering
 \footnotesize
-\begin{tabular}{|l|l|l|l|l|}
+\begin{tabular}{lllll}
 \hline
-\textbf{Provider} & \textbf{PKIX / CMS / TSP} & \textbf{S/MIME} & \textbf{OpenPGP} & \textbf{(D)TLS / JSSE} \\ \hline
+\textbf{Provider} & \textbf{PKIX / CMS / TSP} & \textbf{S/MIME} & \textbf{OpenPGP} & \textbf{(D)TLS / JSSE} \\ \hline\hline
 \texttt{BCFIPS} & \texttt{bcpkix-fips} & \texttt{bcmail-fips} & \texttt{bcpg-fips} & \texttt{bctls-fips} \\ \hline
 \texttt{SCFIPS} & \texttt{scpkix-fips} & \texttt{scmail-fips} & \texttt{scpg-fips} & \texttt{sctls-fips} \\ \hline
 \texttt{SCFDEX} & \texttt{scpkix-fipsdx} & \texttt{scmail-fipsdx} & \texttt{scpg-fips} & \texttt{sctls-fipsdx} \\ \hline
@@ -757,9 +757,9 @@ The last line shows the configuration: 256 bits of security strength, prediction
 \caption{Native generators of the SUN provider on Linux and macOS}
 \label{tab:ch1-native-prng}
 \centering
-\begin{tabular}{|l|l|l|}
+\begin{tabular}{lll}
 \hline
-\textbf{Algorithm} & \textbf{\texttt{nextBytes()}} & \textbf{\texttt{generateSeed()}} \\ \hline
+\textbf{Algorithm} & \textbf{\texttt{nextBytes()}} & \textbf{\texttt{generateSeed()}} \\ \hline\hline
 \texttt{NativePRNG} & \texttt{/dev/urandom} & \texttt{/dev/random} \\ \hline
 \texttt{NativePRNGBlocking} & \texttt{/dev/random} & \texttt{/dev/random} \\ \hline
 \texttt{NativePRNGNonBlocking} & \texttt{/dev/urandom} & \texttt{/dev/urandom} \\ \hline

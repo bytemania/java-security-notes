@@ -13,7 +13,7 @@ LaTeX study notes on Java security.
 - `main.tex`: entry point. Chapters are switched on and off with `\import` lines.
 - `preamble/`: packages, styles, title and DRAFT watermark.
 - `sections/front/`: cover, printed acronym list, table of contents.
-- `sections/main/`: chapters (`overview.tex`, `asn1.tex`).
+- `sections/main/`: chapters (`overview.tex`, `asn1.tex`, `ciphers.tex`).
 - `sections/back/`: appendices, included after `\appendix` in `main.tex`.
 - The reference PDF in the root is copyrighted and ignored by git. Summarise it in your own words.
 - `examples/`: files printed in the notes, such as `custom.security`.
@@ -39,6 +39,17 @@ Every `minted` or `\inputminted` block goes inside a `listing`, starting with th
 - Do not mention the reference book (title, authors or "the book") in chapters or appendices. It will be credited in the introduction once that is written.
 - Add acronyms whenever they are needed: any new or edited text that uses one must define it in `preamble/acronyms.tex`, if it is missing, and use `\gls{key}` or `\glspl{key}`. Do not wait to be asked. Leave headings, captions, code, diagrams and product or keyword names as plain text.
 - Show program output only from a real run, or say where it came from.
+- The user writes and publishes the example programs in a separate GitHub project. Print chapter code inline with `minted`. Do not add example source folders or run scripts here, or refer to them in the text. Compile and test code in a temporary folder.
+
+## Tables
+
+All tables use the same style. Fix any table that does not follow it.
+
+- No vertical lines: write the column spec without `|`, for example `{lXX}`.
+- A single `\hline` above the header and below every row, and a double `\hline\hline` between the header and the first row. Do not use `booktabs` rules.
+- Keep `\renewcommand{\arraystretch}{1.5}` from the preamble for a little space in each row. Header cells are bold.
+- Put the caption and then the label first, inside `table[H]`.
+- Do not use `\gls` inside `tabularx`: it can break the column widths. Use `tabular` with `p{...}` columns for such tables.
 
 ## Chapter endings
 
