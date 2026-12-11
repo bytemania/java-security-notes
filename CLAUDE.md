@@ -13,10 +13,22 @@ LaTeX study notes on Java security.
 - `main.tex`: entry point. Chapters are switched on and off with `\import` lines.
 - `preamble/`: packages, styles, title and DRAFT watermark.
 - `sections/front/`: cover, printed acronym list, table of contents.
-- `sections/main/`: chapters (`overview.tex`, `asn1.tex`, `ciphers.tex`).
-- `sections/back/`: appendices, included after `\appendix` in `main.tex`.
+- `sections/main/`: chapters (`overview.tex`, `asn1.tex`, `ciphers.tex`, `digests.tex`).
+- `sections/back/`: appendices, included after `\appendix` and `\appendixseparator` (the "Appendices" divider page defined in `preamble/preamble.tex`) in `main.tex`.
 - The reference PDF in the root is copyrighted and ignored by git. Summarise it in your own words.
 - `examples/`: files printed in the notes, such as `custom.security`.
+
+## Page numbering and headers
+
+`main.tex` uses `\documentclass[twoside]{article}` and three numbering styles, defined in `preamble/preamble.tex`:
+
+- `\frontmatter` before the cover: roman page numbers (i, ii, ...) in the footer.
+- `\mainmatter` before the first chapter: arabic page numbers (1, 2, ...) and book-like headers. Left (even) pages show the page number and the section, which is the chapter; right (odd) pages show the subsection and the page number.
+- `\appendix`, `\appendixseparator` and then `\backmatter` before the appendices: every appendix starts on a right page, and its pages are numbered with its letter (A-1, A-2, B-1, ...).
+
+Keep these commands in place when chapters are commented out. Do not set `\pagestyle` in chapters or front files: it switches off the numbers for the rest of the document. Use `\thispagestyle` for a single page.
+
+The page names must stay unique, or hyperref links jump to the wrong page. After a change to numbering, check the log for `destination with the same identifier`; there must be none.
 
 ## Writing conventions
 

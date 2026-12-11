@@ -1,4 +1,4 @@
-\documentclass{article}
+\documentclass[twoside]{article}
 \usepackage{import}
 
 \subimport{preamble}{draft.tex}
@@ -7,17 +7,23 @@
 
 \begin{document}
 
+\frontmatter
 \import{sections/front}{cover}
 \maketitle
 \import{sections/front}{acronyms}
 \import{sections/front}{toc}
 
+\mainmatter
 \import{sections/main}{asn1}
 \import{sections/main}{overview}
 \import{sections/main}{ciphers}
+\import{sections/main}{digests}
 
 \appendix
+\appendixseparator
+\backmatter
 \import{sections/back}{installation}
 \import{sections/back}{troubleshooting}
+\import{sections/back}{merkle}
 
 \end{document}

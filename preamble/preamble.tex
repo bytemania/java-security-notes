@@ -104,3 +104,66 @@
 %\usepackage{verbatim}
 
 % \usepackage{calligra}
+
+% Separator page before the appendices: use \appendix followed by \appendixseparator
+\newcommand{\appendixseparator}{%
+  \cleardoublepage
+  \thispagestyle{empty}
+  \vspace*{\fill}
+  \begin{center}
+    {\Huge\bfseries Appendices}\par
+    \vspace{1em}
+    {\large Supporting material for the chapters}
+  \end{center}
+  \vspace*{\fill}
+  \addcontentsline{toc}{part}{Appendices}
+  \cleardoublepage}
+
+% ---------------------------------------------------------------------------
+% Page numbering and running headers
+%   \frontmatter  roman page numbers (i, ii, ...), number centred in the footer
+%   \mainmatter   arabic page numbers (1, 2, ...), book-like running headers
+%   \backmatter   after \appendix and \appendixseparator: pages A-1, A-2, B-1, ...
+% Every numbering gives different page names, so the hyperref page anchors stay
+% unique and the links and PDF page labels point to the right pages.
+% ---------------------------------------------------------------------------
+\usepackage{fancyhdr}
+\usepackage{etoolbox}
+\setlength{\headheight}{15pt}
+
+% Headers: even (left) pages show the page number and the section (the chapter),
+% odd (right) pages show the subsection and the page number, both with numbers.
+\fancypagestyle{main}{%
+  \fancyhf{}%
+  \fancyhead[LE]{\thepage\qquad\nouppercase{\leftmark}}%
+  \fancyhead[RO]{\nouppercase{\rightmark}\qquad\thepage}%
+  \renewcommand{\headrulewidth}{0.4pt}%
+  \renewcommand{\footrulewidth}{0pt}}
+% Front matter, and pages where a header would be out of place: number in the footer.
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \fancyfoot[C]{\thepage}%
+  \renewcommand{\headrulewidth}{0pt}%
+  \renewcommand{\footrulewidth}{0pt}}
+\renewcommand{\sectionmark}[1]{\markboth{\thesection\quad #1}{\thesection\quad #1}}
+\renewcommand{\subsectionmark}[1]{\markright{\thesubsection\quad #1}}
+
+\newcommand{\frontmatter}{%
+  \cleardoublepage
+  \pagenumbering{roman}%
+  \pagestyle{plain}}
+\newcommand{\mainmatter}{%
+  \cleardoublepage
+  \pagenumbering{arabic}%
+  \pagestyle{main}}
+\newcommand{\backmatter}{%
+  \cleardoublepage
+  \pagestyle{main}%
+  \renewcommand{\thepage}{\thesection-\arabic{page}}%
+  % every appendix starts on a right page with page 1 of its own letter
+  \pretocmd{\section}{\cleardoublepage\setcounter{page}{1}}{}{}}
+% Room for page numbers such as "A-12" in the table of contents
+\makeatletter
+\renewcommand{\@pnumwidth}{2.6em}
+\renewcommand{\@tocrmarg}{3.4em}
+\makeatother
