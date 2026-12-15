@@ -1,0 +1,1470 @@
+\clearpage
+% ---- Styles for the diagrams of this chapter ----
+\tikzset{
+  dbox/.style={draw,rounded corners=2pt,minimum height=0.75cm,minimum width=1.9cm,align=center,font=\small},
+  ddata/.style={dbox,fill=green!15},
+  dkey/.style={dbox,fill=yellow!30},
+  dfn/.style={dbox,fill=blue!15,thick},
+  dout/.style={dbox,fill=orange!20},
+  dgray/.style={dbox,fill=gray!15},
+  dxor/.style={circle,draw,thick,fill=white,inner sep=0pt,minimum size=5mm,path picture={
+    \draw (path picture bounding box.north) -- (path picture bounding box.south)
+          (path picture bounding box.west) -- (path picture bounding box.east);}},
+  dmul/.style={circle,draw,thick,fill=white,inner sep=0pt,minimum size=5mm,path picture={
+    \draw (path picture bounding box.north west) -- (path picture bounding box.south east)
+          (path picture bounding box.south west) -- (path picture bounding box.north east);}},
+  cell/.style={draw,minimum height=0.6cm,font=\scriptsize,align=center,inner sep=2pt},
+}
+
+
+\section{Password-Based Key Generation and Key Splitting}
+\label{sec:pbkdf}
+
+A symmetric key must be random, long and secret. Two situations make this hard in practice. In the first, the secret is in a person's head: a user types a password and the program needs a key from it. In the second, the key already exists, but it is too important to leave in one place or in one person's hands. This chapter covers one tool for each case:
+
+\begin{itemize}
+    \item \textbf{Password-based key derivation} turns something a person knows into a key, using a salt and deliberately expensive work, so that guessing passwords is slow.
+    \item \textbf{Key splitting} does the opposite. It starts with the key and divides it into shares, so that no single holder can use it, but a chosen number of holders together can recover it.
+\end{itemize}
+
+The two meet naturally. A password protects a stored key, and a split key may be protected by the passwords of its holders. Both start from the same idea of this book: the security of a system is the security of its weakest input.
+
+\subsection{Password-Based Key Derivation}
+\label{sec:pbkdf-derive}
+
+A password is not a key. A key for \gls{aes}-256 has 256 bits that an attacker can only find by trying $2^{256}$ candidates. A password chosen by a person comes from a very small set, and every guess is a candidate to test. A \gls{pbkdf} cannot add entropy that is not there. What it can do is make every guess \emph{expensive} and make precomputation useless. Encryption with a key made by a \gls{pbkdf} is called \gls{pbe}.
+
+\subsubsection{The Password Is Where the Entropy Is}
+
+Of everything a \gls{pbkdf} takes in, only the password is secret, so the strength of the key is the strength of the password. A \gls{pbkdf} will happily produce 256 bits from a one-character password, but the result can only be one of the few values that one character allows. Table~\ref{tab:ch6-entropy} shows the size of the search space for some passwords that are chosen at random. Real passwords chosen by people are far weaker than these figures.
+
+\begin{table}[H]
+\caption{Search space of random passwords}
+\label{tab:ch6-entropy}
+\centering
+\begin{tabular}{p{7.2cm}p{2.4cm}p{3.6cm}}
+\hline
+\textbf{Password} & \textbf{Candidates} & \textbf{Strength in bits} \\ \hline\hline
+One lower-case letter & 26 & 4.7 \\ \hline
+8 random lower-case letters & $26^8$ & 37.6 \\ \hline
+8 random printable ASCII characters & $94^8$ & 52.4 \\ \hline
+4 random words from a list of 7776 words & $7776^4$ & 51.7 \\ \hline
+6 random words from a list of 7776 words & $7776^6$ & 77.5 \\ \hline
+\end{tabular}
+\end{table}
+
+The rule that follows is simple. A long random passphrase gives more strength than a short complicated password, and no \gls{kdf} makes up for a weak password; it only buys time.
+
+\subsubsection{The Inputs of a PBKDF}
+
+Besides the password, a \gls{pbkdf} takes a salt, a cost setting and, inside, a pseudorandom function (\gls{prf}) that does the mixing, often an \gls{hmac}. Figure~\ref{fig:ch6-inputs} shows them, and Table~\ref{tab:ch6-inputs} sums up their roles.
+
+\begin{figure}[H]
+\caption{The inputs and the output of a password-based key derivation function}
+\label{fig:ch6-inputs}
+\centering
+\begin{tikzpicture}
+\node[dkey,minimum width=4.2cm,minimum height=1.0cm] (pw) at (0,2.0) {password\\ {\scriptsize secret, little entropy}};
+\node[dgray,minimum width=4.2cm,minimum height=1.0cm] (salt) at (0,0.5) {salt\\ {\scriptsize public, random, different for every key}};
+\node[dgray,minimum width=4.2cm,minimum height=1.0cm] (cost) at (0,-1.0) {cost\\ {\scriptsize public: iterations, memory}};
+\node[dfn,minimum width=2.6cm,minimum height=3.9cm] (kdf) at (5.6,0.5) {PBKDF\\ {\scriptsize built on a PRF}};
+\node[dout,minimum width=2.6cm,minimum height=1.0cm] (key) at (10.2,0.5) {key\\ {\scriptsize 128 or 256 bits}};
+\draw[arr] (pw.east) -- (kdf.west |- pw.east);
+\draw[arr] (salt) -- (kdf);
+\draw[arr] (cost.east) -- (kdf.west |- cost.east);
+\draw[arr] (kdf) -- (key);
+\node[font=\scriptsize,align=center,gray] at (5.6,-2.0) {an attacker pays the full cost for every guess};
+\end{tikzpicture}
+\end{figure}
+
+\begin{table}[H]
+\caption{The inputs of a password-based key derivation function}
+\label{tab:ch6-inputs}
+\centering
+\begin{tabular}{p{2.3cm}p{1.8cm}p{4.2cm}p{4.7cm}}
+\hline
+\textbf{Input} & \textbf{Secret?} & \textbf{Purpose} & \textbf{Advice} \\ \hline\hline
+Password & yes & The only source of entropy & Long and random; as few limits on length and characters as possible \\ \hline
+Salt & no & Makes the key unique, even for the same password & At least 16 random bytes from \texttt{SecureRandom}; store it next to the result \\ \hline
+Iteration count or memory cost & no & Makes each guess slow & As high as the application can bear; measure it, and store it with the result \\ \hline
+\gls{prf} & no & The mixing function & \gls{hmac} with SHA-256 or SHA-512 for PBKDF2; not SHA-1 or MD5 in new designs \\ \hline
+\end{tabular}
+\end{table}
+
+\paragraph{The salt.} The salt is public, but it must be random and different for every key. It has three effects. Two users with the same password get different keys. An attacker cannot compute one table of password hashes in advance and use it against every user, because the table depends on the salt. And a leaked database must be attacked one salt at a time. \gls{nist} SP~800-132 asks for a salt of at least 128 bits. Sixteen random bytes is a good default. The salt is not a secret and is stored with the encrypted data. (A \emph{pepper} is different: a secret value that the application adds to every password and keeps outside the database, for example in an \gls{hsm}. It is an extra layer, not a replacement for the salt.)
+
+\paragraph{The cost.} The iteration count, and in newer functions the memory cost, exists for one reason: to slow down a guess. If a key derivation takes 100 ms, an attacker who has the salt and one encrypted file can try 10 passwords per second per core, not billions. The legitimate user pays the 100 ms once per login. \gls{nist} SP~800-132 recommends a minimum of 1\,000 iterations, a floor that suits very small devices, and asks for the count to be as large as the users accept. Today the count should be chosen by measurement, as in Listing~\ref{lst:ch6-cost} below.
+
+\paragraph{Why not simply hash the password?} A plain hash, such as SHA-256 of the password and the salt, is as fast as hashing can be, which is exactly what an attacker wants. Graphics processors (\glspl{gpu}) and custom chips (\glspl{asic}) compute hashes in huge numbers. A \gls{pbkdf} repeats the work many times, and the memory-hard functions below also need a lot of memory, which these devices do not have in abundance.
+
+\subsubsection{PBKDF2}
+\label{sec:ch6-pbkdf2}
+
+PBKDF2 is defined in PKCS\#5 (\gls{rfc}~8018) and is recommended by \gls{nist} in SP~800-132. It is the oldest of the functions in this chapter and the only one in the \gls{jdk}. It uses an \gls{hmac} as its \gls{prf}. The key is produced in blocks, one for each $h$ bytes of output, where $h$ is the output size of the hash (32 bytes for SHA-256). Block $i$ is computed like this (Figure~\ref{fig:ch6-pbkdf2}):
+\begin{align*}
+U_1 &= \mathrm{HMAC}_P(S \,\|\, \mathrm{INT}(i)), \\
+U_j &= \mathrm{HMAC}_P(U_{j-1}), \quad j = 2, \ldots, c, \\
+T_i &= U_1 \oplus U_2 \oplus \cdots \oplus U_c,
+\end{align*}
+where $P$ is the password (used as the \gls{hmac} key), $S$ the salt, $c$ the iteration count and $\mathrm{INT}(i)$ the block number as four bytes. The derived key is $T_1 \,\|\, T_2 \,\|\, \cdots$, cut to the length asked for.
+
+\begin{figure}[H]
+\caption{PBKDF2: each block $T_i$ is the XOR of $c$ chained HMAC values, and the blocks are joined into the key $DK$}
+\label{fig:ch6-pbkdf2}
+\centering
+\begin{tikzpicture}[scale=0.82,transform shape,hm/.style={dfn,minimum width=1.5cm,minimum height=0.7cm,font=\scriptsize},uu/.style={dout,minimum width=0.9cm,minimum height=0.6cm,font=\scriptsize},gb/.style={dgray,minimum width=2.6cm,minimum height=0.9cm,font=\scriptsize},tb/.style={dout,fill=orange!35,minimum width=1.3cm,minimum height=0.7cm,font=\small}]
+% panel 1
+\draw[dashed,rounded corners,gray,fill=blue!4] (-0.8,0.7) rectangle (12.9,5.7);
+\node[font=\small\bfseries,anchor=west] at (-0.6,5.3) {1. Block generation (for each block $T_i$)};
+\node[font=\scriptsize,anchor=west] at (-0.2,4.55) {salt and block index $i$};
+\node[dkey,minimum width=1.9cm,font=\scriptsize] (in) at (0.7,3.9) {$S \,\|\, \mathrm{INT}(i)$};
+\node[hm] (h1) at (3.1,3.9) {HMAC$_P$}; \node[uu] (u1) at (4.8,3.9) {$U_1$};
+\node[hm] (h2) at (6.5,3.9) {HMAC$_P$}; \node[uu] (u2) at (8.2,3.9) {$U_2$};
+\node at (9.2,3.9) {$\cdots$};
+\node[hm] (hc) at (10.7,3.9) {HMAC$_P$}; \node[uu] (uc) at (12.2,3.9) {$U_c$};
+\draw[arr] (in) -- (h1); \draw[arr] (h1) -- (u1); \draw[arr] (u1) -- (h2); \draw[arr] (h2) -- (u2);
+\draw[arr] (u2) -- (8.9,3.9); \draw[arr] (9.5,3.9) -- (hc); \draw[arr] (hc) -- (uc);
+\node[dxor] (x) at (8.2,2.4) {};
+\draw[arr] (u1.south) -- (4.8,2.4) -- (x.west);
+\draw[arr] (u2.south) -- (x.north);
+\draw[arr] (uc.south) -- (12.2,2.4) -- (x.east);
+\node[tb] (t) at (8.2,1.35) {$T_i$};
+\draw[arr] (x) -- (t);
+\node[font=\scriptsize,anchor=west] at (9.0,1.35) {$T_i = U_1 \oplus U_2 \oplus \cdots \oplus U_c$};
+\node[font=\tiny,gray,anchor=west] at (-0.2,2.0) {the password $P$ is the key of every HMAC};
+\node[font=\tiny,gray,anchor=west] at (-0.2,1.65) {$U_1$ uses salt and index, every later $U_j$ uses $U_{j-1}$};
+% panel 2
+\draw[dashed,rounded corners,gray,fill=orange!5] (-0.8,-5.7) rectangle (12.9,0.2);
+\node[font=\small\bfseries,anchor=west] at (-0.6,-0.2) {2. Joining the blocks into the key $DK$};
+\node[gb] (g1) at (1.4,-1.3) {Block 1\\ (index 1)};
+\node[gb] (g2) at (4.6,-1.3) {Block 2\\ (index 2)};
+\node at (6.8,-1.3) {$\cdots$};
+\node[gb] (g3) at (9.0,-1.3) {Block $\ell$\\ (index $\ell$)};
+\node[tb] (t1) at (1.4,-2.7) {$T_1$}; \node[tb] (t2) at (4.6,-2.7) {$T_2$}; \node[tb] (t3) at (9.0,-2.7) {$T_\ell$};
+\node at (6.8,-2.7) {$\cdots$};
+\draw[arr] (g1) -- (t1); \draw[arr] (g2) -- (t2); \draw[arr] (g3) -- (t3);
+\node[dfn,fill=cyan!30,minimum width=8.0cm,minimum height=0.9cm,font=\small] (dk) at (5.2,-4.6) {$DK = T_1 \,\|\, T_2 \,\|\, \cdots \,\|\, T_\ell$};
+\draw[arr] (t1) -- (1.4,-3.5) -- (2.4,-3.5) -- (2.4,-4.15);
+\draw[arr] (t2) -- (dk.north -| t2);
+\draw[arr] (t3) -- (9.0,-3.5) -- (8.0,-3.5) -- (8.0,-4.15);
+\node[font=\scriptsize,anchor=north] at (5.2,-5.15) {the full derived key};
+\node[draw,rounded corners=3pt,fill=white,text width=2.9cm,font=\tiny,inner sep=3pt,anchor=north west] at (9.6,-3.3) {Every block costs $c$ HMAC calls.\\ The blocks are joined and cut to $dkLen$.\\ $\ell = \lceil dkLen / hLen \rceil$ blocks are made, $hLen$ being the hash size (32 bytes for SHA-256).};
+\end{tikzpicture}
+\end{figure}
+
+Two practical points follow from the design.
+
+\begin{itemize}
+    \item \textbf{Ask for no more than one hash output.} Every extra block costs the defender another $c$ \gls{hmac} calls, but an attacker who only wants to test a guess may compute just the first block. Asking for a 64-byte key from PBKDF2-HMAC-SHA256 gives the defender twice the work of the attacker. Derive a 256-bit key with SHA-256, and if more key material is needed, expand it with \gls{hkdf} (\gls{rfc}~5869; see Section~\ref{sec:digests}).
+    \item \textbf{The \gls{hmac} hash matters.} PBKDF2 with SHA-1 is still defined and still unbroken for this use, but new designs use SHA-256 or SHA-512.
+\end{itemize}
+
+\subsubsection{PBKDF2 in Java}
+
+The \gls{jdk} has the \texttt{SecretKeyFactory} names \texttt{PBKDF2WithHmacSHA1}, \texttt{...SHA224}, \texttt{...SHA256}, \texttt{...SHA384} and \texttt{...SHA512}. They need no extra provider. The password goes in as a \texttt{char[]} in a \texttt{PBEKeySpec}, together with the salt, the count and the key length \emph{in bits}. Bouncy Castle offers the same function in its low-level \gls{api}, where the digest passed to \texttt{PKCS5S2ParametersGenerator} selects the \gls{hmac}.
+
+Listing~\ref{lst:ch6-pbkdf2} calls both, and also writes the function out with \texttt{Mac}, following the formulas above. The three results must be equal, and the hand-written version is checked against the test vector in \gls{rfc}~7914 (\texttt{passwd}, \texttt{salt}, one iteration).
+
+\captionof{listing}{PBKDF2-HMAC-SHA-256 with the JDK, written out, and with Bouncy Castle}
+\label{lst:ch6-pbkdf2}
+\begin{minted}{java}
+package com.crypto.ch6;
+
+import java.nio.ByteBuffer;
+import java.security.GeneralSecurityException;
+import java.util.HexFormat;
+import javax.crypto.Mac;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
+import org.bouncycastle.crypto.digests.SHA256Digest;
+import org.bouncycastle.crypto.generators.PKCS5S2ParametersGenerator;
+import org.bouncycastle.crypto.params.KeyParameter;
+
+/** PBKDF2-HMAC-SHA-256 three ways: the JDK, written out with HMAC, and Bouncy Castle. */
+public class Pbkdf2Demo {
+    static final HexFormat HEX = HexFormat.of();
+
+    /** The JDK: no provider needed. */
+    static byte[] jdk(char[] password, byte[] salt, int iterations, int bits) throws GeneralSecurityException {
+        SecretKeyFactory f = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+        return f.generateSecret(new PBEKeySpec(password, salt, iterations, bits)).getEncoded();
+    }
+
+    /** Written out: T_i = U_1 xor U_2 xor ... xor U_c, with U_1 = HMAC(P, salt || i), U_j = HMAC(P, U_(j-1)). */
+    static byte[] byHand(byte[] password, byte[] salt, int iterations, int length) throws GeneralSecurityException {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(password, "HmacSHA256"));
+        byte[] out = new byte[length];
+        for (int block = 1, pos = 0; pos < length; block++) {
+            mac.update(salt);
+            mac.update(ByteBuffer.allocate(4).putInt(block).array());      // INT(i), big-endian
+            byte[] u = mac.doFinal();                                     // U_1
+            byte[] t = u.clone();
+            for (int j = 2; j <= iterations; j++) {
+                u = mac.doFinal(u);                                       // U_j
+                for (int k = 0; k < t.length; k++) t[k] ^= u[k];
+            }
+            int n = Math.min(t.length, length - pos);
+            System.arraycopy(t, 0, out, pos, n);
+            pos += n;
+        }
+        return out;
+    }
+
+    /** Bouncy Castle low-level API; the digest selects the HMAC. */
+    static byte[] bc(char[] password, byte[] salt, int iterations, int bits) {
+        PKCS5S2ParametersGenerator g = new PKCS5S2ParametersGenerator(new SHA256Digest());
+        g.init(PKCS5S2ParametersGenerator.PKCS5PasswordToUTF8Bytes(password), salt, iterations);
+        return ((KeyParameter) g.generateDerivedParameters(bits)).getKey();
+    }
+
+    public static void main(String[] args) throws Exception {
+        char[] pw = "correct horse".toCharArray();
+        byte[] salt = HEX.parseHex("000102030405060708090a0b0c0d0e0f");
+        int c = 10_000;
+        byte[] a = jdk(pw, salt, c, 256);
+        byte[] b = byHand("correct horse".getBytes(java.nio.charset.StandardCharsets.UTF_8), salt, c, 32);
+        byte[] d = bc(pw, salt, c, 256);
+        System.out.println("JDK       : " + HEX.formatHex(a));
+        System.out.println("by hand   : " + HEX.formatHex(b));
+        System.out.println("BC        : " + HEX.formatHex(d));
+        System.out.println("all equal : " + (java.util.Arrays.equals(a, b) && java.util.Arrays.equals(a, d)));
+
+        // Test vector from RFC 7914, section 11: P = "passwd", S = "salt", c = 1, dkLen = 64
+        byte[] rfc = byHand("passwd".getBytes(), "salt".getBytes(), 1, 64);
+        System.out.println("RFC 7914  : " + HEX.formatHex(rfc).startsWith("55ac046e56e3089fec1691c22544b605"));
+
+        // A different password gives an unrelated key, a different salt does too
+        System.out.println("other pw  : " + HEX.formatHex(jdk("correct horsf".toCharArray(), salt, c, 256)));
+        byte[] salt2 = salt.clone(); salt2[0] ^= 1;
+        System.out.println("other salt: " + HEX.formatHex(jdk(pw, salt2, c, 256)));
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch6-pbkdf2}}
+\label{lst:ch6-pbkdf2-output}
+\begin{minted}[linenos=false]{text}
+JDK       : e515070e0353a7db013961984b87babb9edccff4aadff4d081a0cfffc316e8bf
+by hand   : e515070e0353a7db013961984b87babb9edccff4aadff4d081a0cfffc316e8bf
+BC        : e515070e0353a7db013961984b87babb9edccff4aadff4d081a0cfffc316e8bf
+all equal : true
+RFC 7914  : true
+other pw  : f11ec1d09eb615a6529325504bd6cdc0743cac2c05f82c94dbdb1ddc387b7834
+other salt: f322d4c3685e88469b547a822254ddc555e49e493f23a50e47e47f5364e52efc
+\end{minted}
+\end{listing}
+
+All three give the same key. A change of one character in the password, or of one bit in the salt, gives an unrelated key. Note that \texttt{PBEKeySpec} holds the password as a \texttt{char[]}, and that it offers \texttt{clearPassword()} to overwrite it. A \texttt{String} cannot be erased, which is the reason for the \texttt{char[]}.
+
+\subsubsection{How Many Iterations?}
+
+There is no right number, only the highest one that the application can accept. Listing~\ref{lst:ch6-cost} measures one key derivation for different settings of PBKDF2, scrypt and Argon2id, which the following sections introduce. The times are from the machine used to write these notes and will be different on yours, so run the program on the real target.
+
+\captionof{listing}{The time of one derivation for different cost settings}
+\label{lst:ch6-cost}
+\begin{minted}{java}
+package com.crypto.ch6;
+
+import java.nio.charset.StandardCharsets;
+import java.util.function.Supplier;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import org.bouncycastle.crypto.generators.Argon2BytesGenerator;
+import org.bouncycastle.crypto.generators.SCrypt;
+import org.bouncycastle.crypto.params.Argon2Parameters;
+
+/** How long one guess costs, for different settings. The numbers depend on the machine. */
+public class CostDemo {
+    static final byte[] PW = "correct horse".getBytes(StandardCharsets.UTF_8);
+    static final byte[] SALT = "0123456789abcdef".getBytes(StandardCharsets.UTF_8);
+
+    static void time(String label, Supplier<byte[]> kdf) {
+        kdf.get();                                         // warm up
+        long start = System.nanoTime();
+        int runs = 3;
+        for (int i = 0; i < runs; i++) kdf.get();
+        System.out.printf("%-34s %6d ms%n", label, (System.nanoTime() - start) / runs / 1_000_000);
+    }
+
+    public static void main(String[] args) throws Exception {
+        SecretKeyFactory f = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+        for (int c : new int[] {1_000, 10_000, 100_000, 600_000, 1_200_000}) {
+            time("PBKDF2-HMAC-SHA256, c = " + c, () -> {
+                try {
+                    return f.generateSecret(new PBEKeySpec("correct horse".toCharArray(), SALT, c, 256)).getEncoded();
+                } catch (Exception e) { throw new IllegalStateException(e); }
+            });
+        }
+        for (int log : new int[] {14, 15, 17, 18}) {
+            time("scrypt, N = 2^" + log + ", r = 8, p = 1", () -> SCrypt.generate(PW, SALT, 1 << log, 8, 1, 32));
+        }
+        for (int mib : new int[] {19, 64, 256}) {
+            time("Argon2id, " + mib + " MiB, t = 2, p = 1", () -> {
+                Argon2Parameters p = new Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
+                        .withMemoryAsKB(mib * 1024).withIterations(2)
+                        .withParallelism(1).withSalt(SALT).build();
+                Argon2BytesGenerator g = new Argon2BytesGenerator();
+                g.init(p);
+                byte[] out = new byte[32];
+                g.generateBytes(PW, out);
+                return out;
+            });
+        }
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch6-cost}}
+\label{lst:ch6-cost-output}
+\begin{minted}[linenos=false]{text}
+PBKDF2-HMAC-SHA256, c = 1000            3 ms
+PBKDF2-HMAC-SHA256, c = 10000           2 ms
+PBKDF2-HMAC-SHA256, c = 100000         20 ms
+PBKDF2-HMAC-SHA256, c = 600000         87 ms
+PBKDF2-HMAC-SHA256, c = 1200000       174 ms
+scrypt, N = 2^14, r = 8, p = 1         33 ms
+scrypt, N = 2^15, r = 8, p = 1         58 ms
+scrypt, N = 2^17, r = 8, p = 1        246 ms
+scrypt, N = 2^18, r = 8, p = 1        553 ms
+Argon2id, 19 MiB, t = 2, p = 1         23 ms
+Argon2id, 64 MiB, t = 2, p = 1         88 ms
+Argon2id, 256 MiB, t = 2, p = 1       466 ms
+\end{minted}
+\end{listing}
+
+The PBKDF2 time grows in a straight line with the count: doubling it doubles the time. Current guidance from \gls{owasp} (Password Storage Cheat Sheet) is at least 600\,000 iterations for PBKDF2-HMAC-SHA256, where PBKDF2 is needed because of a requirement such as \gls{fips} 140; for new systems it prefers Argon2id. A common method is to choose a time budget, for example 100 to 500 ms for an interactive login, measure on the production hardware, and raise the count when the hardware gets faster. Store the count with each result, so that old values can still be checked and can be upgraded after the next successful login.
+
+\subsubsection{Passwords as Bytes}
+
+A \gls{pbkdf} works on bytes, but a password is a sequence of characters, so the program must turn one into the other. Functions do this in different ways, and an inconsistent choice gives the wrong key without any error. Listing~\ref{lst:ch6-bytes} shows three converters of Bouncy Castle for the word \texttt{p\"ass}, and what happens when the same word is typed in two ways.
+
+\begin{listing}[H]
+\caption{Converting a password to bytes}
+\label{lst:ch6-bytes}
+\begin{minted}{java}
+package com.crypto.ch6;
+
+import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
+import java.util.HexFormat;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import org.bouncycastle.crypto.PBEParametersGenerator;
+
+/** A password is characters, a PBKDF needs bytes: how the conversion changes the key. */
+public class PasswordBytes {
+    static final HexFormat HEX = HexFormat.of();
+    static final byte[] SALT = HEX.parseHex("000102030405060708090a0b0c0d0e0f");
+
+    static String key(char[] password) throws Exception {
+        SecretKeyFactory f = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+        return HEX.formatHex(f.generateSecret(new PBEKeySpec(password, SALT, 10_000, 128)).getEncoded());
+    }
+
+    public static void main(String[] args) throws Exception {
+        char[] word = "p\u00e4ss".toCharArray();                        // "p\u00e4ss", with the single character U+00E4
+        System.out.println("UTF-8        : " + HEX.formatHex(PBEParametersGenerator.PKCS5PasswordToUTF8Bytes(word)));
+        System.out.println("8-bit (PKCS5): " + HEX.formatHex(PBEParametersGenerator.PKCS5PasswordToBytes(word)));
+        System.out.println("PKCS12 (UTF-16 plus end marker): " + HEX.formatHex(PBEParametersGenerator.PKCS12PasswordToBytes(word)));
+
+        // The same word typed two ways: one character, or "a" followed by a combining diaeresis
+        String composed = "p\u00e4ss", decomposed = "pa\u0308ss";
+        System.out.println("characters   : " + composed.length() + " and " + decomposed.length());
+        System.out.println("same text    : " + composed.equals(decomposed));
+        System.out.println("key composed : " + key(composed.toCharArray()));
+        System.out.println("key decompos.: " + key(decomposed.toCharArray()));
+        String nfc = Normalizer.normalize(decomposed, Normalizer.Form.NFKC);
+        System.out.println("after NFKC   : " + key(nfc.toCharArray()).equals(key(composed.toCharArray())));
+
+        // The JDK turns the characters into UTF-8 bytes before PBKDF2: same key as with the bytes by hand
+        byte[] utf8 = composed.getBytes(StandardCharsets.UTF_8);
+        String byHand = HEX.formatHex(Pbkdf2Demo.byHand(utf8, SALT, 10_000, 16));
+        System.out.println("JDK uses UTF-8: " + byHand.equals(key(composed.toCharArray())));
+    }
+}
+\end{minted}
+\end{listing}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch6-bytes}}
+\label{lst:ch6-bytes-output}
+\begin{minted}[linenos=false]{text}
+UTF-8        : 70c3a47373
+8-bit (PKCS5): 70e47373
+PKCS12 (UTF-16 plus end marker): 007000e4007300730000
+characters   : 4 and 5
+same text    : false
+key composed : b77723d97581ed51c2626abe9405a27a
+key decompos.: ac8ff0789b9cf1557a1d616d35554074
+after NFKC   : true
+JDK uses UTF-8: true
+\end{minted}
+\end{listing}
+
+\begin{itemize}
+    \item The \gls{jdk} PBKDF2 converts the characters to \textbf{UTF-8}, and so does \texttt{PKCS5PasswordToUTF8Bytes}. This is the right choice for new data. The last line of the output shows that the \gls{jdk} result equals a key from the UTF-8 bytes.
+    \item The older converter \texttt{PKCS5PasswordToBytes} keeps only the low 8 bits of every character. The \texttt{\"a} becomes the single byte \texttt{e4}, and any character above U+00FF loses information.
+    \item PKCS\#12 uses the password as a big-endian \texttt{UTF-16} string with a two-byte terminator.
+    \item The same text can be a different sequence of characters. A user may type \texttt{\"a} as one character or as an \texttt{a} followed by a combining mark. The two strings look the same and give different keys. Normalise the password with \texttt{java.text.Normalizer} (usually form NFKC) before the derivation, as the last lines of the output show.
+\end{itemize}
+
+\subsubsection{Password-Based Encryption in Java}
+
+Putting the pieces together gives the usual pattern for encrypting a file or a message with a password. Derive a key with the \gls{pbkdf}, encrypt with \gls{aes}-\gls{gcm} (Section~\ref{sec:authenc}), and store everything the receiver needs next to the ciphertext. Figure~\ref{fig:ch6-box} shows a layout, and Listing~\ref{lst:ch6-box} implements it.
+
+\begin{figure}[H]
+\caption{A password-encrypted message: the whole header is authenticated}
+\label{fig:ch6-box}
+\centering
+\begin{tikzpicture}
+\node[cell,minimum width=1.0cm,minimum height=0.9cm,fill=gray!20] (v) at (0.5,0) {version\\1 byte};
+\node[cell,minimum width=1.8cm,minimum height=0.9cm,fill=gray!20,anchor=west] (i) at (v.east) {iterations\\4 bytes};
+\node[cell,minimum width=3.0cm,minimum height=0.9cm,fill=yellow!30,anchor=west] (s) at (i.east) {salt\\16 random bytes};
+\node[cell,minimum width=2.6cm,minimum height=0.9cm,fill=yellow!30,anchor=west] (n) at (s.east) {nonce\\12 random bytes};
+\node[cell,minimum width=3.0cm,minimum height=0.9cm,fill=orange!20,anchor=west] (c) at (n.east) {ciphertext\\same length as data};
+\node[cell,minimum width=1.8cm,minimum height=0.9cm,fill=red!15,anchor=west] (t) at (c.east) {tag\\16 bytes};
+\draw[decorate,decoration={brace,amplitude=4pt}] ($(v.north west)+(0,0.1)$) -- node[above=4pt,font=\scriptsize] {header, authenticated as AAD, not encrypted} ($(n.north east)+(0,0.1)$);
+\draw[decorate,decoration={brace,amplitude=4pt,mirror}] ($(c.south west)+(0,-0.1)$) -- node[below=4pt,font=\scriptsize] {output of GCM} ($(t.south east)+(0,-0.1)$);
+\end{tikzpicture}
+\end{figure}
+
+\captionof{listing}{Encryption with a password: PBKDF2, AES-GCM and an authenticated header}
+\label{lst:ch6-box}
+\begin{minted}{java}
+package com.crypto.ch6;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.SecretKey;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
+
+/** Password-based encryption: PBKDF2 makes the key, AES-GCM encrypts, and the header is authenticated. */
+public class PasswordBox {
+    static final SecureRandom RANDOM = new SecureRandom();
+    static final int ITERATIONS = 600_000;
+    static final int HEADER = 1 + 4 + 16 + 12;          // version, iterations, salt, nonce
+
+    static SecretKey deriveKey(char[] password, byte[] salt, int iterations) throws GeneralSecurityException {
+        PBEKeySpec spec = new PBEKeySpec(password, salt, iterations, 256);
+        try {
+            SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            return new SecretKeySpec(factory.generateSecret(spec).getEncoded(), "AES");
+        } finally {
+            spec.clearPassword();                       // wipe the copy held by the spec
+        }
+    }
+
+    /** Output: version || iterations || salt || nonce || ciphertext || tag. */
+    static byte[] encrypt(char[] password, byte[] plain) throws GeneralSecurityException {
+        byte[] header = ByteBuffer.allocate(HEADER).put((byte) 1).putInt(ITERATIONS)
+                .put(randomBytes(16)).put(randomBytes(12)).array();
+        byte[] salt = Arrays.copyOfRange(header, 5, 21);
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.ENCRYPT_MODE, deriveKey(password, salt, ITERATIONS),
+                new GCMParameterSpec(128, header, 21, 12));
+        c.updateAAD(header);                            // the whole header is authenticated
+        byte[] body = c.doFinal(plain);
+        return ByteBuffer.allocate(HEADER + body.length).put(header).put(body).array();
+    }
+
+    static byte[] decrypt(char[] password, byte[] box) throws GeneralSecurityException {
+        ByteBuffer in = ByteBuffer.wrap(box);
+        if (in.get() != 1) throw new GeneralSecurityException("unknown version");
+        int iterations = in.getInt();
+        if (iterations < 100_000 || iterations > 10_000_000) throw new GeneralSecurityException("bad cost");
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.DECRYPT_MODE, deriveKey(password, Arrays.copyOfRange(box, 5, 21), iterations),
+                new GCMParameterSpec(128, box, 21, 12));
+        c.updateAAD(box, 0, HEADER);
+        return c.doFinal(box, HEADER, box.length - HEADER);
+    }
+
+    static byte[] randomBytes(int n) {
+        byte[] b = new byte[n];
+        RANDOM.nextBytes(b);
+        return b;
+    }
+
+    public static void main(String[] args) throws Exception {
+        byte[] box = encrypt("correct horse".toCharArray(), "the launch code".getBytes(StandardCharsets.UTF_8));
+        System.out.println("box size  : " + box.length + " bytes (33 header + 15 data + 16 tag)");
+        System.out.println("decrypted : " + new String(decrypt("correct horse".toCharArray(), box), StandardCharsets.UTF_8));
+        try {
+            decrypt("wrong horse".toCharArray(), box);
+        } catch (GeneralSecurityException e) {
+            System.out.println("wrong pw  : " + e.getClass().getSimpleName());
+        }
+        box[4] ^= 1;                                    // someone edits the iteration count in the header
+        try {
+            decrypt("correct horse".toCharArray(), box);
+        } catch (GeneralSecurityException e) {
+            System.out.println("edited hdr: " + e.getClass().getSimpleName());
+        }
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch6-box}}
+\label{lst:ch6-box-output}
+\begin{minted}[linenos=false]{text}
+box size  : 64 bytes (33 header + 15 data + 16 tag)
+decrypted : the launch code
+wrong pw  : AEADBadTagException
+edited hdr: AEADBadTagException
+\end{minted}
+\end{listing}
+
+Some details in the listing are easy to miss:
+\begin{itemize}
+    \item The salt and the nonce are random and new for every message. Because the key depends on the salt, a fresh salt also gives a fresh key, so the same nonce is never used twice with the same key.
+    \item The header, including the iteration count, is the \gls{aad}. The last line of the output shows what this buys: editing the count (for example to make the file cheap to attack) makes the tag fail.
+    \item The program checks the count read from the file against a range before using it. Without this check, an attacker could set it to a few billion and make the program hang.
+    \item A wrong password and a damaged file give the same exception, \texttt{AEADBadTagException}. Do not try to tell them apart.
+    \item \texttt{clearPassword()} wipes the spec's copy of the password. The caller should also overwrite its own \texttt{char[]} after use.
+\end{itemize}
+
+The \gls{jdk} also offers ready-made ciphers, such as \texttt{PBEWithHmacSHA256AndAES\_256}, that combine the derivation and the encryption in one name. They hide the details above and give no control over the mode, the tag or the header, so the explicit version is preferable for new code.
+
+
+\subsubsection{Memory-Hard Functions: scrypt}
+\label{sec:ch6-scrypt}
+
+Making a guess slower by repeating a hash has a weakness. A \gls{gpu} or an \gls{asic} has thousands of small cores, and the work of PBKDF2 needs almost no memory, so each core can run its own copy. The cost of attacking PBKDF2 per guess is therefore low, and the attacker's machine is far more efficient than the server's. Newer functions add a second cost: \emph{memory}. A device that must hold hundreds of megabytes for every guess in parallel is much more expensive to build.
+
+scrypt, by Colin Percival (2009) and later \gls{rfc}~7914, was the first widely used function of this kind. It takes three cost parameters:
+
+\begin{itemize}
+    \item $N$, the CPU and memory cost, a power of two. It is the number of entries of a table that is kept in memory.
+    \item $r$, the block size. Every entry is $128 \cdot r$ bytes, and $r = 8$ is the usual value.
+    \item $p$, the parallelisation parameter: the number of independent mixes that are done.
+\end{itemize}
+
+The memory needed is about $128 \cdot N \cdot r$ bytes: 16 MiB for $N = 2^{14}$ and $r = 8$, and 128 MiB for $N = 2^{17}$. The function works in three steps (Figure~\ref{fig:ch6-scrypt}).
+
+\begin{figure}[H]
+\caption{scrypt: PBKDF2, then ROMix on every block, then PBKDF2 again; below, what ROMix does with one block}
+\label{fig:ch6-scrypt}
+\centering
+\begin{tikzpicture}[scale=0.8,transform shape,bx/.style={dfn,minimum width=2.9cm,minimum height=1.3cm,font=\small,align=center},bm/.style={dfn,minimum width=1.8cm,minimum height=0.7cm,font=\scriptsize},st/.style={dgray,minimum width=2.4cm,minimum height=0.6cm,font=\scriptsize}]
+% panel 1
+\draw[dashed,rounded corners,gray,fill=gray!6] (-0.8,4.9) rectangle (13.2,9.5);
+\node[font=\small\bfseries,anchor=west] at (-0.6,9.2) {1. The three steps};
+\node[dkey,minimum width=1.9cm,font=\scriptsize] (pw) at (0.9,8.2) {password $P$};
+\node[dgray,minimum width=1.9cm,font=\scriptsize] (sa) at (3.0,8.2) {salt $S$};
+\node[dkey,minimum width=1.9cm,font=\scriptsize] (pw2) at (9.6,8.2) {password $P$};
+\node[bx] (s1) at (1.5,6.2) {1.\ PBKDF2\\ {\scriptsize HMAC-SHA-256, $c=1$}};
+\node[bx] (s2) at (5.9,6.2) {2.\ ROMix\\ {\scriptsize on every block}};
+\node[bx] (s3) at (9.6,6.2) {3.\ PBKDF2\\ {\scriptsize salt $= B'$, $c=1$}};
+\node[dout,minimum width=1.3cm] (dk) at (12.2,6.2) {key};
+\draw[arr] (pw.south) -- (pw.south |- s1.north); \draw[arr] (sa.south) -- (sa.south |- s1.north);
+\draw[arr] (pw2) -- (s3);
+\draw[arr] (s1) -- node[above,font=\scriptsize] {$B$} (s2);
+\draw[arr] (s2) -- node[above,font=\scriptsize] {$B'$} (s3);
+\draw[arr] (s3) -- (dk);
+\node[font=\tiny,gray,align=center] at (1.5,5.25) {$p$ blocks of $128 \cdot r$ bytes};
+\node[font=\tiny,gray,align=center] at (5.9,5.25) {$p$ independent mixes};
+% panel 2
+\draw[dashed,rounded corners,gray,fill=blue!4] (-0.8,-4.6) rectangle (13.2,4.6);
+\node[font=\small\bfseries,anchor=west] at (-0.6,4.3) {2. ROMix on one block $B_i$ (memory $N \cdot 128 \cdot r$ bytes)};
+\node[font=\scriptsize,anchor=west] at (-0.6,3.75) {Fill: store $X$ in the table, then mix it, $N$ times};
+\node[dkey,minimum width=1.0cm,minimum height=0.6cm,font=\scriptsize] (bi) at (0.4,2.7) {$B_i$};
+\node[bm] (m1) at (2.6,2.7) {BlockMix}; \node[bm] (m2) at (5.1,2.7) {BlockMix};
+\node at (6.9,2.7) {$\cdots$}; \node[bm] (m3) at (8.7,2.7) {BlockMix};
+\draw[arr] (bi) -- node[above,font=\tiny] {$X$} (m1); \draw[arr] (m1) -- node[above,font=\tiny] {$X$} (m2);
+\draw[arr] (m2) -- (6.55,2.7); \draw[arr] (7.25,2.7) -- (m3);
+\node[st,minimum width=1.2cm,fill=blue!10] (v0) at (2.6,1.2) {$V_0$}; \node[st,minimum width=1.2cm,fill=blue!10] (v1) at (5.1,1.2) {$V_1$};
+\node at (6.9,1.2) {$\cdots$}; \node[st,minimum width=1.5cm,fill=blue!10] (v2) at (8.7,1.2) {$V_{N-1}$};
+\draw[arr,gray] (1.5,2.7) -- (1.5,1.2) -- (v0.west); \draw[arr,gray] (3.85,2.7) -- (3.85,1.2) -- (v1.west);
+\draw[arr,gray] (7.8,2.7) -- (7.8,1.2) -- (v2.west);
+\node[font=\scriptsize,anchor=west] at (9.9,1.2) {table $V$ in memory};
+\node[font=\scriptsize,anchor=west] at (-0.6,0.5) {Mix: $N$ times,};
+\node[font=\scriptsize,anchor=west] at (-0.6,0.1) {read $V_j$};
+\node[dgray,minimum width=0.8cm,minimum height=0.6cm,font=\scriptsize] (xs) at (0.4,-1.0) {$X$};
+\node[st] (jj) at (2.7,-1.0) {$j = X \bmod N$};
+\node[dxor] (xr) at (5.3,-1.0) {};
+\node[bm] (mm) at (7.4,-1.0) {BlockMix};
+\node[dout,minimum width=1.0cm,minimum height=0.6cm,font=\scriptsize] (bo) at (11.2,-1.0) {$B'_i$};
+\draw[arr] (xs) -- (jj); \draw[arr] (jj) -- (xr); \draw[arr] (xr) -- (mm); \draw[arr] (mm) -- node[above,font=\tiny] {after $N$ rounds} (bo);
+\draw[arr,gray,dashed] (v1.south) -- node[right,font=\tiny,fill=blue!4,inner sep=1pt] {read $V_j$, with $j$ from $X$} (5.3,-0.7);
+\draw[arr] (mm.south) -- (7.4,-2.2) -- (0.4,-2.2) -- (xs.south);
+\node[font=\tiny,anchor=east] at (7.2,-2.45) {repeat $N$ times};
+\node[font=\tiny,gray,anchor=west,align=left] at (0.0,-3.4) {BlockMix applies the Salsa20/8 core function to the $2r$ sub-blocks of $X$.};
+\node[font=\tiny,gray,anchor=west,align=left] at (0.0,-3.8) {An attacker who does not keep the table must recompute entries, which costs much more time.};
+\end{tikzpicture}
+\end{figure}
+
+\begin{enumerate}
+    \item PBKDF2 with HMAC-SHA-256 and a single iteration expands the password and the salt into $p$ blocks $B$ of $128 \cdot r$ bytes.
+    \item ROMix is applied to each block. It first fills a table $V$ with $N$ successive mixes of the block (using the Salsa20/8 core function), and then makes $N$ more steps, in each of which the next table entry to read depends on the data. The attacker cannot know which entry will be needed, so must either keep the whole table or recompute it, at a large cost in time.
+    \item PBKDF2 is run once more, with the password again as the key and the mixed blocks $B'$ as the salt, and its output is the derived key.
+\end{enumerate}
+
+The \gls{jdk} has no scrypt. Bouncy Castle offers it as \texttt{SCrypt.generate(password, salt, N, r, p, length)} in the low-level \gls{api}, and as a \texttt{SecretKeyFactory} named \texttt{SCRYPT} that takes a Bouncy Castle class, \texttt{ScryptKeySpec}, because there is no standard \texttt{KeySpec} for it. Both take the length of the result in bytes (low level) or bits (\texttt{KeySpec}). Listing~\ref{lst:ch6-memory} runs scrypt with the test vector of \gls{rfc}~7914, and then Argon2id, described next.
+
+\subsubsection{Argon2}
+\label{sec:ch6-argon2}
+
+From 2013 to 2015 a public Password Hashing Competition looked for a better function. It was won by Argon2, designed by Alex Biryukov, Daniel Dinu and Dmitry Khovratovich, and now specified in \gls{rfc}~9106. It is memory-hard like scrypt, but its memory use and its running time are set separately, and it was built to resist both guessing with \glspl{gpu} and attacks on the memory access pattern. It comes in three variants:
+
+\begin{itemize}
+    \item \textbf{Argon2d} reads memory at positions that depend on the data. It is the hardest for \glspl{gpu}, but its access pattern can leak through side channels.
+    \item \textbf{Argon2i} reads at positions that do not depend on the data, and is therefore safe against such leaks, but needs more passes for the same strength.
+    \item \textbf{Argon2id} uses Argon2i for the first half of the first pass and Argon2d for the rest. It is the one \gls{rfc}~9106 and \gls{owasp} recommend, and the one to use when in doubt.
+\end{itemize}
+
+Its parameters are the memory $m$ in KiB, the number of passes $t$ over that memory, the number of lanes $p$ (the degree of parallelism), the salt, and the output length. An optional secret value (a pepper) and associated data can be added. \gls{rfc}~9106 recommends, as a first choice, Argon2id with $t = 1$, $p = 4$ and 2 GiB of memory, and, where memory is limited, $t = 3$, $p = 4$ and 64 MiB. \gls{owasp} lists several equivalent minimums, among them 19 MiB with $t = 2$ and $p = 1$. The \gls{jdk} has no Argon2. Bouncy Castle has it as \texttt{Argon2BytesGenerator}, configured through \texttt{Argon2Parameters.Builder}.
+
+\paragraph{The five steps.} Figure~\ref{fig:ch6-argon2} shows the whole function. The inputs and the parameters are first hashed into a 64-byte value $H_0$ with BLAKE2b. From $H_0$ the first two blocks of every lane are made. Memory is then filled, once for every pass, and the last blocks of all lanes are combined and hashed into the tag.
+
+\begin{figure}[H]
+\caption{Argon2: from the inputs to the tag in five steps}
+\label{fig:ch6-argon2}
+\centering
+\begin{tikzpicture}[scale=0.8,transform shape,ip/.style={dkey,minimum width=3.0cm,minimum height=0.6cm,font=\scriptsize},bx/.style={dfn,minimum height=1.3cm,font=\small,align=center}]
+\draw[dashed,rounded corners,gray,fill=gray!6] (-0.8,3.6) rectangle (13.2,9.2);
+\node[font=\small\bfseries,anchor=west] at (-0.6,8.9) {1.--2. Start: $H_0$ and the first blocks};
+\node[ip] (i1) at (1.0,8.0) {password $P$}; \node[ip,fill=gray!15] (i2) at (1.0,7.3) {salt $S$};
+\node[ip,fill=yellow!15] (i3) at (1.0,6.6) {secret $K$ (optional)}; \node[ip,fill=yellow!15] (i4) at (1.0,5.9) {data $X$ (optional)};
+\node[ip,fill=gray!15] (i5) at (1.0,5.2) {$m$, $t$, $p$, $T$, type, version};
+\node[bx,minimum width=3.3cm] (h0) at (5.9,6.6) {$H_0$\\ {\scriptsize BLAKE2b-512, 64 bytes}};
+\foreach \k in {i1,i2,i3,i4,i5} \draw (\k.east) -- (3.3,0 |- \k.east);
+\draw (3.3,8.0) -- (3.3,5.2); \draw[arr] (3.3,6.6) -- (h0.west);
+\node[bx,minimum width=4.4cm] (b01) at (10.2,6.6) {first two blocks of lane $i$\\ {\scriptsize $B[i][0]$, $B[i][1]$ from $H_0$, $i$}};
+\draw[arr] (h0) -- (b01);
+\node[font=\tiny,gray,align=center] at (11.3,5.4) {made with the variable-length\\ hash $H'$ (BLAKE2b)};
+\draw[dashed,rounded corners,gray,fill=blue!4] (-0.8,-0.3) rectangle (13.2,3.2);
+\node[font=\small\bfseries,anchor=east] at (13.0,2.9) {3.--5. Fill, combine, finish};
+\node[bx,minimum width=4.6cm] (fill) at (2.0,1.1) {3.\ fill the memory\\ {\scriptsize $t$ passes over $p \times q$ blocks of 1 KiB}\\ {\scriptsize $B[i][j] = G(B[i][j-1],\ B[l][z])$}};
+\node[bx,minimum width=3.4cm] (cc) at (7.0,1.1) {4.\ combine\\ {\scriptsize $C = $ XOR of the last}\\ {\scriptsize block of every lane}};
+\node[bx,minimum width=2.8cm,fill=orange!20] (tg) at (11.0,1.1) {5.\ tag\\ {\scriptsize $H'(C)$, $T$ bytes}};
+\draw[arr] (fill) -- (cc); \draw[arr] (cc) -- (tg);
+\draw (9.0,5.95) -- (9.0,4.2) -- (2.0,4.2) -- (2.0,3.4);
+\draw[arr] (2.0,3.4) -- (fill.north);
+\end{tikzpicture}
+\end{figure}
+
+\paragraph{The memory matrix.} The memory of $m$ KiB is a matrix of 1 KiB blocks, with $p$ rows (the lanes) and $q$ columns, and the columns are grouped in four \emph{slices}. Each block is computed from two others: the block just before it in the same lane, and a \emph{reference block} chosen from a part of the matrix that is allowed at that moment (Figure~\ref{fig:ch6-argon2-matrix}). The lanes can be computed in parallel, because inside one slice a lane may only refer to blocks of its own lane, and the lanes are synchronised at the end of every slice.
+
+\begin{figure}[H]
+\caption{Argon2: the memory matrix in the first pass, with $p = 4$ lanes and four slices, and how one block is computed}
+\label{fig:ch6-argon2-matrix}
+\centering
+\begin{tikzpicture}[scale=1.0,cl/.style={draw,minimum width=0.5cm,minimum height=0.5cm,inner sep=0pt,font=\tiny}]
+\foreach \l in {0,...,3} {
+  \node[font=\scriptsize,anchor=east] at (-0.35,-\l*0.5) {lane \l};
+  \foreach \c in {0,...,11} {
+    \ifnum\c<6 \def\fc{green!20}\else\def\fc{white}\fi
+    \ifnum\c<2 \ifnum\c<2 \def\fc{yellow!45}\fi\fi
+    \node[cl,fill=\fc] at (\c*0.5,-\l*0.5) {};
+  }
+}
+\node[cl,fill=green!20] at (3.0,-0.5) {};
+\node[cl,fill=blue!35] (prev) at (3.0,-0.5) {};
+\node[cl,fill=orange!60] (cur) at (3.5,-0.5) {};
+\node[cl,fill=red!45] (ref) at (1.5,-1.5) {};
+\foreach \sl/\x in {0/0.5,1/2.0,2/3.5,3/5.0} \node[font=\scriptsize] at (\x,0.55) {slice \sl};
+\foreach \x in {1.25,2.75,4.25} \draw[dashed,thick,gray!70!black] (\x,0.35) -- (\x,-1.85);
+\draw[arr,blue!60!black] (prev.east) -- (cur.west);
+\draw[arr,red!60!black,dashed] (ref.south) to[out=-60,in=-90] (cur.south);
+% legend
+\begin{scope}[xshift=7.2cm,yshift=0.2cm]
+\node[cl,fill=yellow!45] at (0,0) {}; \node[font=\scriptsize,anchor=west] at (0.4,0) {first two blocks of every lane, from $H_0$};
+\node[cl,fill=green!20] at (0,-0.6) {}; \node[font=\scriptsize,anchor=west] at (0.4,-0.6) {allowed for a reference: finished slices};
+\node[cl,fill=red!45] at (0,-1.2) {}; \node[font=\scriptsize,anchor=west] at (0.4,-1.2) {the reference block $B[l][z]$ that was picked};
+\node[cl,fill=blue!35] at (0,-1.8) {}; \node[font=\scriptsize,anchor=west] at (0.4,-1.8) {the previous block $B[i][j-1]$};
+\node[cl,fill=orange!60] at (0,-2.4) {}; \node[font=\scriptsize,anchor=west] at (0.4,-2.4) {the block being computed};
+\end{scope}
+\node[font=\scriptsize,align=center] at (2.75,-2.75) {$B[i][j] = G(B[i][j-1],\ B[l][z])$};
+\end{tikzpicture}
+\end{figure}
+
+The reference block is picked by two numbers $J_1$ and $J_2$, that select the lane $l$ and the position $z$. How they are found is what separates the three variants (Figure~\ref{fig:ch6-argon2-g}, right): Argon2d takes them from the first 8 bytes of the previous block, so the memory access pattern depends on the data. Argon2i produces them from a counter, so it does not. Argon2id does the second in the first two slices of the first pass and the first in all the rest. In later passes, the new block is also XORed with the old block in that place, so that memory that was filled before is not forgotten.
+
+\paragraph{The compression function $G$.} Each new block is made by a function $G$ that works on two 1\,024-byte blocks (Figure~\ref{fig:ch6-argon2-g}, left). The two inputs are XORed into $R$. $R$ is viewed as a matrix of 16-byte words and mixed with a permutation $P$, based on the round function of BLAKE2b with added multiplications, first applied to every row and then to every column, giving $Z$. The result is $R \oplus Z$.
+
+\begin{figure}[H]
+\caption{Left: the compression function $G$. Right: which memory access is used in each part of the computation}
+\label{fig:ch6-argon2-g}
+\centering
+\begin{tikzpicture}[scale=0.9,transform shape,bm/.style={dfn,minimum width=2.6cm,minimum height=0.65cm,font=\scriptsize}]
+\node[dgray,minimum width=1.5cm,font=\scriptsize] (x) at (0,4.6) {$X$ (previous)};
+\node[dgray,minimum width=1.5cm,font=\scriptsize] (y) at (3.0,4.6) {$Y$ (reference)};
+\node[dxor] (r) at (1.5,3.6) {};
+\draw[arr] (x.south) -- (0,3.6) -- (r.west); \draw[arr] (y.south) -- (3.0,3.6) -- (r.east);
+\node[font=\scriptsize,anchor=east] at (1.4,3.1) {$R$};
+\node[bm] (pr) at (1.5,2.4) {$P$ on the 8 rows};
+\node[bm] (pc) at (1.5,1.3) {$P$ on the 8 columns};
+\draw[arr] (r.south) -- (pr.north); \draw[arr] (pr) -- (pc);
+\node[dxor] (o) at (1.5,0.2) {};
+\draw[arr] (pc.south) -- node[right,font=\scriptsize] {$Z$} (o.north);
+\draw[arr] (1.5,3.1) -- (3.7,3.1) -- (3.7,0.2) -- (o.east);
+\node[dout,minimum width=2.2cm,font=\scriptsize] (g) at (1.5,-0.9) {$G(X,Y) = R \oplus Z$};
+\draw[arr] (o) -- (g);
+\node[font=\tiny,gray,align=center] at (1.5,-1.7) {1\,024-byte blocks,\\ $P$ is based on the BLAKE2b round};
+\begin{scope}[xshift=6.8cm]
+\node[font=\scriptsize\bfseries,anchor=west] at (0,4.8) {Reference chosen from};
+\node[font=\scriptsize,anchor=east] at (-0.1,3.7) {pass 1};
+\foreach \s in {0,1,2,3} {
+  \ifnum\s<2 \def\vc{blue!25}\else\def\vc{orange!30}\fi
+  \node[cell,minimum width=1.2cm,fill=\vc] at (\s*1.2+0.6,3.7) {slice \s};
+}
+\node[font=\scriptsize,anchor=east] at (-0.1,2.7) {pass $2 \ldots t$};
+\foreach \s in {0,1,2,3} \node[cell,minimum width=1.2cm,fill=orange!30] at (\s*1.2+0.6,2.7) {slice \s};
+\node[cell,minimum width=0.5cm,fill=blue!25] at (0.4,1.2) {}; \node[font=\scriptsize,anchor=west] at (0.8,1.2) {data-independent (as Argon2i)};
+\node[cell,minimum width=0.5cm,fill=orange!30] at (0.4,0.35) {}; \node[font=\scriptsize,anchor=west] at (0.8,0.35) {data-dependent (as Argon2d)};
+\node[font=\tiny,gray,anchor=west,align=left] at (0,-0.5) {This is Argon2id. Argon2d uses the second kind\\ everywhere, Argon2i the first kind everywhere.};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\captionof{listing}{scrypt and Argon2id from Bouncy Castle, checked with the RFC test vectors}
+\label{lst:ch6-memory}
+\begin{minted}{java}
+package com.crypto.ch6;
+
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
+import org.bouncycastle.crypto.generators.Argon2BytesGenerator;
+import org.bouncycastle.crypto.generators.SCrypt;
+import org.bouncycastle.crypto.params.Argon2Parameters;
+
+/** scrypt and Argon2id from Bouncy Castle, checked against the test vectors of RFC 7914 and RFC 9106. */
+public class MemoryHard {
+    static final HexFormat HEX = HexFormat.of();
+
+    static byte[] scrypt(String password, String salt, int n, int r, int p, int length) {
+        return SCrypt.generate(password.getBytes(StandardCharsets.UTF_8),
+                salt.getBytes(StandardCharsets.UTF_8), n, r, p, length);
+    }
+
+    static byte[] argon2id(byte[] password, byte[] salt, int memoryKiB, int passes, int lanes, int length) {
+        Argon2Parameters params = new Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
+                .withVersion(Argon2Parameters.ARGON2_VERSION_13)
+                .withMemoryAsKB(memoryKiB).withIterations(passes).withParallelism(lanes)
+                .withSalt(salt).build();
+        Argon2BytesGenerator generator = new Argon2BytesGenerator();
+        generator.init(params);
+        byte[] out = new byte[length];
+        generator.generateBytes(password, out);
+        return out;
+    }
+
+    public static void main(String[] args) {
+        // RFC 7914, section 12, second vector: N = 1024, r = 8, p = 16
+        byte[] k = scrypt("password", "NaCl", 1024, 8, 16, 64);
+        System.out.println("scrypt RFC 7914 : " + HEX.formatHex(k).startsWith("fdbabe1c9d3472007856e7190d01e9fe"));
+        System.out.println("scrypt memory   : " + (128L * 1024 * 8 / 1024) + " KiB for N=1024, r=8");
+        System.out.println("scrypt N=2^17   : " + (128L * (1 << 17) * 8 / (1 << 20)) + " MiB for r=8");
+
+        byte[] key = scrypt("correct horse", "0123456789abcdef", 1 << 15, 8, 1, 32);
+        System.out.println("scrypt key      : " + HEX.formatHex(key));
+
+        // Argon2id with the parameters of RFC 9106, but without the optional secret and data
+        byte[] a = argon2id("correct horse".getBytes(StandardCharsets.UTF_8),
+                "0123456789abcdef".getBytes(StandardCharsets.UTF_8), 19 * 1024, 2, 1, 32);
+        System.out.println("argon2id key    : " + HEX.formatHex(a));
+
+        // The official vector also uses a secret and associated data, so it needs the builder calls
+        Argon2Parameters vec = new Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
+                .withVersion(Argon2Parameters.ARGON2_VERSION_13)
+                .withMemoryAsKB(32).withIterations(3).withParallelism(4)
+                .withSalt(filled(16, 2)).withSecret(filled(8, 3)).withAdditional(filled(12, 4)).build();
+        Argon2BytesGenerator g = new Argon2BytesGenerator();
+        g.init(vec);
+        byte[] tag = new byte[32];
+        g.generateBytes(filled(32, 1), tag);
+        System.out.println("argon2 RFC 9106 : " + HEX.formatHex(tag).equals(
+                "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"));
+    }
+
+    static byte[] filled(int n, int value) {
+        byte[] b = new byte[n];
+        java.util.Arrays.fill(b, (byte) value);
+        return b;
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch6-memory}}
+\label{lst:ch6-memory-output}
+\begin{minted}[linenos=false]{text}
+scrypt RFC 7914 : true
+scrypt memory   : 1024 KiB for N=1024, r=8
+scrypt N=2^17   : 128 MiB for r=8
+scrypt key      : a6e1c5f30b25e0fe6d47724036c0a579988e41eb3ed39298d8fa076d41293064
+argon2id key    : ae4d8c8b713876044c8347c76986a9b5655944aaacfffe9bea4dff9e7b6a1899
+argon2 RFC 9106 : true
+\end{minted}
+\end{listing}
+
+Both functions agree with the test vectors of their \glspl{rfc}, so the calls are set up right. The memory lines show why these functions are expensive for an attacker: with $N = 2^{17}$ and $r = 8$, scrypt needs 128 MiB for \emph{every guess that runs at the same time}. The timings in Listing~\ref{lst:ch6-cost-output} show the same shape: Argon2id at 256 MiB takes about twenty times as long as at 19 MiB, and needs about thirteen times the memory. A server must also remember that these settings apply to every login in parallel: 100 simultaneous logins with 128 MiB each need 12.5 GiB.
+
+\subsubsection{bcrypt and Storing Passwords for Login}
+\label{sec:ch6-store}
+
+Everything so far derives \emph{keys}. A different but related job is to check a password at login without keeping it. Here the program stores only a slow, salted hash and compares. The functions of this chapter work for it too, but one derived value should serve one purpose: a hash that is stored for login checks must not also be the key that encrypts data, or the stored value would reveal the key. Use separate salts, or derive both values from the output with \gls{hkdf}.
+
+\emph{bcrypt}, from 1999 and based on the Blowfish cipher, is the best-known function made for this task. It has a cost parameter (the work doubles with each increase by one), a built-in 128-bit salt, and a single output string that holds the cost, the salt and the hash, for example \texttt{\$2y\$12\$...}. It uses little memory, which makes it weaker against \glspl{gpu} than Argon2, and it reads at most the first 72 bytes of the password. For new systems \gls{owasp} lists it only as a legacy option, with a cost of at least 10.
+
+Listing~\ref{lst:ch6-store} shows both approaches: Argon2id with a string that has the format \texttt{name\$m\$t\$p\$salt\$hash}, and bcrypt from Bouncy Castle.
+
+\captionof{listing}{Storing and checking a password with Argon2id and with bcrypt}
+\label{lst:ch6-store}
+\begin{minted}{java}
+package com.crypto.ch6;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Base64;
+import org.bouncycastle.crypto.generators.Argon2BytesGenerator;
+import org.bouncycastle.crypto.generators.OpenBSDBCrypt;
+import org.bouncycastle.crypto.params.Argon2Parameters;
+
+/** Storing a password for logins: only a salted, slow hash is kept, never the password. */
+public class PasswordStore {
+    static final SecureRandom RANDOM = new SecureRandom();
+
+    /** Returns "argon2id$m$t$p$salt$hash": everything needed to check the password later. */
+    static String hash(char[] password) {
+        byte[] salt = new byte[16];
+        RANDOM.nextBytes(salt);
+        return encode(19 * 1024, 2, 1, salt, argon2(password, salt, 19 * 1024, 2, 1));
+    }
+
+    static boolean verify(String stored, char[] password) {
+        String[] f = stored.split("\\$");
+        int m = Integer.parseInt(f[1]), t = Integer.parseInt(f[2]), p = Integer.parseInt(f[3]);
+        byte[] salt = Base64.getDecoder().decode(f[4]), expected = Base64.getDecoder().decode(f[5]);
+        // constant-time comparison: the time must not show how many bytes were right
+        return MessageDigest.isEqual(expected, argon2(password, salt, m, t, p));
+    }
+
+    static byte[] argon2(char[] password, byte[] salt, int memoryKiB, int passes, int lanes) {
+        Argon2Parameters params = new Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
+                .withVersion(Argon2Parameters.ARGON2_VERSION_13).withSalt(salt)
+                .withMemoryAsKB(memoryKiB).withIterations(passes)
+                .withParallelism(lanes).build();
+        Argon2BytesGenerator g = new Argon2BytesGenerator();
+        g.init(params);
+        byte[] out = new byte[32];
+        g.generateBytes(new String(password).getBytes(StandardCharsets.UTF_8), out);
+        return out;
+    }
+
+    static String encode(int m, int t, int p, byte[] salt, byte[] hash) {
+        Base64.Encoder b = Base64.getEncoder().withoutPadding();
+        return "argon2id$" + m + "$" + t + "$" + p + "$" + b.encodeToString(salt) + "$" + b.encodeToString(hash);
+    }
+
+    public static void main(String[] args) {
+        String stored = hash("correct horse".toCharArray());
+        System.out.println("stored : " + stored);
+        System.out.println("right  : " + verify(stored, "correct horse".toCharArray()));
+        System.out.println("wrong  : " + verify(stored, "wrong horse".toCharArray()));
+        System.out.println("same pw, new salt: " + !stored.equals(hash("correct horse".toCharArray())));
+
+        // bcrypt keeps the cost, the salt and the hash in one string
+        byte[] salt = new byte[16];
+        RANDOM.nextBytes(salt);
+        String bcrypt = OpenBSDBCrypt.generate("correct horse".toCharArray(), salt, 12);
+        System.out.println("bcrypt : " + bcrypt.substring(0, 7) + "... (" + bcrypt.length() + " chars), check "
+                + OpenBSDBCrypt.checkPassword(bcrypt, "correct horse".toCharArray()));
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch6-store}}
+\label{lst:ch6-store-output}
+\begin{minted}[linenos=false]{text}
+stored : argon2id$19456$2$1$fJBShbUMv/AmIFdyrCNvGw$tzl4XRG4WJkTg+A3GvpTkYKWJk+CfbGohTZcueqjDko
+right  : true
+wrong  : false
+same pw, new salt: true
+bcrypt : $2y$12$... (60 chars), check true
+\end{minted}
+\end{listing}
+
+The salt in the output differs on every run, which is why the same password gives a different stored string each time. The check recomputes the hash from the stored parameters and compares it with \texttt{MessageDigest.isEqual}, which takes the same time whatever the position of the first different byte. Storing the parameters with the hash lets the system raise them later: after a successful login with old parameters, compute a new hash with the current ones.
+
+\subsubsection{Other PBKDFs}
+
+Bouncy Castle contains more derivation functions, most of them for compatibility with other software. They are listed in Table~\ref{tab:ch6-compare} with the functions of this chapter.
+
+\begin{table}[H]
+\caption{Password-based and related key derivation functions compared}
+\label{tab:ch6-compare}
+\centering
+\small
+\begin{tabular}{p{2.6cm}p{2.0cm}p{2.5cm}p{6.1cm}}
+\hline
+\textbf{Function} & \textbf{Cost it adds} & \textbf{Where} & \textbf{Use} \\ \hline\hline
+PBKDF2 & time & \gls{jdk}, BC & Standard, approved where \gls{fips} 140 is required; weak against \glspl{gpu} \\ \hline
+scrypt & time, memory & BC & Memory-hard; specified in \gls{rfc}~7914 \\ \hline
+Argon2id & time, memory & BC & First choice for new systems \\ \hline
+bcrypt & time & BC & Password storage, legacy; 72-byte limit; not for arbitrary key lengths \\ \hline
+PKCS\#12 \gls{kdf} & time & BC & Keystores and other PKCS\#12 files; compatibility only \\ \hline
+PKCS\#5 scheme 1 & time & BC & The first scheme, one hash, at most one hash output of key; legacy \\ \hline
+OpenSSL \texttt{EVP\_BytesToKey} & almost none (one hash by default) & BC & Reads old OpenSSL encrypted files; do not use for new data \\ \hline
+OpenPGP S2K & time (iterated, salted) & BC (OpenPGP) & Passphrases in OpenPGP \\ \hline
+\gls{hkdf} & none & \gls{jdk} 25, BC & Not for passwords: expands a key that is already random \\ \hline
+\end{tabular}
+\end{table}
+
+The last row is a reminder of the border between two kinds of functions. \gls{hkdf} assumes that its input is already strong; it is the right tool to turn one good key into several, and the wrong tool for a password.
+
+\subsubsection{Choosing a Function}
+
+\begin{itemize}
+    \item \textbf{New system, any choice:} Argon2id. Pick the memory the server can spare for the number of parallel logins, then raise $t$ until one derivation takes the time you can accept.
+    \item \textbf{\gls{fips} 140 is required, or only the \gls{jdk} may be used:} PBKDF2-HMAC-SHA-256 or SHA-512 with a high count, measured on the target.
+    \item \textbf{Existing data in a format that fixes the function:} use that function, but raise its cost if the format stores it.
+    \item \textbf{Whatever you choose:} a random salt of at least 16 bytes, a stored cost, a password that is read as UTF-8 after normalisation, and a derivation that is not asked for more output than the hash size.
+\end{itemize}
+
+
+\subsection{Key Splitting}
+\label{sec:pbkdf-split}
+
+Some keys are too valuable for one person to hold, and too valuable to lose. The root key of a certificate authority, the master key of a key store, and the recovery key of an encrypted backup are examples. If one person holds the key, that person is a single point of failure for theft, loss and abuse. If copies are given to several people, each of them alone can still use it.
+
+\emph{Key splitting}, or secret sharing, solves this. The key is divided into $n$ \emph{shares} that are given to different holders. The shares have two properties: no single share (and in a good scheme no group that is too small) reveals anything about the key, and a chosen number $t$ of shares together recover it. $t$ is the \emph{threshold}.
+
+\subsubsection{The Simplest Split: XOR}
+
+If all holders must be present, splitting is easy. Make $n - 1$ random shares of the same length as the key, and let the last share be the key \gls{xor}ed with all of them. \gls{xor}ing all $n$ shares gives the key back. Because $n - 1$ of the shares are pure random bytes and the last is the key hidden by that randomness, any $n - 1$ shares look like random data. Figure~\ref{fig:ch6-xor} shows the idea for three shares, and Listing~\ref{lst:ch6-xor} implements it.
+
+\begin{figure}[H]
+\caption{XOR splitting with three shares: two random shares hide the key in the third, and only all three together give it back}
+\label{fig:ch6-xor}
+\centering
+\begin{tikzpicture}[scale=0.85,transform shape,sh/.style={dout,minimum width=1.6cm,minimum height=0.65cm,font=\scriptsize},hd/.style={dgray,minimum width=1.6cm,minimum height=0.55cm,font=\tiny}]
+% split
+\draw[dashed,rounded corners,gray,fill=gray!6] (-0.8,-0.9) rectangle (7.0,4.4);
+\node[font=\small\bfseries,anchor=west] at (-0.6,4.1) {1. Split};
+\node[dgray,minimum width=2.2cm,font=\scriptsize] (rng) at (3.0,3.5) {\texttt{SecureRandom}};
+\node[sh] (s1) at (2.0,2.4) {share $S_1$};
+\node[sh] (s2) at (4.0,2.4) {share $S_2$};
+\draw[arr] (rng.south -| s1.north) -- (s1.north); \draw[arr] (rng.south -| s2.north) -- (s2.north);
+\node[dkey,minimum width=1.3cm,font=\scriptsize] (k) at (0.1,1.0) {key $K$};
+\node[dxor] (x1) at (2.0,1.0) {}; \node[dxor] (x2) at (4.0,1.0) {};
+\node[sh] (s3) at (6.0,1.0) {share $S_3$};
+\draw[arr] (k) -- (x1); \draw[arr] (x1) -- (x2); \draw[arr] (x2) -- (s3);
+\draw[arr] (s1) -- (x1); \draw[arr] (s2) -- (x2);
+\node[font=\scriptsize] at (3.0,-0.2) {$S_3 = K \oplus S_1 \oplus S_2$};
+% combine
+\draw[dashed,rounded corners,gray,fill=blue!4] (7.6,-0.9) rectangle (14.6,4.4);
+\node[font=\small\bfseries,anchor=west] at (7.8,4.1) {2. Combine};
+\node[sh] (c1) at (8.6,3.0) {$S_1$}; \node[hd] at (8.6,2.35) {holder 1};
+\node[sh] (c2) at (10.6,3.0) {$S_2$}; \node[hd] at (10.6,2.35) {holder 2};
+\node[sh] (c3) at (12.6,3.0) {$S_3$}; \node[hd] at (12.6,2.35) {holder 3};
+\node[dxor] (y) at (10.6,1.2) {};
+\draw[arr] (8.6,2.05) |- (y.west); \draw[arr] (10.6,2.05) -- (y.north); \draw[arr] (12.6,2.05) |- (y.east);
+\node[dkey,minimum width=1.6cm,font=\scriptsize] (kk) at (10.6,0.1) {key $K$};
+\draw[arr] (y) -- (kk);
+\node[font=\tiny,gray,anchor=west] at (11.4,0.1) {any two shares alone};
+\node[font=\tiny,gray,anchor=west] at (11.4,-0.25) {look like random bytes};
+\end{tikzpicture}
+\end{figure}
+
+\begin{listing}[H]
+\caption{Splitting a key into three shares with XOR}
+\label{lst:ch6-xor}
+\begin{minted}{java}
+package com.crypto.ch6;
+
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.HexFormat;
+
+/** The simplest split: n shares, and all n are needed. */
+public class XorSplit {
+    static final SecureRandom RANDOM = new SecureRandom();
+
+    /** n - 1 random shares, and a last one that makes the XOR of all of them equal to the secret. */
+    static byte[][] split(byte[] secret, int n) {
+        byte[][] shares = new byte[n][];
+        byte[] last = secret.clone();
+        for (int i = 0; i < n - 1; i++) {
+            shares[i] = new byte[secret.length];
+            RANDOM.nextBytes(shares[i]);
+            for (int k = 0; k < last.length; k++) last[k] ^= shares[i][k];
+        }
+        shares[n - 1] = last;
+        return shares;
+    }
+
+    static byte[] combine(byte[][] shares) {
+        byte[] out = new byte[shares[0].length];
+        for (byte[] s : shares) for (int k = 0; k < out.length; k++) out[k] ^= s[k];
+        return out;
+    }
+
+    public static void main(String[] args) {
+        byte[] key = HexFormat.of().parseHex("000102030405060708090a0b0c0d0e0f");
+        byte[][] shares = split(key, 3);
+        System.out.println("all 3 shares : " + Arrays.equals(combine(shares), key));
+        System.out.println("2 of 3 shares: " + Arrays.equals(combine(Arrays.copyOf(shares, 2)), key));
+    }
+}
+\end{minted}
+\end{listing}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch6-xor}}
+\label{lst:ch6-xor-output}
+\begin{minted}[linenos=false]{text}
+all 3 shares : true
+2 of 3 shares: false
+\end{minted}
+\end{listing}
+
+This is perfectly secret, but it has no tolerance: the loss of one share loses the key. A threshold scheme tolerates losses.
+
+\subsubsection{Why a Threshold?}
+
+A $t$-of-$n$ scheme gives the key to a \emph{group}, not to a person and not to everybody. Any $t$ of the $n$ holders can recover it, and no group of $t - 1$ can. That one rule brings several advantages at once:
+
+\begin{itemize}
+    \item \textbf{Shares can be lost.} Up to $n - t$ shares can be lost, damaged or held by people who have left or are on holiday, and the key still comes back. With XOR splitting a single lost share loses the key for good.
+    \item \textbf{Shares can be stolen.} An attacker who steals or buys up to $t - 1$ shares learns nothing at all about the key, not even a single bit. With plain copies of the key, one theft is enough.
+    \item \textbf{No one acts alone.} No single holder, administrator or insider can use the key. Using it needs the agreement of $t$ people, which is the classic \emph{two-person rule} (dual control) extended to any number. It also protects the holders themselves: nobody can be forced to hand over the key, because nobody has it.
+    \item \textbf{Two separate settings.} The threshold $t$ sets how hard the key is to steal; the spare shares $n - t$ set how hard it is to lose. They can be chosen apart: 2 of 3 for a personal backup, 3 of 5 for a team, more for a root key. XOR splitting is only the extreme case $t = n$, and plain copies are the case $t = 1$.
+    \item \textbf{Weights for free.} A holder who should count more can get two or more shares. With $t = 3$, a holder with two shares needs one more person, and the others need three.
+    \item \textbf{New shares without a new split.} Holder $x$ only needs $f(x)$, so a new share is just $f$ at a new point. The other shares do not change. $t$ holders can compute it together with the interpolation formula below, evaluated at the new $x$ instead of $0$.
+\end{itemize}
+
+Table~\ref{tab:ch6-threshold} compares the ways of keeping a key for five people, and Figure~\ref{fig:ch6-threshold} shows a 3-of-5 split in the three situations that matter: the normal recovery, the loss of shares and the theft of shares.
+
+\begin{table}[H]
+\caption{Five people and one key: how many shares are needed to use it, can be lost and must be stolen}
+\label{tab:ch6-threshold}
+\centering
+\begin{tabular}{p{3.6cm}p{2.8cm}p{2.8cm}p{3.6cm}}
+\hline
+\textbf{How the key is kept} & \textbf{Needed to use it} & \textbf{Can be lost} & \textbf{A thief needs} \\ \hline\hline
+One holder & 1 & 0 & 1 (the holder) \\ \hline
+A copy for each of 5 & any 1 & 4 & 1 (any holder) \\ \hline
+XOR, 5 of 5 & all 5 & 0 & 5 \\ \hline
+Shamir, 3 of 5 & any 3 & 2 & 3 \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\caption{A 3-of-5 split: any three shares recover the key, two may be lost, and two stolen shares reveal nothing}
+\label{fig:ch6-threshold}
+\centering
+\begin{tikzpicture}[scale=0.85,transform shape,
+  hold/.style={circle,draw,minimum size=0.75cm,font=\scriptsize,fill=blue!12},
+  lost/.style={circle,draw,dashed,gray,minimum size=0.75cm,font=\scriptsize,fill=gray!10},
+  thief/.style={circle,draw,minimum size=0.75cm,font=\scriptsize,fill=red!15}]
+% panel 1
+\draw[dashed,rounded corners,gray,fill=gray!6] (-0.6,-1.9) rectangle (4.6,1.9);
+\node[font=\small\bfseries,anchor=west] at (-0.4,1.55) {1. Normal use};
+\foreach \i/\x in {1/0,2/1,3/2,4/3,5/4} \node[hold] (a\i) at (\x,0.6) {$S_\i$};
+\node[dkey,minimum width=1.5cm,font=\scriptsize] (ka) at (2,-1.1) {key $K$};
+\foreach \i in {1,3,4} \draw[arr] (a\i) -- (ka);
+\node[font=\tiny,gray,align=center] at (2,-1.65) {any 3 of the 5};
+% panel 2
+\draw[dashed,rounded corners,gray,fill=gray!6] (5.0,-1.9) rectangle (10.2,1.9);
+\node[font=\small\bfseries,anchor=west] at (5.2,1.55) {2. Two shares lost};
+\node[hold] (b1) at (5.6,0.6) {$S_1$};
+\node[lost] (b2) at (6.6,0.6) {$S_2$};
+\node[hold] (b3) at (7.6,0.6) {$S_3$};
+\node[lost] (b4) at (8.6,0.6) {$S_4$};
+\node[hold] (b5) at (9.6,0.6) {$S_5$};
+\foreach \i in {2,4} \draw[red!70!black,thick] ($(b\i)+(-0.25,-0.25)$) -- ($(b\i)+(0.25,0.25)$);
+\node[dkey,minimum width=1.5cm,font=\scriptsize] (kb) at (7.6,-1.1) {key $K$};
+\foreach \i in {1,3,5} \draw[arr] (b\i) -- (kb);
+\node[font=\tiny,gray,align=center] at (7.6,-1.65) {still recovered};
+% panel 3
+\draw[dashed,rounded corners,gray,fill=red!3] (10.6,-1.9) rectangle (15.8,1.9);
+\node[font=\small\bfseries,anchor=west] at (10.8,1.55) {3. Two shares stolen};
+\node[thief] (c1) at (11.2,0.6) {$S_1$};
+\node[hold] (c2) at (12.2,0.6) {$S_2$};
+\node[hold] (c3) at (13.2,0.6) {$S_3$};
+\node[thief] (c4) at (14.2,0.6) {$S_4$};
+\node[hold] (c5) at (15.2,0.6) {$S_5$};
+\node[dgray,minimum width=1.5cm,font=\scriptsize] (kc) at (13.2,-1.1) {thief};
+\foreach \i in {1,4} \draw[arr,red!70!black] (c\i) -- (kc);
+\node[font=\tiny,gray,align=center] at (13.2,-1.65) {every key still equally likely};
+\end{tikzpicture}
+\end{figure}
+
+\subsubsection{Shamir's Secret Sharing}
+
+The scheme that is used for threshold sharing was published by Adi Shamir in 1979 (``How to Share a Secret''). It rests on a fact from geometry that goes back to Lagrange: \emph{$t$ points determine a polynomial of degree $t - 1$}. Two points determine a line, three points a parabola, and so on. A single point is on infinitely many lines (Figure~\ref{fig:ch6-lines}).
+
+\begin{figure}[H]
+\caption{Left: one share fits a line with any intercept. Right: two shares fix the line and its intercept, the secret}
+\label{fig:ch6-lines}
+\centering
+\begin{tikzpicture}[scale=0.9]
+\begin{scope}
+\draw[->] (0,0) -- (4.4,0) node[right,font=\scriptsize] {$x$};
+\draw[->] (0,0) -- (0,3.6) node[above,font=\scriptsize] {$f(x)$};
+\foreach \b/\m in {0.3/0.6,0.9/0.3,1.5/0.0,2.1/-0.3,2.7/-0.6} {
+  \draw[gray] (0,\b) -- (4.0,{\b+4.0*\m});
+  \fill[red!70!black] (0,\b) circle (1.3pt);
+}
+\fill[blue!70!black] (2,1.5) circle (2pt) node[above right,font=\scriptsize,fill=white,inner sep=1pt] {one share};
+\node[font=\scriptsize,anchor=east] at (-0.1,1.5) {any secret};
+\node[font=\scriptsize,align=center] at (2.2,-0.7) {$t-1$ shares: every secret is possible};
+\end{scope}
+\begin{scope}[xshift=7.4cm]
+\draw[->] (0,0) -- (4.4,0) node[right,font=\scriptsize] {$x$};
+\draw[->] (0,0) -- (0,3.6) node[above,font=\scriptsize] {$f(x)$};
+\draw (0,0.8) -- (4.0,3.2);
+\fill[red!70!black] (0,0.8) circle (2pt) node[left,font=\scriptsize] {secret};
+\fill[blue!70!black] (1,1.4) circle (2pt) node[above left,font=\scriptsize] {share 1};
+\fill[blue!70!black] (3,2.6) circle (2pt) node[below right,font=\scriptsize] {share 2};
+\node[font=\scriptsize,align=center] at (2.2,-0.7) {$t$ shares: one line, one secret};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Shamir used this to hide the secret in a polynomial. The steps for $n$ shares and threshold $t$ are:
+
+\begin{enumerate}
+    \item Choose a prime $p$ larger than the secret $S$ and larger than $n$. All arithmetic is done modulo $p$.
+    \item Choose $t - 1$ random coefficients $a_1, \ldots, a_{t-1}$ in the range $0$ to $p - 1$, and form the polynomial
+    \[ f(x) = S + a_1 x + a_2 x^2 + \cdots + a_{t-1} x^{t-1} \pmod p. \]
+    The secret is the value at $x = 0$: $f(0) = S$.
+    \item Give holder $i$, for $i = 1, \ldots, n$, the share $(i, f(i))$. The point $x = 0$ is never given out.
+    \item To recover, take any $t$ shares and compute $f(0)$ with \emph{Lagrange interpolation}:
+    \[ S = \sum_{i} y_i \, \lambda_i \pmod p, \qquad \lambda_i = \prod_{j \neq i} \frac{x_j}{x_j - x_i}. \]
+    Division means multiplication by the modular inverse.
+\end{enumerate}
+
+\paragraph{A worked example.} Take $p = 17$, the secret $S = 11$, $n = 5$ and $t = 3$. The random coefficients are $a_1 = 3$ and $a_2 = 7$, so $f(x) = 11 + 3x + 7x^2 \pmod{17}$. Table~\ref{tab:ch6-shares} lists the five shares.
+
+\begin{table}[H]
+\caption{The shares of the example, $f(x) = 11 + 3x + 7x^2 \bmod 17$}
+\label{tab:ch6-shares}
+\centering
+\begin{tabular}{p{1.4cm}p{6.0cm}p{2.8cm}p{2.4cm}}
+\hline
+\textbf{Holder} & \textbf{Calculation} & \textbf{$f(x) \bmod 17$} & \textbf{Share} \\ \hline\hline
+1 & $11 + 3 + 7 = 21$ & $21 - 17 = 4$ & $(1, 4)$ \\ \hline
+2 & $11 + 6 + 28 = 45$ & $45 - 34 = 11$ & $(2, 11)$ \\ \hline
+3 & $11 + 9 + 63 = 83$ & $83 - 68 = 15$ & $(3, 15)$ \\ \hline
+4 & $11 + 12 + 112 = 135$ & $135 - 119 = 16$ & $(4, 16)$ \\ \hline
+5 & $11 + 15 + 175 = 201$ & $201 - 187 = 14$ & $(5, 14)$ \\ \hline
+\end{tabular}
+\end{table}
+
+Holders 2, 4 and 5 come together. Their weights, using $3^{-1} = 6$ and $6^{-1} = 3$ modulo 17, are:
+\begin{align*}
+\lambda_2 &= \frac{4 \cdot 5}{(4-2)(5-2)} = \frac{20}{6} \equiv 3 \cdot 3 = 9, \\
+\lambda_4 &= \frac{2 \cdot 5}{(2-4)(5-4)} = \frac{10}{-2} = -5 \equiv 12, \\
+\lambda_5 &= \frac{2 \cdot 4}{(2-5)(4-5)} = \frac{8}{3} \equiv 8 \cdot 6 = 48 \equiv 14.
+\end{align*}
+Then $S = 11 \cdot 9 + 16 \cdot 12 + 14 \cdot 14 = 99 + 192 + 196 = 487 = 28 \cdot 17 + 11$, so $S = 11$. Figure~\ref{fig:ch6-field} shows the polynomial: over a prime field it is not a smooth curve but 17 points, one for each $x$. The secret is the point at $x = 0$.
+
+\begin{figure}[H]
+\caption{The polynomial $f(x) = 11 + 3x + 7x^2 \bmod 17$: the secret is the point at $x = 0$, the three shares are marked}
+\label{fig:ch6-field}
+\centering
+\begin{tikzpicture}[scale=0.42]
+\draw[gray!40] (0,0) grid (16.5,16.5);
+\draw[->] (0,0) -- (17.3,0) node[right,font=\scriptsize] {$x$};
+\draw[->] (0,0) -- (0,17.3) node[above,font=\scriptsize] {$f(x)$};
+\foreach \x in {0,2,...,16} \node[font=\tiny,below] at (\x,0) {\x};
+\foreach \y in {0,4,8,12,16} \node[font=\tiny,left] at (0,\y) {\y};
+\foreach \x/\y in {1/4,3/15,6/9,7/1,8/7,9/10,10/10,11/7,12/1,13/9,14/14,15/16,16/15} \fill[gray!70!black] (\x,\y) circle (4pt);
+\foreach \x/\y in {2/11,4/16,5/14} \fill[blue!70!black] (\x,\y) circle (5pt);
+\fill[red!80!black] (0,11) circle (5.5pt);
+\node[font=\scriptsize,red!80!black,anchor=west,fill=white,inner sep=1pt] at (0.8,12.4) {secret $(0, 11)$};
+\node[font=\scriptsize,blue!70!black,anchor=west,fill=white,inner sep=1pt] at (6.0,13.0) {shares $(2,11)$, $(4,16)$, $(5,14)$};
+\end{tikzpicture}
+\end{figure}
+
+Why do two shares reveal nothing? Take any guess $S'$ for the secret. There is exactly one polynomial of degree two through the two known shares and the point $(0, S')$. So every possible secret is consistent with the two shares, and all are equally likely. The scheme does not rely on a computing limit: it stays secure however much the attacker computes. The program below shows this with real values.
+
+\subsubsection{An Implementation}
+
+Listing~\ref{lst:ch6-shamir} splits a random 256-bit key into five shares with threshold three, using the prime $2^{521} - 1$, which is larger than any 256-bit secret. It has two small methods: \texttt{split} evaluates the random polynomial with Horner's rule, and \texttt{interpolate} is the Lagrange formula above, evaluated at any $x_0$. Recovery is the case $x_0 = 0$. The first lines of the output use the example of the text, so the result 11 can be compared with the calculation by hand.
+
+\captionof{listing}{Shamir's secret sharing over a prime field}
+\label{lst:ch6-shamir}
+\begin{minted}{java}
+package com.crypto.ch6;
+
+import java.math.BigInteger;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+
+/** Shamir's threshold scheme over a prime field: n shares, any t of them recover the secret. */
+public class Shamir {
+    record Share(int x, BigInteger y) { }
+
+    /** A prime larger than any 256-bit secret: 2^521 - 1. */
+    static final BigInteger P = BigInteger.ONE.shiftLeft(521).subtract(BigInteger.ONE);
+    static final SecureRandom RANDOM = new SecureRandom();
+
+    /** f(x) = secret + a_1 x + ... + a_(t-1) x^(t-1) mod p, with random a_i; share i is (i, f(i)). */
+    static List<Share> split(BigInteger secret, int n, int t, BigInteger p) {
+        BigInteger[] a = new BigInteger[t];
+        a[0] = secret;
+        for (int i = 1; i < t; i++) {
+            a[i] = new BigInteger(p.bitLength() + 64, RANDOM).mod(p);     // extra bits: no visible bias
+        }
+        List<Share> shares = new ArrayList<>();
+        for (int x = 1; x <= n; x++) {
+            BigInteger y = BigInteger.ZERO;
+            for (int i = t - 1; i >= 0; i--) {                            // Horner's rule
+                y = y.multiply(BigInteger.valueOf(x)).add(a[i]).mod(p);
+            }
+            shares.add(new Share(x, y));
+        }
+        return shares;
+    }
+
+    /** Lagrange interpolation: the value at x0 of the one polynomial that goes through all the points. */
+    static BigInteger interpolate(List<Share> points, int x0, BigInteger p) {
+        BigInteger sum = BigInteger.ZERO;
+        for (Share si : points) {
+            BigInteger num = BigInteger.ONE, den = BigInteger.ONE;
+            for (Share sj : points) {
+                if (sj.x() == si.x()) continue;
+                num = num.multiply(BigInteger.valueOf(x0 - sj.x())).mod(p);
+                den = den.multiply(BigInteger.valueOf(si.x() - sj.x())).mod(p);
+            }
+            sum = sum.add(si.y().multiply(num).multiply(den.modInverse(p))).mod(p);
+        }
+        return sum;
+    }
+
+    static BigInteger combine(List<Share> shares, BigInteger p) {
+        return interpolate(shares, 0, p);                                 // the secret is f(0)
+    }
+
+    public static void main(String[] args) {
+        // The small example of the text: p = 17, f(x) = 11 + 3x + 7x^2, shares 2, 4 and 5
+        BigInteger p17 = BigInteger.valueOf(17);
+        List<Share> small = List.of(new Share(2, BigInteger.valueOf(11)),
+                new Share(4, BigInteger.valueOf(16)), new Share(5, BigInteger.valueOf(14)));
+        System.out.println("small example     : " + combine(small, p17));
+
+        // A 256-bit key split 3-of-5
+        byte[] key = new byte[32];
+        RANDOM.nextBytes(key);
+        BigInteger secret = new BigInteger(1, key);
+        List<Share> shares = split(secret, 5, 3, P);
+        for (Share s : shares) {
+            System.out.printf("share %d: %d bits, starts %s%n", s.x(), s.y().bitLength(),
+                    HexFormat.of().formatHex(s.y().toByteArray(), 0, 6));
+        }
+        System.out.println("shares 1, 3, 5    : " + combine(List.of(shares.get(0), shares.get(2), shares.get(4)), P).equals(secret));
+        System.out.println("shares 2, 4, 5    : " + combine(List.of(shares.get(1), shares.get(3), shares.get(4)), P).equals(secret));
+        System.out.println("shares 1, 2 only  : " + combine(List.of(shares.get(0), shares.get(1)), P).equals(secret));
+
+        // Two shares fit every possible secret: for any guess there is a third share that completes it
+        BigInteger guess = new BigInteger(256, RANDOM);
+        List<Share> two = List.of(shares.get(0), shares.get(1));
+        List<Share> forged = new ArrayList<>(two);
+        forged.add(new Share(0, guess));                                  // pretend the secret is the guess
+        BigInteger thirdY = interpolate(forged, 3, P);                    // what share 3 would have to be
+        BigInteger back = combine(List.of(two.get(0), two.get(1), new Share(3, thirdY)), P);
+        System.out.println("guess is possible : " + back.equals(guess));
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch6-shamir}}
+\label{lst:ch6-shamir-output}
+\begin{minted}[linenos=false]{text}
+small example     : 11
+share 1: 521 bits, starts 019e43479704
+share 2: 515 bits, starts 06586f090d7d
+share 3: 521 bits, starts 01383f76561b
+share 4: 521 bits, starts 0133f85d7e2d
+share 5: 521 bits, starts 01f983248144
+shares 1, 3, 5    : true
+shares 2, 4, 5    : true
+shares 1, 2 only  : false
+guess is possible : true
+\end{minted}
+\end{listing}
+
+The output shows that any three of the five shares give back the key, and that two do not. The last line is the argument for the secrecy in code: for a random guess of the secret, the program computes what a third share would have to be to make the guess correct, and finds one. An attacker with two shares cannot tell this fake pair from the real one. Share values change on every run, because the coefficients come from \texttt{SecureRandom}. A share is $(x, y)$, and the holder must keep the number $x$ together with $y$.
+
+\subsubsection{Shamir in Bouncy Castle}
+
+Bouncy Castle has Shamir's scheme in the package \texttt{org.bouncycastle.crypto.threshold}. It does not use a big prime: it works byte by byte in $\mathrm{GF}(2^8)$, the field of Section~\ref{sec:ch5-gf}. Each byte of the secret is the constant term of its own random polynomial, and a share holds the value of every one of these polynomials at the holder's number $x$. So a share is exactly as long as the secret, 32 bytes for a 256-bit key. The classes are:
+
+\begin{itemize}
+    \item \texttt{ShamirSecretSplitter}: created with \texttt{getInstance(algorithm, length, random)}, where \texttt{length} is the size of the secret in bytes and \texttt{Algorithm.AES} chooses the field polynomial of \gls{aes} (\texttt{Algorithm.RSA} chooses another one). \texttt{resplit(secret, t, n)} splits a secret you already have; \texttt{split(t, n)} makes a new random secret and splits it.
+    \item \texttt{ShamirSplitSecret}: the result of a split, with \texttt{getSecretShares()}, and the recovery: \texttt{ShamirSplitSecret.getInstance(algorithm, shares).getSecret()}.
+    \item \texttt{ShamirSplitSecretShare}: one share. \texttt{getEncoded()} gives only the share bytes, not the number $x$, so the holder stores $x$ as well and rebuilds the share with \texttt{new ShamirSplitSecretShare(bytes, x)}. The shares of a split have the numbers $1, \ldots, n$ in order.
+\end{itemize}
+
+Use these methods. The constructors that take a \texttt{ShamirSecretSplitter.Mode} (\texttt{Table} or \texttt{Native}) are deprecated in Bouncy Castle~1.87. Listing~\ref{lst:ch6-bcshamir} splits a random 256-bit key into five shares with threshold three, keeps a SHA-256 check value of the key, and recovers it from different groups of shares. It compiles with no deprecation warnings (\texttt{javac -Xlint:all}).
+
+\captionof{listing}{Shamir's secret sharing with Bouncy Castle}
+\label{lst:ch6-bcshamir}
+\begin{minted}{java}
+package com.crypto.ch6;
+
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.HexFormat;
+import org.bouncycastle.crypto.threshold.ShamirSecretSplitter;
+import org.bouncycastle.crypto.threshold.ShamirSecretSplitter.Algorithm;
+import org.bouncycastle.crypto.threshold.ShamirSplitSecret;
+import org.bouncycastle.crypto.threshold.ShamirSplitSecretShare;
+
+/** Shamir's secret sharing with Bouncy Castle, byte by byte in GF(2^8). */
+public class BcShamir {
+    /** A holder keeps the share number x together with the share bytes. */
+    static ShamirSplitSecretShare share(int x, byte[] y) {
+        return new ShamirSplitSecretShare(y, x);
+    }
+
+    static byte[] recover(ShamirSplitSecretShare... shares) throws Exception {
+        return ShamirSplitSecret.getInstance(Algorithm.AES, shares).getSecret();
+    }
+
+    public static void main(String[] args) throws Exception {
+        SecureRandom random = new SecureRandom();
+        byte[] key = new byte[32];
+        random.nextBytes(key);
+        byte[] check = MessageDigest.getInstance("SHA-256").digest(key);
+
+        ShamirSecretSplitter splitter =
+            ShamirSecretSplitter.getInstance(Algorithm.AES, key.length, random);
+        ShamirSplitSecretShare[] shares =
+            splitter.resplit(key, 3, 5).getSecretShares(); // 3 of 5
+
+        // what each holder stores: x and the encoded share
+        byte[][] y = new byte[5][];
+        for (int i = 0; i < 5; i++) {
+            y[i] = shares[i].getEncoded();
+        }
+        System.out.println("share 1      : " + HexFormat.of().formatHex(y[0]));
+        System.out.println("share length : " + y[0].length + " bytes");
+
+        byte[] got = recover(share(2, y[1]), share(4, y[3]), share(5, y[4]));
+        System.out.println("shares 2,4,5 : " + Arrays.equals(key, got));
+        got = recover(share(1, y[0]), share(3, y[2]), share(5, y[4]));
+        System.out.println("shares 1,3,5 : " + Arrays.equals(key, got));
+        got = recover(share(2, y[1]), share(4, y[3]));
+        System.out.println("shares 2,4   : " + Arrays.equals(key, got));
+
+        y[3][0] ^= 1; // a damaged share gives a wrong key, with no error
+        got = recover(share(2, y[1]), share(4, y[3]), share(5, y[4]));
+        byte[] gotCheck = MessageDigest.getInstance("SHA-256").digest(got);
+        System.out.println("damaged      : check value matches = "
+            + MessageDigest.isEqual(check, gotCheck));
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch6-bcshamir}}
+\label{lst:ch6-bcshamir-output}
+\begin{minted}[linenos=false]{text}
+share 1      : f7dd2f2c25aa33c3189959a0db3c92f28463ff67eb6406b4f3130afae34ff48e
+share length : 32 bytes
+shares 2,4,5 : true
+shares 1,3,5 : true
+shares 2,4   : false
+damaged      : check value matches = false
+\end{minted}
+\end{listing}
+
+Any three shares give the key, and two do not. The last line shows why the check value matters. One bit was flipped in share 4, and the recovery still returned 32 bytes without an error. Only the comparison with the stored hash shows that they are the wrong key.
+
+\subsubsection{Practical Points}
+
+\begin{itemize}
+    \item \textbf{Use a large enough prime.} The secret, as a number, must be smaller than $p$, and shares are as large as $p$. With $p = 2^{521} - 1$ a 256-bit key gives 521-bit shares, about twice the size. Working byte by byte in $\mathrm{GF}(2^8)$, as Bouncy Castle does, avoids this: every share has the same length as the secret.
+    \item \textbf{Random coefficients.} The coefficients must come from a secure generator. If they can be predicted, the shares reveal more than they should.
+    \item \textbf{Shares have no integrity.} A wrong or damaged share gives a wrong secret with no error: the interpolation always produces a number. Keep a check value of the key, for example a SHA-256 hash of it or a ciphertext that only the right key decrypts, so that a recovery can be verified. \emph{Verifiable} secret sharing schemes, such as Feldman's, let the holders check their shares, at the price of extra values and public-key arithmetic.
+    \item \textbf{The dealer is trusted.} Someone computes the shares and sees the whole secret while doing it. Do the split on a trusted machine, wipe the secret afterwards, and hand out shares through different channels. The recovered key is again a single point of failure while it is in memory: combine it where it is used, and do not keep it.
+    \item \textbf{Protect each share.} A share is as sensitive as a part of the key. A good way is to wrap each share with a key derived from the holder's own password with a \gls{pbkdf}, or to store it in a token, so that the two techniques of this chapter work together.
+    \item \textbf{Do not write your own for production.} Listing~\ref{lst:ch6-shamir} is for learning. \texttt{BigInteger} does not run in constant time, and shares are copied around in memory. Use a reviewed library, such as the Bouncy Castle classes of Listing~\ref{lst:ch6-bcshamir}, or a protocol that keeps the key split even while it is used.
+\end{itemize}
+
+\subsection{Summary}
+
+\begin{itemize}
+    \item A password carries little entropy, and a \gls{pbkdf} cannot add any. It makes each guess slow and makes precomputation useless, with a random salt and a cost setting.
+    \item The salt is random, at least 16 bytes, unique for each key, public and stored with the result. The cost (iterations and memory) is public too and should be stored.
+    \item PBKDF2 (\gls{hmac}, SHA-256 or SHA-512, at least 600\,000 iterations for SHA-256 according to \gls{owasp}) is in the \gls{jdk} and is required where \gls{fips} 140 applies. It adds only time. Ask it for no more than one hash output.
+    \item scrypt and Argon2id add memory cost and are much harder to attack with \glspl{gpu}. Argon2id is the first choice for new systems. Both come from Bouncy Castle, not the \gls{jdk}, and both agree with the test vectors of their \glspl{rfc}.
+    \item Convert the password to bytes in one clear way (UTF-8 after normalisation), keep the \texttt{char[]} short-lived, and authenticate the header that holds the salt and the cost.
+    \item Password hashes for login and encryption keys must not be the same value. Compare hashes in constant time and keep the parameters so that they can be raised later.
+    \item Key splitting divides a key into shares. XOR sharing needs all shares. Shamir's scheme works with any $t$ of $n$ shares: the key is the value at zero of a random polynomial of degree $t - 1$ over a prime field, recovered by Lagrange interpolation, and fewer than $t$ shares reveal nothing. So up to $n - t$ shares can be lost and up to $t - 1$ stolen, and no single holder can use the key alone.
+    \item Shares carry no check of their own, the dealer is trusted, and a recovered key is again a single point of failure. Add a check value and protect each share.
+\end{itemize}
+
+\subsection{Further Reading}
+
+Documentation, specifications and articles:
+\begin{itemize}
+    \item \href{https://www.rfc-editor.org/rfc/rfc8018}{RFC 8018: PKCS\#5: Password-Based Cryptography Specification, version 2.1} (PBKDF2)
+    \item \href{https://www.rfc-editor.org/rfc/rfc7914}{RFC 7914: The scrypt Password-Based Key Derivation Function}, with test vectors
+    \item \href{https://www.rfc-editor.org/rfc/rfc9106}{RFC 9106: Argon2, the Memory-Hard Function for Password Hashing and Other Applications}, with the recommended parameters and test vectors
+    \item \href{https://www.password-hashing.net/argon2-specs.pdf}{The Argon2 specification} and \href{https://www.password-hashing.net/}{the Password Hashing Competition}
+    \item \href{https://www.tarsnap.com/scrypt/scrypt.pdf}{Colin Percival: Stronger Key Derivation via Sequential Memory-Hard Functions} (the scrypt paper)
+    \item \href{https://csrc.nist.gov/pubs/sp/800/132/final}{NIST SP 800-132: Recommendation for Password-Based Key Derivation} (also available as a \href{https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-132.pdf}{PDF})
+    \item \href{https://pages.nist.gov/800-63-4/sp800-63b.html}{NIST SP 800-63B: Digital Identity Guidelines, Authentication and Authenticator Management} (how verifiers should store and check passwords)
+    \item \href{https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html}{OWASP Password Storage Cheat Sheet}: current minimum settings for Argon2id, scrypt, bcrypt and PBKDF2
+    \item \href{https://www.rfc-editor.org/rfc/rfc6070}{RFC 6070: PBKDF2 test vectors} (for HMAC-SHA-1) and \href{https://www.rfc-editor.org/rfc/rfc5869}{RFC 5869: HKDF}, for the step after the password
+    \item Adi Shamir, \emph{How to Share a Secret}, Communications of the ACM 22(11), 1979, \href{https://web.mit.edu/6.857/OldStuff/Fall03/ref/Shamir-HowToShareASecret.pdf}{a copy at MIT} and the \href{https://dl.acm.org/doi/10.1145/359168.359176}{ACM page}
+    \item \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/PBEKeySpec.html}{Java 25 API: \texttt{PBEKeySpec}} and \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/SecretKeyFactory.html}{\texttt{SecretKeyFactory}}
+    \item \href{https://www.bouncycastle.org/documentation/documentation-java/}{Bouncy Castle Java documentation}: the \texttt{SCrypt}, \texttt{Argon2BytesGenerator} and \texttt{OpenBSDBCrypt} classes
+\end{itemize}
+
+\subsubsection{Books}
+
+\begin{itemize}
+    \item Jean-Philippe Aumasson, \href{https://nostarch.com/serious-cryptography-2nd-edition}{\emph{Serious Cryptography}, 2nd edition} (No Starch Press). The author is one of the designers of the Password Hashing Competition.
+    \item David Wong, \href{https://www.manning.com/books/real-world-cryptography}{\emph{Real-World Cryptography}} (Manning).
+    \item Niels Ferguson, Bruce Schneier and Tadayoshi Kohno, \href{https://www.schneier.com/books/cryptography-engineering/}{\emph{Cryptography Engineering}} (Wiley).
+\end{itemize}
+
+\subsubsection{Videos}
+
+\begin{itemize}
+    \item Computerphile, \href{https://www.youtube.com/watch?v=8ZtInClXe1Q}{\emph{How NOT to Store Passwords!}} (YouTube): why plain, unsalted and fast hashes fail.
+    \item JP Aumasson at BSidesLV, \href{https://www.youtube.com/watch?v=Sc3aHMCc4h0}{\emph{What's Up Argon2? The Password Hashing Winner A Year Later}} (YouTube).
+    \item Art of the Problem, \href{https://www.youtube.com/watch?v=iFY5SyY3IMQ}{\emph{Secret Sharing Explained Visually}} (YouTube): Shamir's scheme with pictures.
+\end{itemize}
+
+\subsubsection{Online Courses}
+
+\begin{itemize}
+    \item Coursera, Stanford: \href{https://www.coursera.org/learn/crypto}{\emph{Cryptography I}}, taught by Dan Boneh, for the background on hashes, \glspl{mac} and \glspl{prf} that these functions are built on.
+    \item \href{https://cryptohack.org/courses/modular/course_details/}{CryptoHack: Modular Arithmetic}, the course on the prime-field arithmetic used by Shamir's scheme.
+\end{itemize}
+
+\subsubsection{Practice}
+
+\begin{itemize}
+    \item Write the same PBKDF2 derivation with the \gls{jdk} and with a hand-written \gls{hmac} loop, and compare it with the test vectors of \gls{rfc}~6070 and \gls{rfc}~7914, as in Listing~\ref{lst:ch6-pbkdf2}.
+    \item Run Listing~\ref{lst:ch6-cost} on the machine that will host your application, and choose the settings for a budget of 250 ms.
+    \item Extend Listing~\ref{lst:ch6-box} so that it also accepts a key file, and write a test that checks that a changed salt, nonce, version or count in the header is detected.
+    \item Reimplement Shamir's scheme over $\mathrm{GF}(2^8)$, byte by byte, and check that every share has the length of the secret.
+    \item Combine both parts: split a key 3-of-5 with Listing~\ref{lst:ch6-shamir}, and encrypt each share with a key from a different password using Listing~\ref{lst:ch6-box}. Recover the key from three passwords.
+\end{itemize}
+
