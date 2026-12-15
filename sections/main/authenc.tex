@@ -1,0 +1,2414 @@
+\clearpage
+% ---- Styles for the diagrams of this chapter ----
+\tikzset{
+  dbox/.style={draw,rounded corners=2pt,minimum height=0.75cm,minimum width=1.9cm,align=center,font=\small},
+  ddata/.style={dbox,fill=green!15},
+  dkey/.style={dbox,fill=yellow!30},
+  dfn/.style={dbox,fill=blue!15,thick},
+  dout/.style={dbox,fill=orange!20},
+  dgray/.style={dbox,fill=gray!15},
+  dxor/.style={circle,draw,thick,fill=white,inner sep=0pt,minimum size=5mm,path picture={
+    \draw (path picture bounding box.north) -- (path picture bounding box.south)
+          (path picture bounding box.west) -- (path picture bounding box.east);}},
+  dmul/.style={circle,draw,thick,fill=white,inner sep=0pt,minimum size=5mm,path picture={
+    \draw (path picture bounding box.north west) -- (path picture bounding box.south east)
+          (path picture bounding box.south west) -- (path picture bounding box.north east);}},
+  cell/.style={draw,minimum height=0.6cm,font=\scriptsize,align=center,inner sep=2pt},
+}
+
+\section{Authenticated Modes, Key Wrapping and the SealedObject}
+\label{sec:authenc}
+\glsreset{aead}% the first use in this chapter prints the full name again
+
+Section~\ref{sec:ciphers} showed how to keep data secret, and Section~\ref{sec:digests} how to detect that data was changed. In practice you almost always need both at once. This chapter covers three tools that combine them:
+
+\begin{itemize}
+    \item \textbf{\gls{aead} modes} encrypt a message and add a tag that detects any change, in one operation. \gls{aes}-\gls{gcm} and ChaCha20-Poly1305 are the ones to use today. \gls{ccm}, EAX, \gls{ocb} and \gls{gcm}-\gls{siv} are variants with other trade-offs.
+    \item \textbf{Key wrapping} encrypts one key with another. It is a special form of authenticated encryption for short, random data, and needs no nonce.
+    \item \textbf{The \texttt{SealedObject} class} encrypts a whole serialized Java object.
+\end{itemize}
+
+Table~\ref{tab:ch5-overview} gives the short version. The rest of the chapter explains how each one works inside, what goes wrong when it is misused, and how to call it from Java.
+
+\begin{table}[H]
+\caption{The tools of this chapter}
+\label{tab:ch5-overview}
+\centering
+\begin{tabular}{p{3.4cm}p{5.0cm}p{5.0cm}}
+\hline
+\textbf{Tool} & \textbf{What it protects} & \textbf{Typical use} \\ \hline\hline
+\gls{aead} mode (\gls{gcm}, ChaCha20-Poly1305) & Messages and files of any size, plus a header sent in clear & Network protocols, file encryption, database fields \\ \hline
+Key wrap (AES-KW, AES-KWP) & Keys and other short, random secrets & Storing keys under a master key, key transport \\ \hline
+\texttt{SealedObject} & A \texttt{Serializable} Java object & Java-only storage or transport of objects \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{Why Encryption Alone Is Not Enough}
+\label{sec:ch5-why}
+
+The streaming modes of Section~\ref{sec:ciphers}, such as \gls{ctr} and ChaCha20, encrypt by \gls{xor}ing the plaintext with a key stream. Decryption \gls{xor}s the same key stream again. That has an awkward side effect: if an attacker flips a bit of the ciphertext, the same bit of the plaintext flips after decryption, and nothing reports it (Figure~\ref{fig:ch5-bitflip}). The attacker does not need the key, only a guess about the layout of the message.
+
+\begin{figure}[H]
+\caption{Flipping ciphertext bits in a stream mode flips the same plaintext bits}
+\label{fig:ch5-bitflip}
+\centering
+\begin{tikzpicture}[node distance=0.6cm]
+\node[ddata,minimum width=3.4cm] (p) {\texttt{pay 100 EUR}};
+\node[dxor,right=of p] (x1) {};
+\node[dkey,above=0.5cm of x1,minimum width=2.6cm] (ks) {key stream};
+\node[dout,right=of x1,minimum width=2.4cm] (c) {ciphertext};
+\node[dxor,right=0.9cm of c] (x2) {};
+\node[dgray,above=0.5cm of x2,minimum width=3.6cm,fill=red!15] (d) {$\Delta$ = \texttt{'1'} XOR \texttt{'9'} at byte 4};
+\node[dout,right=0.9cm of x2,minimum width=2.4cm] (c2) {changed\\ciphertext};
+\draw[arr] (p) -- (x1); \draw[arr] (ks) -- (x1); \draw[arr] (x1) -- (c); \draw[arr] (c) -- (x2);
+\draw[arr] (d) -- (x2); \draw[arr] (x2) -- (c2);
+\node[dxor,below=1.1cm of c2] (x3) {};
+\node[dkey,left=0.6cm of x3,minimum width=2.6cm] (ks2) {same key stream};
+\node[ddata,below=0.6cm of x3,minimum width=3.4cm,fill=red!15] (p2) {\texttt{pay 900 EUR}};
+\draw[arr] (c2) -- (x3); \draw[arr] (ks2) -- (x3); \draw[arr] (x3) -- (p2);
+\node[font=\scriptsize,align=left,anchor=west] at ($(p.south west)+(0,-1.6)$) {$C' = C \oplus \Delta$, so\\ $C' \oplus \text{keystream} = P \oplus \Delta$};
+\node[font=\scriptsize,above=0.05cm of d.north,red!70!black] {attacker, no key};
+\end{tikzpicture}
+\end{figure}
+
+Listing~\ref{lst:ch5-malleable} does exactly this. A payment order is encrypted with \gls{aes}-\gls{ctr}. The attacker knows that byte 4 holds the first digit of the amount, and \gls{xor}s it with \texttt{'1'} \gls{xor} \texttt{'9'}. The same change is then made to a message encrypted with \gls{aes}-\gls{gcm}. Listing~\ref{lst:ch5-malleable-output} shows the result: \gls{ctr} hands over the forged order, \gls{gcm} refuses it.
+
+\begin{listing}[H]
+\caption{Changing an encrypted amount without the key}
+\label{lst:ch5-malleable}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.nio.charset.StandardCharsets;
+import javax.crypto.AEADBadTagException;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.IvParameterSpec;
+
+/** An attacker who knows the layout changes "100" into "900" without the key. */
+public class Malleable {
+    public static void main(String[] args) throws Exception {
+        byte[] order = "pay 100 EUR to alice".getBytes(StandardCharsets.US_ASCII);
+
+        // CTR mode: encryption only
+        Cipher ctr = Cipher.getInstance("AES/CTR/NoPadding");
+        ctr.init(Cipher.ENCRYPT_MODE, Demo.KEY, new IvParameterSpec(new byte[16]));
+        byte[] sent = ctr.doFinal(order);
+        sent[4] ^= '1' ^ '9';                         // the attacker flips bits in byte 4
+        ctr.init(Cipher.DECRYPT_MODE, Demo.KEY, new IvParameterSpec(new byte[16]));
+        System.out.println("CTR decrypts to: " + new String(ctr.doFinal(sent), StandardCharsets.US_ASCII));
+
+        // GCM: encryption and authentication
+        Cipher gcm = Cipher.getInstance("AES/GCM/NoPadding");
+        gcm.init(Cipher.ENCRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+        byte[] sealed = gcm.doFinal(order);
+        sealed[4] ^= '1' ^ '9';                       // the same change
+        gcm.init(Cipher.DECRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+        try {
+            gcm.doFinal(sealed);
+        } catch (AEADBadTagException e) {
+            System.out.println("GCM refuses it : " + e.getMessage());
+        }
+    }
+}
+\end{minted}
+\end{listing}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-malleable}}
+\label{lst:ch5-malleable-output}
+\begin{minted}[linenos=false]{text}
+CTR decrypts to: pay 900 EUR to alice
+GCM refuses it : Tag mismatch
+\end{minted}
+\end{listing}
+
+A cipher with this property is called \emph{malleable}. The cure, as Section~\ref{sec:ch2-padding-oracle} and Section~\ref{sec:ch4-hmac} showed, is to authenticate the ciphertext with a \gls{mac} and check the \gls{mac} before decrypting. Doing this by hand means two keys, two algorithms, the right order (encrypt-then-\gls{mac}, Table~\ref{tab:ch2-orders}) and a careful encoding of everything the \gls{mac} covers (Section~\ref{sec:ch4-ambiguous}). Each of these is a place to make a mistake. Authenticated encryption modes package the whole construction behind one call.
+
+\subsection{Authenticated Encryption with Associated Data}
+\label{sec:ch5-aead}
+
+An \gls{aead} algorithm takes four inputs and returns two outputs (Figure~\ref{fig:ch5-aead}):
+
+\begin{itemize}
+    \item a secret \textbf{key};
+    \item a \textbf{nonce}: a number used once, which must be unique for each message under the same key but need not be secret or random;
+    \item the \textbf{plaintext}, which is encrypted and authenticated;
+    \item the \textbf{\gls{aad}}, which is authenticated but \emph{not} encrypted.
+\end{itemize}
+
+The outputs are the \textbf{ciphertext}, of the same length as the plaintext, and an \textbf{authentication tag}, usually 16 bytes. Decryption takes the key, the nonce, the \gls{aad}, the ciphertext and the tag. It returns the plaintext only if the tag is correct; otherwise it returns nothing but an error. There is no in-between result such as ``decrypted, but possibly changed''.
+
+\begin{figure}[H]
+\caption{The inputs and outputs of an AEAD cipher}
+\label{fig:ch5-aead}
+\centering
+\begin{tikzpicture}
+\node[dfn,minimum width=3.2cm,minimum height=2.4cm] (enc) at (0,0) {AEAD\\encrypt};
+\node[dkey] (k) at (-1.0,2.0) {key};
+\node[dkey] (n) at (1.0,2.0) {nonce};
+\node[ddata] (p) at (-4.0,0.55) {plaintext};
+\node[dgray] (a) at (-4.0,-0.55) {AAD\\(header)};
+\node[dout] (c) at (4.0,0.55) {ciphertext};
+\node[dout] (t) at (4.0,-0.55) {tag};
+\draw[arr] (k) -- (k|-enc.north); \draw[arr] (n) -- (n|-enc.north);
+\draw[arr] (p) -- (p-|enc.west); \draw[arr] (a) -- (a-|enc.west);
+\draw[arr] (c-|enc.east) -- (c); \draw[arr] (t-|enc.east) -- (t);
+\node[font=\scriptsize,align=center] at (0,-1.75) {plaintext: secret and protected\\AAD: readable, but protected};
+\end{tikzpicture}
+\end{figure}
+
+\subsubsection{What the Associated Data Is For}
+
+Many messages have parts that must stay readable: a protocol header with a version and a length, the address of the receiver, a record number, the name of the database column a value belongs to. These parts cannot be encrypted, because the systems on the way need them, but they must not be changed either. Put them in the \gls{aad}. The receiver supplies the same \gls{aad} when decrypting; if a single bit differs, the tag check fails.
+
+The \gls{aad} is also how a ciphertext is bound to its \emph{context}. Suppose a database stores encrypted salaries, one per row. Without context, an attacker with write access could copy the encrypted salary of one employee into the row of another, and both would still decrypt correctly. If the \gls{aad} contains the table, the column and the row key, the copied value fails to decrypt in its new place.
+
+The \gls{aad} is not stored inside the ciphertext. The application must send it or know it.
+
+\subsubsection{Terms}
+
+Table~\ref{tab:ch5-terms} collects the terms used in the rest of the chapter.
+
+\begin{table}[H]
+\caption{Terms used with authenticated encryption}
+\label{tab:ch5-terms}
+\centering
+\begin{tabular}{p{3.3cm}p{10.7cm}}
+\hline
+\textbf{Term} & \textbf{Meaning} \\ \hline\hline
+Nonce & A value that must not repeat under one key. In Java it is passed as the \gls{iv} of the cipher. \\ \hline
+Tag & A short value computed from the key, nonce, \gls{aad} and ciphertext. It plays the role of a \gls{mac}. \\ \hline
+Associated data & Data that is authenticated but sent in clear. Also called additional data or a header. \\ \hline
+Online & The cipher can process data as it arrives, without knowing its length in advance. \\ \hline
+One pass / two pass & How many times the data goes through the block cipher: once (\gls{ocb}), or once to encrypt and once to authenticate (\gls{gcm}, \gls{ccm}). \\ \hline
+Nonce-misuse resistant & Repeating a nonce leaks only whether two messages are equal, and does not let an attacker forge messages (\gls{gcm}-\gls{siv}). \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{The Rules}
+
+Every \gls{aead} algorithm comes with the same short list of rules. The later sections show why each one exists.
+
+\begin{enumerate}
+    \item \textbf{Never repeat a nonce under the same key.} For most modes the damage is far worse than a leak of one message (Section~\ref{sec:ch5-gcm-rules}).
+    \item \textbf{Do not use plaintext before the tag is verified.} A cipher that hands out decrypted bytes early leaves it to you not to act on them.
+    \item \textbf{Do not shorten the tag} unless a standard requires it. Shorter tags are easier to guess, and for \gls{gcm} the loss is larger than the bit count suggests.
+    \item \textbf{Respect the data limits.} Each mode allows only so many messages and bytes per key.
+\end{enumerate}
+
+\subsection{Galois/Counter Mode}
+\label{sec:ch5-gcm}
+
+\gls{gcm}, standardised by \gls{nist} in SP~800-38D, is the most widely used \gls{aead} mode. Most \gls{tls} connections use it, and modern processors have instructions that make it very fast. It joins two parts:
+
+\begin{itemize}
+    \item \textbf{Counter mode} (Section~\ref{sec:ciphers}, Figure~\ref{fig:ch2-ctr}) encrypts the plaintext.
+    \item \textbf{GHASH}, a polynomial hash over a binary field, authenticates the \gls{aad} and the ciphertext. It is keyed with $H = E_K(0^{128})$, the encryption of a block of zeros.
+\end{itemize}
+
+Figure~\ref{fig:ch5-gcm} shows the whole mode for two blocks of \gls{aad} and two blocks of plaintext.
+
+\begin{figure}[H]
+\caption{GCM encryption with two blocks of AAD and two blocks of plaintext}
+\label{fig:ch5-gcm}
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,
+  ctr/.style={dgray,minimum width=2.0cm,minimum height=0.6cm,font=\scriptsize},
+  ek/.style={dfn,minimum width=1.2cm,minimum height=0.6cm},
+  hh/.style={font=\scriptsize,inner sep=1pt}]
+% counters
+\node[ctr] (j0) at (0,5) {$J_0$ = nonce$\|$1};
+\node[ctr] (j1) at (4,5) {$J_0+1$};
+\node[ctr] (j2) at (7.5,5) {$J_0+2$};
+\node[ek] (e0) at (0,4) {$E_K$};
+\node[ek] (e1) at (4,4) {$E_K$};
+\node[ek] (e2) at (7.5,4) {$E_K$};
+\draw[arr] (j0) -- (e0); \draw[arr] (j1) -- (e1); \draw[arr] (j2) -- (e2);
+\draw[arr] (j0) -- node[hh,above]{inc} (j1); \draw[arr] (j1) -- node[hh,above]{inc} (j2);
+% plaintext
+\node[dxor] (x1) at (4,3) {}; \node[dxor] (x2) at (7.5,3) {};
+\node[ddata,minimum width=1.2cm,minimum height=0.6cm] (p1) at (2.7,3) {$P_1$};
+\node[ddata,minimum width=1.2cm,minimum height=0.6cm] (p2) at (6.2,3) {$P_2$};
+\draw[arr] (e1) -- (x1); \draw[arr] (e2) -- (x2); \draw[arr] (p1) -- (x1); \draw[arr] (p2) -- (x2);
+\node[dout,minimum width=1.2cm,minimum height=0.6cm] (c1) at (4,2.1) {$C_1$};
+\node[dout,minimum width=1.2cm,minimum height=0.6cm] (c2) at (7.5,2.1) {$C_2$};
+\draw[arr] (x1) -- (c1); \draw[arr] (x2) -- (c2);
+% GHASH chain
+\node[dgray,minimum width=1.2cm,minimum height=0.6cm] (a1) at (-2.5,1.1) {$A_1$};
+\node[dmul] (m1) at (-2.5,0) {};
+\node[dxor] (y2) at (-0.6,0) {}; \node[dgray,minimum width=1.2cm,minimum height=0.6cm] (a2) at (-0.6,1.1) {$A_2$};
+\node[dmul] (m2) at (0.6,0) {};
+\node[dxor] (y3) at (2.6,0) {};
+\node[dmul] (m3) at (3.6,0) {};
+\node[dxor] (y4) at (5.6,0) {};
+\node[dmul] (m4) at (6.6,0) {};
+\node[dxor] (y5) at (8.6,0) {};
+\node[dgray,minimum width=1.6cm,minimum height=0.6cm,font=\scriptsize,align=center] (ln) at (8.6,1.1) {len($A$)$\|$len($C$)};
+\node[dmul] (m5) at (9.8,0) {};
+\draw[arr] (a1) -- (m1); \draw[arr] (m1) -- (y2); \draw[arr] (a2) -- (y2); \draw[arr] (y2) -- (m2);
+\draw[arr] (m2) -- (y3); \draw[arr] (c1) |- ($(y3)+(0,0.9)$) -- (y3);
+\draw[arr] (y3) -- (m3); \draw[arr] (m3) -- (y4); \draw[arr] (c2) -- ($(c2)+(0,-0.4)$) -| (y4);
+\draw[arr] (y4) -- (m4); \draw[arr] (m4) -- (y5); \draw[arr] (ln) -- (y5); \draw[arr] (y5) -- (m5);
+\foreach \m in {m1,m2,m3,m4,m5} \node[hh,below=0.08cm of \m] {$H$};
+% tag
+\node[dxor] (tx) at (9.8,4) {};
+\draw[arr] (m5) -- (tx);
+\draw[arr] (e0.west) -- ++(-0.5,0) |- (10.7,5.75) -- (10.7,4) -- (tx);
+\node[dout,minimum width=1.2cm,minimum height=0.6cm] (tag) at (9.8,5.1) {tag $T$};
+\draw[arr] (tx) -- (tag);
+\node[hh,above right=0.02cm of m5] {$S$};
+\draw[decorate,decoration={brace,amplitude=4pt,mirror},thick] (-3.2,-0.65) -- (10.3,-0.65) node[midway,below=4pt,font=\scriptsize]{GHASH: $\otimes$ is multiplication by $H = E_K(0^{128})$ in GF($2^{128}$)};
+\end{tikzpicture}
+\end{figure}
+
+\subsubsection{Reading the Figure}
+
+The figure has two parts that meet only at the end: counter mode at the top, which encrypts, and the chain along the bottom, which authenticates.
+
+\begin{itemize}
+    \item \textbf{$H$, the hash key.} A 128-bit secret computed once per key: $H = E_K(0^{128})$, the \gls{aes} encryption of a block of zero bits. Without the key nobody can compute it. Every $\otimes$ in the bottom row means ``multiply by $H$'' in the arithmetic of Section~\ref{sec:ch5-gf}, where \gls{xor} is the addition and nothing carries. It is the same $H$ in all of them.
+    \item \textbf{$A_1$ and $A_2$.} The associated data, cut into 16-byte blocks: the header that stays readable but must not be changed. It is not encrypted and enters only the bottom chain. A short last block is padded with zeros, and with no \gls{aad} these blocks are absent.
+    \item \textbf{len($A$)$\|$len($C$).} One extra 16-byte block: the length of the \gls{aad} in bits (8 bytes) followed by the length of the ciphertext in bits (8 bytes). It is hashed last, so that different splits of the same bytes cannot give the same hash input: \gls{aad} ``AB'' with an empty ciphertext must differ from \gls{aad} ``A'' with ciphertext ``B''.
+    \item \textbf{The bottom chain (GHASH).} It runs from left to right. Each step \gls{xor}s the next block into the running value and multiplies the result by $H$. The running value starts at 0, so $A_1$ goes straight into the first $\otimes$. The blocks enter in the order $A_1$, $A_2$, $C_1$, $C_2$, length block. The final value is $S$.
+    \item \textbf{Counter mode (top).} $J_0$ is the nonce followed by the counter value 1. Each ``inc'' adds 1 to the counter. Every counter block passes through \gls{aes} ($E_K$) and the result is \gls{xor}ed with a plaintext block to give a ciphertext block. The ciphertext blocks $C_1$ and $C_2$ are also fed down into the chain, which is how the tag covers the ciphertext.
+    \item \textbf{$S$.} The small $S$ next to the last $\otimes$ is the output of the whole chain: the GHASH value of the \gls{aad}, the ciphertext and the lengths. It is not the tag yet. Because it depends on $H$ and on every block that went in, changing any bit of the \gls{aad} or the ciphertext changes $S$. The tag is $S$ masked with $E_K(J_0)$, as the next item says.
+    \item \textbf{The tag.} The block $J_0$ itself encrypts no data. $E_K(J_0)$ travels around the top of the figure to the last $\oplus$, where it is \gls{xor}ed with $S$ to give the tag $T$. Encrypting $J_0$ hides $S$, so the tag reveals nothing about $H$.
+\end{itemize}
+
+\subsubsection{The Steps}
+
+With a 12-byte nonce, \gls{aes}-\gls{gcm} works as follows.
+
+\begin{enumerate}
+    \item \textbf{Hash key.} Encrypt a block of zeros: $H = E_K(0^{128})$. Without the key, $H$ is unknown.
+    \item \textbf{First counter block.} $J_0$ = nonce $\|$ \texttt{00000001}: the 12 nonce bytes followed by a 32-bit counter set to 1. A nonce of another length is first passed through GHASH to make $J_0$; that is allowed, but 12 bytes is the efficient and recommended size.
+    \item \textbf{Encrypt.} Counter mode starting at $J_0 + 1$: $C_i = P_i \oplus E_K(J_0 + i)$. Only the last 32 bits are incremented. The last block may be partial, so the ciphertext has exactly the length of the plaintext and no padding is needed.
+    \item \textbf{Authenticate.} Run GHASH over the \gls{aad}, zero-padded to whole blocks, then the ciphertext, also zero-padded, and finally one block that holds the bit lengths of the two as 64-bit numbers. Each step is $Y \leftarrow (Y \oplus \text{block}) \cdot H$. The final value is $S$.
+    \item \textbf{Tag.} $T = E_K(J_0) \oplus S$. Encrypting $J_0$ masks $S$, so that the tag reveals nothing about $H$. This is why counter value 1 is kept for the tag and data starts at 2 (compare Section~\ref{sec:ciphers}).
+\end{enumerate}
+
+The length block matters: without it, the \gls{aad} $A_1A_2$ with an empty ciphertext could not be told apart from \gls{aad} $A_1$ with ciphertext $A_2$. It is the same problem as the ambiguous concatenation of Section~\ref{sec:ch4-ambiguous}, solved by encoding the lengths.
+
+The multiplication in step 4 is not ordinary multiplication of numbers. The blocks are treated as polynomials with coefficients 0 and 1, so that addition is \gls{xor} and multiplication never carries. Section~\ref{sec:ch5-gf} explains this arithmetic from the beginning, with the small field used by \gls{aes} itself as a warm-up. Seen as a whole, GHASH evaluates a polynomial whose coefficients are the blocks, at the point $H$:
+\[
+S = A_1 H^5 \oplus A_2 H^4 \oplus C_1 H^3 \oplus C_2 H^2 \oplus L\,H
+\]
+for the example of Figure~\ref{fig:ch5-gcm}, where $L$ is the length block. That view explains the main weakness of \gls{gcm} (Section~\ref{sec:ch5-gcm-rules}).
+
+\subsubsection{GCM Written Out}
+
+Listing~\ref{lst:ch5-gcm-hand} builds \gls{gcm} from \gls{aes} in \gls{ecb} mode, which here only encrypts single blocks, plus \gls{xor} and the field multiplication. The \texttt{multiply} method is Algorithm~1 of SP~800-38D, explained in Section~\ref{sec:ch5-gf}. The program first runs test case~2 of the original \gls{gcm} specification (a zero key, a zero nonce and one zero block), then encrypts a 33-byte message with \gls{aad} and compares the result with the \gls{jdk}. It is for learning only: it is slow and not constant time.
+
+\captionof{listing}{AES-GCM written out with AES, XOR and GHASH}
+\label{lst:ch5-gcm-hand}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+/** AES-GCM written out with AES, XOR and GHASH (educational only), checked against the JDK. */
+public class GcmByHand {
+    public static void main(String[] args) throws Exception {
+        // Test case 2 of the GCM specification: zero key, zero nonce, one zero block
+        byte[] zero16 = new byte[16];
+        byte[][] tc2 = encrypt(new SecretKeySpec(zero16, "AES"), new byte[12], new byte[0], zero16);
+        Demo.print("TC2 cipher", tc2[0]);
+        Demo.print("TC2 tag", tc2[1]);
+
+        // A message with AAD, compared with the JDK
+        byte[] aad = "to: bob, msg-id: 42".getBytes(StandardCharsets.US_ASCII);
+        byte[] text = "meet at noon, bring the documents".getBytes(StandardCharsets.US_ASCII);
+        byte[][] mine = encrypt(Demo.KEY, Demo.NONCE, aad, text);
+        Cipher jdk = Cipher.getInstance("AES/GCM/NoPadding");
+        jdk.init(Cipher.ENCRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+        jdk.updateAAD(aad);
+        byte[] expected = jdk.doFinal(text);
+        byte[] both = ByteBuffer.allocate(expected.length).put(mine[0]).put(mine[1]).array();
+        System.out.println("same as the JDK: " + Arrays.equals(both, expected));
+    }
+
+    /** Returns {ciphertext, tag}. */
+    static byte[][] encrypt(SecretKeySpec key, byte[] nonce, byte[] aad, byte[] text) throws Exception {
+        Cipher aes = Cipher.getInstance("AES/ECB/NoPadding");
+        aes.init(Cipher.ENCRYPT_MODE, key);
+        byte[] h = aes.doFinal(new byte[16]);                 // hash key H = E_K(0^128)
+        byte[] j0 = Arrays.copyOf(nonce, 16);                  // J0 = nonce || 00000001
+        j0[15] = 1;
+
+        byte[] out = new byte[text.length];                    // CTR, starting at J0 + 1
+        byte[] counter = j0.clone();
+        for (int i = 0; i < text.length; i += 16) {
+            increment(counter);
+            byte[] pad = aes.doFinal(counter);
+            for (int j = i; j < Math.min(i + 16, text.length); j++) {
+                out[j] = (byte) (text[j] ^ pad[j - i]);
+            }
+        }
+
+        byte[] s = ghash(h, aad, out);                         // authenticate AAD and ciphertext
+        byte[] tag = aes.doFinal(j0);                          // tag = E_K(J0) XOR S
+        for (int i = 0; i < 16; i++) {
+            tag[i] ^= s[i];
+        }
+        return new byte[][] {out, tag};
+    }
+
+    /** GHASH over AAD and ciphertext, each padded with zeros, then their lengths in bits. */
+    static byte[] ghash(byte[] h, byte[] aad, byte[] ciphertext) {
+        byte[] y = new byte[16];
+        y = absorb(y, h, aad);
+        y = absorb(y, h, ciphertext);
+        byte[] lengths = ByteBuffer.allocate(16).putLong(aad.length * 8L).putLong(ciphertext.length * 8L).array();
+        return absorb(y, h, lengths);
+    }
+
+    static byte[] absorb(byte[] y, byte[] h, byte[] data) {
+        for (int i = 0; i < data.length; i += 16) {
+            for (int j = i; j < Math.min(i + 16, data.length); j++) {
+                y[j - i] ^= data[j];                           // Y = (Y XOR block) * H
+            }
+            y = multiply(y, h);
+        }
+        return y;
+    }
+
+    /** Multiplication in GF(2^128) with the bit order of GCM (Algorithm 1 of SP 800-38D). */
+    static byte[] multiply(byte[] x, byte[] y) {
+        byte[] z = new byte[16];
+        byte[] v = y.clone();
+        for (int i = 0; i < 128; i++) {
+            if ((x[i / 8] >> (7 - i % 8) & 1) == 1) {          // bit i of x, from the left
+                for (int j = 0; j < 16; j++) {
+                    z[j] ^= v[j];
+                }
+            }
+            boolean lsb = (v[15] & 1) == 1;                    // v = v * x: shift right ...
+            for (int j = 15; j > 0; j--) {
+                v[j] = (byte) ((v[j] & 0xff) >>> 1 | (v[j - 1] & 1) << 7);
+            }
+            v[0] = (byte) ((v[0] & 0xff) >>> 1);
+            if (lsb) {
+                v[0] ^= (byte) 0xe1;                           // ... and reduce with R = e1 || 0^120
+            }
+        }
+        return z;
+    }
+
+    static void increment(byte[] counter) {                    // the last 32 bits count
+        for (int i = 15; i >= 12; i--) {
+            if (++counter[i] != 0) {
+                break;
+            }
+        }
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-gcm-hand}}
+\label{lst:ch5-gcm-hand-output}
+\begin{minted}[linenos=false]{text}
+TC2 cipher  : 0388dace60b6a392f328c2b971b2fe78
+TC2 tag     : ab6e47d42cec13bdf53a67b21257bddf
+same as the JDK: true
+\end{minted}
+\end{listing}
+
+The ciphertext \texttt{0388dace\ldots} and the tag \texttt{ab6e47d4\ldots} are the published values of test case~2, and the 33-byte message, which ends in a partial block, gives the same bytes as the \gls{jdk}.
+
+\subsubsection{GCM in Java}
+
+The \gls{jdk} provides \gls{gcm} as \texttt{AES/GCM/NoPadding}. The parameters are passed in a \texttt{GCMParameterSpec}, which holds the tag length in \emph{bits} and the nonce. The \gls{aad} is passed with \texttt{updateAAD()} \emph{before} any plaintext. The output of \texttt{doFinal()} is the ciphertext with the tag appended (Figure~\ref{fig:ch5-gcm-out}); on decryption, the cipher expects the same layout and splits it itself.
+
+\begin{figure}[H]
+\caption{The output of \texttt{doFinal()} for a 12-byte plaintext}
+\label{fig:ch5-gcm-out}
+\centering
+\begin{tikzpicture}
+\node[cell,fill=orange!20,minimum width=6.0cm] (c) at (0,0) {ciphertext: 12 bytes (same length as the plaintext)};
+\node[cell,fill=red!15,minimum width=4.0cm,anchor=west] (t) at (c.east) {tag: 16 bytes};
+\draw[decorate,decoration={brace,amplitude=4pt},thick] (c.north west) -- (t.north east) node[midway,above=4pt,font=\scriptsize]{28 bytes returned by \texttt{doFinal()}};
+\node[font=\scriptsize,below=0.1cm of c] {nonce and AAD are not included: send them separately};
+\end{tikzpicture}
+\end{figure}
+
+Listing~\ref{lst:ch5-gcm-basics} encrypts a 12-byte body with a header as \gls{aad}, decrypts it, and then tries two forgeries: one flipped ciphertext bit, and a changed header.
+
+\captionof{listing}{AES-GCM with associated data}
+\label{lst:ch5-gcm-basics}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import javax.crypto.AEADBadTagException;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** AES-GCM with associated data: encrypt, decrypt, and two kinds of tampering. */
+public class GcmBasics {
+    public static void main(String[] args) throws Exception {
+        byte[] header = "to: bob, msg-id: 42".getBytes(StandardCharsets.US_ASCII);   // sent in clear
+        byte[] body = "meet at noon".getBytes(StandardCharsets.US_ASCII);           // kept secret
+
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+        cipher.updateAAD(header);                        // AAD first, then the data
+        byte[] sealed = cipher.doFinal(body);
+        System.out.println("plaintext " + body.length + " bytes -> output " + sealed.length
+                + " bytes (" + body.length + " ciphertext + 16 tag)");
+        Demo.print("ciphertext", Arrays.copyOf(sealed, body.length));
+        Demo.print("tag", Arrays.copyOfRange(sealed, body.length, sealed.length));
+
+        System.out.println("decrypted      : " + new String(open(header, sealed), StandardCharsets.US_ASCII));
+
+        byte[] badBody = sealed.clone();
+        badBody[0] ^= 1;
+        System.out.println("ciphertext changed: " + attempt(header, badBody));
+
+        byte[] badHeader = "to: eve, msg-id: 42".getBytes(StandardCharsets.US_ASCII);
+        System.out.println("header changed    : " + attempt(badHeader, sealed));
+    }
+
+    static byte[] open(byte[] header, byte[] sealed) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+        cipher.updateAAD(header);
+        return cipher.doFinal(sealed);
+    }
+
+    static String attempt(byte[] header, byte[] sealed) throws Exception {
+        try {
+            open(header, sealed);
+            return "accepted";
+        } catch (AEADBadTagException e) {
+            return "rejected (" + e.getMessage() + ")";
+        }
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-gcm-basics}}
+\label{lst:ch5-gcm-basics-output}
+\begin{minted}[linenos=false]{text}
+plaintext 12 bytes -> output 28 bytes (12 ciphertext + 16 tag)
+ciphertext  : e41ca2c2a596f521c47fa6e6
+tag         : 5009717316f9e40e3c7c5cb699ecd403
+decrypted      : meet at noon
+ciphertext changed: rejected (Tag mismatch)
+header changed    : rejected (Tag mismatch)
+\end{minted}
+\end{listing}
+
+Both forgeries fail with \texttt{AEADBadTagException}, a subclass of \texttt{BadPaddingException}. The exception tells you only that something was wrong, not what, and that is as it should be: a precise error message would give an attacker an oracle (Section~\ref{sec:ch2-padding-oracle}). The usual way to send the result is nonce $\|$ ciphertext $\|$ tag, with the \gls{aad} either known to both sides or sent in front.
+
+\subsubsection{Limits of GCM}
+
+Table~\ref{tab:ch5-gcm-limits} lists the limits that SP~800-38D sets, and what the \gls{jdk} enforces.
+
+\begin{table}[H]
+\caption{Limits of AES-GCM}
+\label{tab:ch5-gcm-limits}
+\centering
+\begin{tabular}{p{3.4cm}p{10.6cm}}
+\hline
+\textbf{Item} & \textbf{Limit} \\ \hline\hline
+Nonce & 12 bytes recommended. Other lengths are allowed but hashed first; the \gls{jdk} accepted a 16-byte nonce in a test. \\ \hline
+Tag length & 128, 120, 112, 104 or 96 bits; 64 and 32 only for special uses. The \gls{jdk} rejected 64 bits in a test with ``Unsupported TLen value. Must be one of \{128, 120, 112, 104, 96\}''. \\ \hline
+Plaintext per message & $2^{39} - 256$ bits, just under 64~GiB, because the 32-bit counter must not wrap. \\ \hline
+Messages per key, random nonces & $2^{32}$. With random 96-bit nonces, the chance of a repeat must stay below $2^{-32}$, which caps the count at about four billion. \\ \hline
+Messages per key, counter nonces & Up to $2^{96}$ in principle, if the nonce is a counter that never repeats, even across restarts. \\ \hline
+\end{tabular}
+\end{table}
+
+Systems that encrypt very many messages with one key, such as \gls{tls}, avoid the random-nonce limit by building the nonce from a sequence number. Others change the key regularly.
+
+\subsubsection{Nonce Reuse and Other Pitfalls}
+\label{sec:ch5-gcm-rules}
+
+Reusing a nonce with \gls{gcm} is much worse than with plain \gls{ctr}. There are two separate failures.
+
+\begin{enumerate}
+    \item \textbf{The key stream repeats.} Both messages are \gls{xor}ed with the same key stream, so $C_1 \oplus C_2 = P_1 \oplus P_2$, exactly as in Section~\ref{sec:ch2-nonce-reuse}. Knowing or guessing one plaintext reveals the other.
+    \item \textbf{The hash key leaks.} The two tags use the same mask $E_K(J_0)$, so $T_1 \oplus T_2$ removes it and leaves a polynomial in $H$ whose coefficients the attacker knows. Its roots are a handful of candidates for $H$. With $H$, the attacker can change any captured message under that key, not only the two with the repeated nonce, and fix its tag. This is the ``forbidden attack'' first described by Antoine Joux; Section~\ref{sec:ch5-gf-forbidden} shows the algebra. A 2016 survey found \gls{tls} servers on the internet that repeated \gls{gcm} nonces.
+\end{enumerate}
+
+Listing~\ref{lst:ch5-gcm-rules} looks at what Java does about it. Part 1 asks a \texttt{Cipher} object to encrypt twice with the same key and nonce. Part 2 does it with two new objects, which cannot know about each other. Part 3 decrypts three blocks with \texttt{update()} and asks when the plaintext is released.
+
+\captionof{listing}{Nonce reuse and early release of plaintext}
+\label{lst:ch5-gcm-rules}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.nio.charset.StandardCharsets;
+import java.security.Security;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** What the providers do when a nonce is reused, and when they release decrypted data. */
+public class GcmRules {
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        byte[] first = "attack at dawn!!".getBytes(StandardCharsets.US_ASCII);
+        byte[] second = "retreat at nine!".getBytes(StandardCharsets.US_ASCII);
+
+        // 1. The same Cipher object refuses to encrypt twice with the same key and nonce
+        for (String provider : new String[] {"SunJCE", "BC"}) {
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding", provider);
+            c.init(Cipher.ENCRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+            c.doFinal(first);
+            try {
+                c.init(Cipher.ENCRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+                c.doFinal(second);
+                System.out.println(provider + ": second encryption allowed");
+            } catch (Exception e) {
+                System.out.println(provider + ": " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
+        }
+
+        // 2. Two new Cipher objects cannot know about each other: the key stream repeats
+        byte[] c1 = seal(first);
+        byte[] c2 = seal(second);
+        byte[] xorC = new byte[16];
+        byte[] xorP = new byte[16];
+        for (int i = 0; i < 16; i++) {
+            xorC[i] = (byte) (c1[i] ^ c2[i]);
+            xorP[i] = (byte) (first[i] ^ second[i]);
+        }
+        Demo.print("C1 xor C2", xorC);
+        Demo.print("P1 xor P2", xorP);
+
+        // 3. When is decrypted data released? Feed 3 blocks and the tag with update()
+        byte[] blocks = "0123456789abcdef".repeat(3).getBytes(StandardCharsets.US_ASCII);
+        byte[] sealed = seal(blocks);
+        for (String provider : new String[] {"SunJCE", "BC"}) {
+            Cipher d = Cipher.getInstance("AES/GCM/NoPadding", provider);
+            d.init(Cipher.DECRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+            byte[] early = d.update(sealed);
+            byte[] rest = d.doFinal();
+            System.out.println(provider + ": update() returned " + (early == null ? 0 : early.length)
+                    + " bytes, doFinal() returned " + rest.length + " bytes");
+        }
+    }
+
+    static byte[] seal(byte[] text) throws Exception {
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.ENCRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+        return c.doFinal(text);
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-gcm-rules}}
+\label{lst:ch5-gcm-rules-output}
+\begin{minted}[linenos=false]{text}
+SunJCE: InvalidAlgorithmParameterException: Cannot reuse iv for GCM encryption
+BC: InvalidAlgorithmParameterException: cannot reuse nonce for GCM encryption
+C1 xor C2   : 13110013060a54411554440f1e004400
+P1 xor P2   : 13110013060a54411554440f1e004400
+SunJCE: update() returned 0 bytes, doFinal() returned 48 bytes
+BC: update() returned 48 bytes, doFinal() returned 0 bytes
+\end{minted}
+\end{listing}
+
+The output shows three things:
+
+\begin{itemize}
+    \item Both providers refuse to encrypt twice with the same key and nonce \emph{on the same object}. That catches the common mistake of initialising once and encrypting in a loop.
+    \item The protection stops there. Two objects, or two runs of the program, repeat the key stream without complaint: \texttt{C1 xor C2} equals \texttt{P1 xor P2}. Unique nonces are your job: use a counter that survives restarts, or 12 random bytes from \texttt{SecureRandom} and stay well below $2^{32}$ messages per key.
+    \item The SunJCE provider keeps all the plaintext until \texttt{doFinal()} has checked the tag: \texttt{update()} returned nothing. Bouncy Castle returns the decrypted bytes from \texttt{update()} at once, before the tag is checked. Its \texttt{doFinal()} still throws if the tag is wrong, but by then the program may already have used the data. With Bouncy Castle, or with streams such as \texttt{CipherInputStream} (Listing~\ref{lst:ch2-tamper}), do not act on any output until the end of the message has been reached without an exception.
+\end{itemize}
+
+The \gls{jdk} behaviour has a cost too: it holds the whole message in memory. For very large files, split the data into chunks of, say, 64~KiB, and encrypt each chunk as its own \gls{gcm} message. Give each chunk its own nonce, and authenticate its position and whether it is the last one, for example in the \gls{aad}, so that chunks cannot be reordered, dropped or cut off at the end.
+
+Other points worth knowing:
+
+\begin{itemize}
+    \item \textbf{Short tags.} A tag of $t$ bits can be guessed with probability $2^{-t}$ per try, but for \gls{gcm} a successful forgery against a short tag also reveals information about $H$, which makes the next forgery easier. Keep 128 bits.
+    \item \textbf{\gls{gmac}.} \gls{gcm} with only \gls{aad} and no plaintext is a \gls{mac} called \gls{gmac}. It needs a unique nonce per message, unlike \gls{hmac}.
+    \item \textbf{Key commitment.} A \gls{gcm} ciphertext can be built that decrypts without error under two different keys. That does not matter for ordinary use, but it does in designs where the receiver tries several keys, or where the key itself must be bound to the message.
+\end{itemize}
+
+\subsection{Arithmetic in Binary Fields}
+\label{sec:ch5-gf}
+
+\gls{aes} (Section~\ref{sec:ciphers}, Figure~\ref{fig:ch2-mixcolumns}) and \gls{gcm} (Section~\ref{sec:ch5-gcm}) both ``multiply'' bytes or blocks in a way that has little to do with ordinary multiplication. This section explains that arithmetic, first with single bytes, then with the 128-bit blocks of \gls{gcm}, and shows why it makes a repeated \gls{gcm} nonce so dangerous.
+
+\subsubsection{Bits as Polynomials}
+
+A byte has eight bits, and a polynomial in $x$ of degree at most 7 has eight coefficients. The two fit together: each power of $x$ stands for one bit position.
+
+\begin{itemize}
+    \item If a power of $x$ is present, that bit is 1.
+    \item If a power of $x$ is missing, that bit is 0.
+    \item The lowest bit is the coefficient of $x^0$ (which is 1), the highest bit that of $x^7$.
+\end{itemize}
+
+Bytes are usually written in hexadecimal, a compact way to write binary: each hex digit stands for four bits. The example of this section uses two bytes, \texttt{57} and \texttt{83}, and their sum.
+
+\paragraph{1. Converting the polynomials to binary and hex.} Table~\ref{tab:ch5-gf-bits} writes each polynomial under the powers of $x$ from $x^7$ (leftmost bit) down to $x^0$ (rightmost bit).
+
+\begin{table}[H]
+\caption{Two polynomials as bytes}
+\label{tab:ch5-gf-bits}
+\centering
+\begin{tabular}{lcccccccc}
+\hline
+\textbf{Power} & $x^7$ & $x^6$ & $x^5$ & $x^4$ & $x^3$ & $x^2$ & $x^1$ & $x^0$ \\ \hline\hline
+$x^6 + x^4 + x^2 + x + 1$ & 0 & 1 & 0 & 1 & 0 & 1 & 1 & 1 \\ \hline
+$x^7 + x + 1$ & 1 & 0 & 0 & 0 & 0 & 0 & 1 & 1 \\ \hline
+\end{tabular}
+\end{table}
+
+Split the first row, \texttt{0101 0111}, into two groups of four bits: \texttt{0101} is 5 and \texttt{0111} is 7, so the byte is \texttt{57}. The second row, \texttt{1000 0011}, gives \texttt{1000} = 8 and \texttt{0011} = 3, so the byte is \texttt{83}.
+
+\paragraph{2. Adding in binary: the XOR operation.} The coefficients are calculated modulo 2, which means
+\[
+1 + 1 = 0, \qquad 1 + 0 = 1, \qquad 0 + 0 = 0.
+\]
+There is no carry to the next column: $1 + 1$ is 0, not 10. That is identical to the bitwise \gls{xor}. A power of $x$ that appears in both polynomials, here $x$ and $1$, cancels out, because $x + x = 0$. Column by column:
+\[
+\begin{array}{rcl}
+ & \texttt{0101 0111} & (\texttt{57}) \\
+\oplus & \texttt{1000 0011} & (\texttt{83}) \\ \hline
+ & \texttt{1101 0100} & (\texttt{d4})
+\end{array}
+\]
+
+\paragraph{3. Converting the result back.} In hex, \texttt{1101} is 13, which is \texttt{d}, and \texttt{0100} is 4, so the byte is \texttt{d4}. As a polynomial, read the 1 bits of \texttt{1101 0100} from the left: they are at $x^7$, $x^6$, $x^4$ and $x^2$. In one line:
+\[
+(x^6 + x^4 + x^2 + x + 1) + (x^7 + x + 1) = x^7 + x^6 + x^4 + x^2, \qquad \texttt{57} \oplus \texttt{83} = \texttt{d4}.
+\]
+
+Subtraction is the same as addition, since $-1 = 1$ modulo 2. A set of values with an addition and a multiplication that behave like those of ordinary numbers, including division by anything except zero, is called a \emph{field}. With bit strings of a fixed length, it is called a \emph{binary field}, GF($2^n$), after Évariste Galois.
+
+\subsubsection{Multiplication and Reduction}
+
+Multiplication also follows the rules of polynomials, with coefficients added modulo 2. It has two stages: first multiply as polynomials, which can give up to 15 bits, then \emph{reduce} the product to fit in 8 bits. The example is the one of the \gls{aes} standard (FIPS~197): $\texttt{57} \cdot \texttt{83}$.
+
+\paragraph{1. Multiply the polynomials.} Write the second factor as a sum of powers of $x$: $\texttt{83} = x^7 + x + 1$. By the distributive law,
+\[
+(x^6 + x^4 + x^2 + x + 1)\,(x^7 + x + 1) = a\,x^7 + a\,x + a, \qquad a = x^6 + x^4 + x^2 + x + 1.
+\]
+Multiplying by $x^k$ moves every term up by $k$ places, which in binary is a \emph{shift left} by $k$ bits. So the product is the \gls{xor} of three shifted copies of \texttt{57}, one for each 1 bit of \texttt{83}. Table~\ref{tab:ch5-gf-product} adds them column by column. Where two copies have a 1 in the same column, the column is 0 again (power $x^7$ and powers $x^2$ and $x$ cancel).
+
+\begin{table}[H]
+\caption{The product before reduction, 14 bits}
+\label{tab:ch5-gf-product}
+\centering
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lcccccccccccccc}
+\hline
+\textbf{Power} & $x^{13}$ & $x^{12}$ & $x^{11}$ & $x^{10}$ & $x^{9}$ & $x^{8}$ & $x^7$ & $x^6$ & $x^5$ & $x^4$ & $x^3$ & $x^2$ & $x^1$ & $x^0$ \\ \hline\hline
+$a\,x^7$ (shift 7) & 1 & 0 & 1 & 0 & 1 & 1 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+$a\,x$ (shift 1) & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 1 & 0 & 1 & 1 & 1 & 0 \\ \hline
+$a$ (shift 0) & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 1 & 0 & 1 & 1 & 1 \\ \hline
+\textbf{Sum (XOR)} & 1 & 0 & 1 & 0 & 1 & 1 & 0 & 1 & 1 & 1 & 1 & 0 & 0 & 1 \\ \hline
+\end{tabular}
+\end{table}
+
+The sum is \texttt{10 1011 0111 1001}, in hex \texttt{2b79}, or as a polynomial
+\[
+x^{13} + x^{11} + x^9 + x^8 + x^6 + x^5 + x^4 + x^3 + 1.
+\]
+That has 14 bits and does not fit in a byte.
+
+\paragraph{2. Reduce with a fixed polynomial.} In ordinary arithmetic modulo $n$ you divide by $n$ and keep the remainder. Here you divide by a fixed polynomial of degree 8 and keep the remainder, which has degree at most 7. \gls{aes} uses
+\[
+m(x) = x^8 + x^4 + x^3 + x + 1 \quad (\texttt{1 0001 1011}, \text{ hex } \texttt{11b}).
+\]
+The division works like long division, but each subtraction is an \gls{xor} (subtracting is the same as adding modulo 2). Look at the highest 1 bit of the value, shift $m(x)$ so that its top bit lines up with it, and \gls{xor}. Repeat until the value is below $x^8$:
+\[
+\begin{array}{rcll}
+ & \texttt{10 1011 0111 1001} & (\texttt{2b79}) & \text{highest bit is } x^{13} \\
+\oplus & \texttt{10 0011 0110 0000} & (m \cdot x^5 = \texttt{2360}) & \\ \hline
+ & \texttt{00 1000 0001 1001} & (\texttt{0819}) & \text{highest bit is } x^{11} \\
+\oplus & \texttt{00 1000 1101 1000} & (m \cdot x^3 = \texttt{08d8}) & \\ \hline
+ & \texttt{00 0000 1100 0001} & (\texttt{00c1}) & \text{below } x^8\text{: done}
+\end{array}
+\]
+The remainder is \texttt{c1}, so $\texttt{57} \cdot \texttt{83} = \texttt{c1}$ in the \gls{aes} field. Why does the \gls{xor} with $m(x)$ do the right thing? Because $m(x)$ counts as zero: $x^8 + x^4 + x^3 + x + 1 = 0$, so $x^8$ can be replaced by $x^4 + x^3 + x + 1$ (\texttt{1b}), and every $x^{8+k}$ by the same thing shifted by $k$. The two \gls{xor}s above did exactly that for $x^{13}$ and $x^{11}$.
+
+\paragraph{3. Doing both at once: shift and add.} Programs rarely build a 14-bit product. They reduce after every shift instead. Multiplying by $x$ is a shift left by one bit; if a bit falls out at position 8, \gls{xor} the result with \texttt{1b}. This operation is often called \texttt{xtime}. The product is then a loop over the bits of one factor: for each 1 bit, \gls{xor} the current shifted value into the result (Figure~\ref{fig:ch5-gf-mult}). It gives the same \texttt{c1}.
+
+\begin{figure}[H]
+\caption{Shift and add: $\texttt{57} \cdot \texttt{83}$ in the AES field}
+\label{fig:ch5-gf-mult}
+\centering
+\begin{tikzpicture}[b/.style={cell,minimum width=0.45cm,minimum height=0.45cm,inner sep=0pt,font=\ttfamily\scriptsize}]
+\newcommand{\bitrow}[4]{% y, bits, fill, label
+  \foreach \v [count=\k from 0] in {#2} {
+    \ifnum\v=1 \node[b,fill=#3] at (\k*0.45,#1) {1}; \else \node[b] at (\k*0.45,#1) {0}; \fi }
+  \node[font=\scriptsize,anchor=west] at (3.8,#1) {#4};}
+\node[font=\scriptsize] at (1.575,0.55) {bit 7 \ldots{} bit 0};
+\bitrow{0}{0,1,0,1,0,1,1,1}{green!20}{$a\,x^0$ = \texttt{57}, bit 0 of \texttt{83} is 1: add}
+\bitrow{-0.55}{1,0,1,0,1,1,1,0}{green!20}{$a\,x^1$ = \texttt{ae}, bit 1 is 1: add}
+\bitrow{-1.1}{0,1,0,0,0,1,1,1}{gray!20}{$a\,x^2$ = \texttt{47} (\texttt{15c} XOR \texttt{11b}), bits 2--6 are 0: skip}
+\node[font=\scriptsize] at (1.575,-1.6) {\ldots};
+\bitrow{-2.1}{0,0,1,1,1,0,0,0}{green!20}{$a\,x^7$ = \texttt{38}, bit 7 is 1: add}
+\draw[thick] (-0.3,-2.45) -- (3.5,-2.45);
+\bitrow{-2.8}{1,1,0,0,0,0,0,1}{orange!30}{sum: $\texttt{57} \oplus \texttt{ae} \oplus \texttt{38} = \texttt{c1}$}
+\end{tikzpicture}
+\end{figure}
+
+Listing~\ref{lst:ch5-gf-multiply} runs the shift-and-add loop and prints each step.
+
+\begin{listing}[H]
+\caption{Multiplication in GF($2^8$) step by step}
+\label{lst:ch5-gf-multiply}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+/** Multiplication in GF(2^8) step by step, with the example of the AES standard: 57 * 83 = c1. */
+public class GfMultiply {
+    public static void main(String[] args) {
+        int a = 0x57, b = 0x83;
+        System.out.printf("a = %02x = %s, b = %02x = %s%n", a, poly(a), b, poly(b));
+        int product = 0;
+        int shifted = a;                                     // a * x^i, reduced
+        for (int i = 0; i < 8; i++) {
+            if ((b >> i & 1) == 1) {
+                product ^= shifted;                          // add (XOR) a * x^i
+                System.out.printf("bit %d of b is 1: add a*x^%d = %02x, sum = %02x%n", i, i, shifted, product);
+            }
+            shifted = xtime(shifted);
+        }
+        System.out.printf("57 * 83 = %02x%n", product);
+    }
+
+    /** Multiply by x: shift left, and reduce with x^8 + x^4 + x^3 + x + 1 (0x11b) on overflow. */
+    static int xtime(int v) {
+        v <<= 1;
+        return (v & 0x100) != 0 ? v ^ 0x11b : v;
+    }
+
+    static String poly(int v) {
+        StringBuilder s = new StringBuilder();
+        for (int i = 7; i >= 0; i--) {
+            if ((v >> i & 1) == 1) {
+                s.append(s.length() == 0 ? "" : " + ").append(i == 0 ? "1" : i == 1 ? "x" : "x^" + i);
+            }
+        }
+        return s.toString();
+    }
+}
+\end{minted}
+\end{listing}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-gf-multiply}}
+\label{lst:ch5-gf-multiply-output}
+\begin{minted}[linenos=false]{text}
+a = 57 = x^6 + x^4 + x^2 + x + 1, b = 83 = x^7 + x + 1
+bit 0 of b is 1: add a*x^0 = 57, sum = 57
+bit 1 of b is 1: add a*x^1 = ae, sum = f9
+bit 7 of b is 1: add a*x^7 = 38, sum = c1
+57 * 83 = c1
+\end{minted}
+\end{listing}
+
+The MixColumns step of \gls{aes} multiplies bytes by the constants 2 and 3 in this field: 2 is $x$, a single \texttt{xtime}, and 3 is $x + 1$, \texttt{xtime} plus the original byte.
+
+Why the reduction polynomial must be \emph{irreducible}: if $m(x)$ could be factored, like a composite number, then some non-zero values would multiply to zero and could not be divided by. An irreducible polynomial plays the role of a prime number, and every non-zero value has an inverse. The S-box of \gls{aes} uses exactly these inverses.
+
+\subsubsection{The GCM Field}
+
+GHASH works the same way, with 128-bit blocks and the polynomial
+\[
+g(x) = x^{128} + x^7 + x^2 + x + 1.
+\]
+So $x^{128}$ is replaced by $x^7 + x^2 + x + 1$ whenever the degree reaches 128. The only surprise is the bit order. \gls{gcm} reads a block from the \emph{left}: the first bit of the first byte, the one Java would call the highest bit of byte 0, is the coefficient of $x^0$, and the last bit of byte 15 is the coefficient of $x^{127}$ (Figure~\ref{fig:ch5-gf-order}). Multiplying by $x$ moves every coefficient one place up, which in this order is a shift to the \emph{right}. If a bit falls off the right end, $x^{128}$ is replaced by $1 + x + x^2 + x^7$: bits 0, 1, 2 and 7 from the left, which is the byte \texttt{e1} at the start of the block. That is the constant $R = \texttt{e1} \| 0^{120}$ of SP~800-38D.
+
+\begin{figure}[H]
+\caption{GCM bit order: the leftmost bit is the coefficient of $x^0$}
+\label{fig:ch5-gf-order}
+\centering
+\begin{tikzpicture}[b/.style={cell,minimum width=0.7cm,minimum height=0.5cm,inner sep=0pt,font=\tiny}]
+\foreach \l [count=\k from 0] in {$x^0$,$x^1$,$x^2$,$x^3$,$x^4$,$x^5$,$x^6$,$x^7$} \node[b,fill=blue!10] at (\k*0.7,0) {\l};
+\node[font=\scriptsize] at (5.6,0) {\ldots};
+\foreach \l [count=\k from 0] in {$x^{120}$,$x^{121}$,$x^{122}$,$x^{123}$,$x^{124}$,$x^{125}$,$x^{126}$,$x^{127}$} \node[b,fill=blue!10] at (6.5+\k*0.7,0) {\l};
+\draw[decorate,decoration={brace,amplitude=4pt},thick] (-0.35,0.3) -- (5.25,0.3) node[midway,above=4pt,font=\scriptsize]{byte 0};
+\draw[decorate,decoration={brace,amplitude=4pt},thick] (6.15,0.3) -- (11.75,0.3) node[midway,above=4pt,font=\scriptsize]{byte 15};
+\foreach \k in {0,1,2,7} \node[b,fill=red!20] at (\k*0.7,-0.9) {1};
+\foreach \k in {3,4,5,6} \node[b] at (\k*0.7,-0.9) {0};
+\node[font=\scriptsize,anchor=west] at (5.6,-0.9) {$R$: byte 0 = \texttt{1110 0001} = \texttt{e1}, the rest zero};
+\node[font=\scriptsize,anchor=west] at (-0.35,-1.6) {Multiply by $x$: shift every bit one place to the right; if the $x^{127}$ bit falls off, \texttt{XOR} $R$ in.};
+\end{tikzpicture}
+\end{figure}
+
+The \texttt{multiply} method of Listing~\ref{lst:ch5-gcm-hand} is a direct transcription. It walks through the bits of $X$ from the left. For each 1 bit it adds the current $V$ to the result; after each bit it multiplies $V$ by $x$, that is, shifts it right and \gls{xor}s \texttt{e1} into the first byte if a bit fell off. 128 rounds give $X \cdot Y$. Real implementations use tables or the carry-less multiplication instructions of modern processors, such as PCLMULQDQ on x86, which is why \gls{gcm} is so fast in hardware.
+
+POLYVAL, used by \gls{gcm}-\gls{siv}, is the same field with the opposite bit order, which suits little-endian processors better.
+
+\subsubsection{GHASH Is a Polynomial in $H$}
+
+GHASH computes $Y \leftarrow (Y \oplus X_i) \cdot H$ for each block $X_i$. Written out for three blocks, starting from $Y = 0$:
+\[
+Y = ((X_1 H \oplus X_2) H \oplus X_3) H = X_1 H^3 \oplus X_2 H^2 \oplus X_3 H.
+\]
+This is Horner's rule for evaluating a polynomial whose coefficients are the blocks, at the point $H$ (Figure~\ref{fig:ch5-gf-horner}). In general, for blocks $X_1 \ldots X_m$ (the \gls{aad}, the ciphertext and the length block),
+\[
+T = E_K(J_0) \oplus \sum_{i=1}^{m} X_i \, H^{m+1-i}.
+\]
+
+\begin{figure}[H]
+\caption{GHASH as Horner's rule}
+\label{fig:ch5-gf-horner}
+\centering
+\begin{tikzpicture}[node distance=0.55cm]
+\node[dgray,minimum width=1.0cm] (x1) {$X_1$};
+\node[dmul,right=of x1] (m1) {};
+\node[dxor,right=of m1] (a2) {};
+\node[dgray,minimum width=1.0cm,above=0.4cm of a2] (x2) {$X_2$};
+\node[dmul,right=of a2] (m2) {};
+\node[dxor,right=of m2] (a3) {};
+\node[dgray,minimum width=1.0cm,above=0.4cm of a3] (x3) {$X_3$};
+\node[dmul,right=of a3] (m3) {};
+\node[dout,right=of m3,minimum width=3.2cm,font=\scriptsize] (y) {$X_1H^3 \oplus X_2H^2 \oplus X_3H$};
+\draw[arr] (x1) -- (m1); \draw[arr] (m1) -- (a2); \draw[arr] (x2) -- (a2);
+\draw[arr] (a2) -- (m2); \draw[arr] (m2) -- (a3); \draw[arr] (x3) -- (a3); \draw[arr] (a3) -- (m3); \draw[arr] (m3) -- (y);
+\foreach \m in {m1,m2,m3} \node[font=\scriptsize,below=0.08cm of \m] {$H$};
+\end{tikzpicture}
+\end{figure}
+
+\subsubsection{The Forbidden Attack}
+\label{sec:ch5-gf-forbidden}
+
+A repeated nonce does more than repeat the key stream. It lets an attacker recover the hash key $H$ from public data, and with $H$ they can alter messages and fix the tag. The attack was described by Antoine Joux in 2006, in comments sent to \gls{nist} while \gls{gcm} was being standardised, and is known as the \emph{forbidden attack}: a nonce reuse that the standard forbids.
+
+\paragraph{What the attacker has.} Two messages were encrypted with the same key and the same nonce. The attacker sees, as anyone on the network would, the nonce, the \gls{aad}, both ciphertexts and both tags. The key is unknown, and so are $H$ and the mask $E_K(J_0)$. The aim is to find $H$.
+
+\paragraph{1. Cancel the mask.} Each tag is the GHASH value masked with $E_K(J_0)$. Because the nonce is the same, so is $J_0$ and so is the mask. \gls{xor}ing the two tags removes it (Section~\ref{sec:ch5-gf}):
+\[
+T = S \oplus E_K(J_0), \quad T' = S' \oplus E_K(J_0) \quad\Rightarrow\quad T \oplus T' = S \oplus S'.
+\]
+Now the left side is known, and the right side is the difference of two GHASH values, which depends only on $H$ and on blocks the attacker can see. Writing the blocks of the first message as $X_1 \ldots X_m$ (\gls{aad}, ciphertext, length block) and those of the second as $X'_1 \ldots X'_m$:
+\[
+T \oplus T' = \sum_{i=1}^{m} (X_i \oplus X'_i)\, H^{m+1-i}.
+\]
+Blocks that are equal in both messages, such as an identical \gls{aad}, drop out. In a block-by-block comparison, only the differences matter.
+
+\paragraph{2. Solve for $H$.} Move everything to one side:
+\[
+p(H) = (X_1 \oplus X'_1) H^{m} \oplus \ldots \oplus (X_m \oplus X'_m) H \oplus (T \oplus T') = 0.
+\]
+All coefficients are known, so $H$ is a root of a polynomial of degree at most $m$ over GF($2^{128}$). A polynomial of degree $m$ has at most $m$ roots there, and the roots of such a polynomial can be found efficiently: first keep only the factors that have roots in the field (a greatest common divisor with $x^{2^{128}} - x$), then split them into linear factors with a randomised method (Cantor--Zassenhaus). The result is a short list of candidates for $H$. A third message with the same nonce, or one test forgery, removes the wrong ones.
+
+The simplest case needs no factoring at all. Take two messages of one block each, without \gls{aad}, so that the chain is $Y = (C \cdot H \oplus L) \cdot H$ and the length blocks $L$ are equal. The $L$ terms cancel, and
+\[
+T \oplus T' = (C \oplus C')\, H^2 \quad\Rightarrow\quad H^2 = (T \oplus T') \cdot (C \oplus C')^{-1}.
+\]
+Two operations remain. Division is multiplication with the inverse, and in GF($2^{128}$) the inverse of $y$ is $y^{2^{128}-2}$, which equals the product of $y^{2^i}$ for $i = 1 \ldots 127$. Taking a square root is easy too: squaring is one-to-one in this field, so every value has exactly one square root, and it is found by squaring 127 times, because $y^{2^{128}} = y$.
+
+\paragraph{3. Use $H$.} With $H$ the attacker can do two things.
+\begin{itemize}
+    \item \textbf{Alter any captured message}, with this nonce or any other. Changing the ciphertext by $\Delta$ (and the \gls{ctr} layer turns that into the same change in the plaintext, as in Figure~\ref{fig:ch5-bitflip}) changes GHASH by a difference the attacker can compute with $H$. The mask $E_K(J_0)$ is the same in the old and the new tag, so it cancels, and the new tag is $T' = T \oplus \text{GHASH}_H(X') \oplus \text{GHASH}_H(X)$.
+    \item \textbf{Create new messages with the repeated nonce.} From any captured message, $E_K(J_0) = T \oplus \text{GHASH}_H(X)$ is now known. With it the attacker computes a valid tag for any text and \gls{aad} under that nonce, whatever the content.
+\end{itemize}
+Both stop the receiver from noticing anything: the tag is correct.
+
+\paragraph{The attack in Java.} Listing~\ref{lst:ch5-forbidden} carries out the one-block case with the \texttt{multiply} method of Listing~\ref{lst:ch5-gcm-hand}. Two payment orders are encrypted with the same key and nonce, as in the repeated-nonce demo of Section~\ref{sec:ch5-gcm-rules}. The attacker's part uses only the two ciphertexts and the two tags. It computes $H^2$, squares 127 times to get $H$, and then changes the first digit of the amount from 1 to 9. The change in the tag is $\Delta \cdot H^2$ (the difference of the ciphertext times $H^2$, because the block is multiplied by $H$ twice in the chain). The program prints the real $H = E_K(0^{128})$ only to compare: it is taken from the key, which the attacker does not have. Finally, the forged ciphertext and tag go to the normal \gls{jdk} \gls{gcm} decryption.
+
+\captionof{listing}{Recovering H and forging a tag after a nonce reuse}
+\label{lst:ch5-forbidden}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** The forbidden attack on a repeated GCM nonce, in its simplest form: two one-block messages. */
+public class ForbiddenAttack {
+    public static void main(String[] args) throws Exception {
+        byte[] p1 = "pay 100 EUR to A".getBytes(StandardCharsets.US_ASCII);
+        byte[] p2 = "pay 250 EUR to B".getBytes(StandardCharsets.US_ASCII);
+        byte[] s1 = seal(p1);                                  // the same key and nonce, twice
+        byte[] s2 = seal(p2);
+        byte[] c1 = Arrays.copyOf(s1, 16), t1 = Arrays.copyOfRange(s1, 16, 32);
+        byte[] c2 = Arrays.copyOf(s2, 16), t2 = Arrays.copyOfRange(s2, 16, 32);
+
+        // T1 xor T2 = (C1 xor C2) * H^2, because the mask and the length block cancel
+        byte[] h2 = GcmByHand.multiply(xor(t1, t2), inverse(xor(c1, c2)));
+        byte[] h = h2;
+        for (int i = 0; i < 127; i++) {
+            h = GcmByHand.multiply(h, h);                      // square root: square 127 times
+        }
+        Demo.print("recovered H", h);
+
+        Cipher aes = Cipher.getInstance("AES/ECB/NoPadding");
+        aes.init(Cipher.ENCRYPT_MODE, Demo.KEY);
+        Demo.print("real H", aes.doFinal(new byte[16]));      // only to compare: the attacker lacks the key
+
+        // Forge: turn the '1' of message 1 into '9'. The tag changes by delta * H^2.
+        byte[] delta = new byte[16];
+        delta[4] = '1' ^ '9';
+        byte[] forged = new byte[32];
+        System.arraycopy(xor(c1, delta), 0, forged, 0, 16);
+        System.arraycopy(xor(t1, GcmByHand.multiply(delta, h2)), 0, forged, 16, 16);
+
+        Cipher gcm = Cipher.getInstance("AES/GCM/NoPadding");
+        gcm.init(Cipher.DECRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+        System.out.println("forged message accepted: "
+                + new String(gcm.doFinal(forged), StandardCharsets.US_ASCII));
+    }
+
+    /** Inverse in GF(2^128): x^(2^128 - 2) is the product of x^(2^i) for i = 1 .. 127. */
+    static byte[] inverse(byte[] x) {
+        byte[] result = new byte[16];
+        result[0] = (byte) 0x80;                                // the element 1 in GCM bit order
+        byte[] power = x;
+        for (int i = 1; i < 128; i++) {
+            power = GcmByHand.multiply(power, power);
+            result = GcmByHand.multiply(result, power);
+        }
+        return result;
+    }
+
+    static byte[] xor(byte[] a, byte[] b) {
+        byte[] out = new byte[16];
+        for (int i = 0; i < 16; i++) {
+            out[i] = (byte) (a[i] ^ b[i]);
+        }
+        return out;
+    }
+
+    static byte[] seal(byte[] text) throws Exception {
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.ENCRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+        return c.doFinal(text);
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-forbidden}}
+\label{lst:ch5-forbidden-output}
+\begin{minted}[linenos=false]{text}
+recovered H : c6a13b37878f5b826f4f8162a1c8d879
+real H      : c6a13b37878f5b826f4f8162a1c8d879
+forged message accepted: pay 900 EUR to A
+\end{minted}
+\end{listing}
+
+The recovered value equals $E_K(0^{128})$, and the \gls{jdk} accepts the changed order: the receiver sees ``pay 900 EUR to A'', with a tag that checks out. All it took was two messages and some multiplications, without a key.
+
+\paragraph{How to stay safe.}
+\begin{itemize}
+    \item Never reuse a nonce under a key. Use a counter that survives restarts, or a random 96-bit nonce and a limit of $2^{32}$ messages per key.
+    \item If a repeat is possible, for example with several writers or after restoring a backup, use \gls{gcm}-\gls{siv} (Section~\ref{sec:ch5-other}), where a repeat reveals only that two messages were equal.
+    \item If a repeat has happened, treat the key as compromised and replace it: $H$ may be known.
+\end{itemize}
+
+
+\subsection{ChaCha20-Poly1305}
+\label{sec:ch5-chachapoly}
+
+ChaCha20-Poly1305, defined in \gls{rfc}~8439, is the second \gls{aead} algorithm in common use. It pairs the ChaCha20 stream cipher of Section~\ref{sec:ciphers} (Figure~\ref{fig:ch2-chacha-detail}) with the Poly1305 authenticator. It uses only additions, rotations and \gls{xor}s on 32-bit words, so it is fast and runs in constant time on processors without \gls{aes} instructions, such as many phones and small devices. \gls{tls}~1.3, SSH and WireGuard all offer it.
+
+\subsubsection{How the Two Parts Fit}
+
+The key is 256 bits and the nonce 96 bits. Figure~\ref{fig:ch5-chachapoly} shows how they are used.
+
+\begin{enumerate}
+    \item \textbf{One-time \gls{mac} key.} Run the ChaCha20 block function once with block counter 0. Its first 32 bytes are the Poly1305 key for this message: 16 bytes $r$ and 16 bytes $s$. The rest of that block is thrown away.
+    \item \textbf{Encrypt.} ChaCha20 with block counter 1, 2, \ldots{} gives the key stream, which is \gls{xor}ed with the plaintext.
+    \item \textbf{Authenticate.} Poly1305 runs over the \gls{aad}, zero bytes up to a multiple of 16, the ciphertext, zero bytes up to a multiple of 16, and finally the two lengths in bytes as 64-bit little-endian numbers (Figure~\ref{fig:ch5-poly-input}). The result is the 16-byte tag.
+\end{enumerate}
+
+\begin{figure}[H]
+\caption{ChaCha20-Poly1305: block 0 makes the MAC key, blocks 1 onwards encrypt}
+\label{fig:ch5-chachapoly}
+\centering
+\begin{tikzpicture}[blk/.style={dfn,minimum width=2.3cm,font=\scriptsize}]
+\node[dkey,minimum width=5.5cm] (k) at (3.75,2.2) {key (32 bytes), nonce (12 bytes)};
+\node[blk] (b0) at (0,0.8) {ChaCha20\\counter 0};
+\node[blk] (b1) at (4,0.8) {ChaCha20\\counter 1};
+\node[blk] (b2) at (7.5,0.8) {ChaCha20\\counter 2};
+\foreach \b in {b0,b1,b2} \draw[arr] (k.south) -- (\b.north);
+\node[dkey,minimum width=2.3cm,font=\scriptsize] (pk) at (0,-0.6) {first 32 bytes:\\$r$ (16) $\|$ $s$ (16)};
+\draw[arr] (b0) -- (pk);
+\node[dxor] (x1) at (4,-0.6) {}; \node[dxor] (x2) at (7.5,-0.6) {};
+\draw[arr] (b1) -- (x1); \draw[arr] (b2) -- (x2);
+\node[ddata,minimum width=1.5cm] (p1) at (2.6,-0.6) {$P_1$};
+\node[ddata,minimum width=1.5cm] (p2) at (6.1,-0.6) {$P_2$};
+\draw[arr] (p1) -- (x1); \draw[arr] (p2) -- (x2);
+\node[dout,minimum width=1.5cm] (c1) at (4,-1.8) {$C_1$};
+\node[dout,minimum width=1.5cm] (c2) at (7.5,-1.8) {$C_2$};
+\draw[arr] (x1) -- (c1); \draw[arr] (x2) -- (c2);
+\node[dfn,minimum width=9.5cm] (poly) at (3.75,-3.3) {Poly1305 over AAD, pad, ciphertext, pad, lengths};
+\draw[arr] (pk) -- (pk|-poly.north); \draw[arr] (c1) -- (c1|-poly.north); \draw[arr] (c2) -- (c2|-poly.north);
+\node[dgray,minimum width=1.3cm] (a) at (1.8,-2.2) {AAD};
+\draw[arr] (a) -- (a|-poly.north);
+\node[dout] (t) at (3.75,-4.6) {tag (16 bytes)};
+\draw[arr] (poly) -- (t);
+\end{tikzpicture}
+\end{figure}
+
+\begin{figure}[H]
+\caption{The data Poly1305 authenticates, for 6 bytes of AAD and 12 bytes of ciphertext}
+\label{fig:ch5-poly-input}
+\centering
+\begin{tikzpicture}[x=0.28cm]
+\node[cell,fill=gray!20,minimum width=6*0.28cm,anchor=west] (a) at (0,0) {AAD};
+\node[cell,fill=white,minimum width=10*0.28cm,anchor=west] (pa) at (a.east) {zeros (10)};
+\node[cell,fill=orange!20,minimum width=12*0.28cm,anchor=west] (c) at (pa.east) {ciphertext (12)};
+\node[cell,fill=white,minimum width=4*0.28cm,anchor=west] (pc) at (c.east) {0 (4)};
+\node[cell,fill=yellow!30,minimum width=8*0.28cm,anchor=west] (la) at (pc.east) {6 (8 bytes)};
+\node[cell,fill=yellow!30,minimum width=8*0.28cm,anchor=west] (lc) at (la.east) {12 (8 bytes)};
+\draw[decorate,decoration={brace,amplitude=4pt},thick] (a.north west) -- (pa.north east) node[midway,above=4pt,font=\scriptsize]{block 1};
+\draw[decorate,decoration={brace,amplitude=4pt},thick] (c.north west) -- (pc.north east) node[midway,above=4pt,font=\scriptsize]{block 2};
+\draw[decorate,decoration={brace,amplitude=4pt},thick] (la.north west) -- (lc.north east) node[midway,above=4pt,font=\scriptsize]{block 3: lengths, little-endian};
+\end{tikzpicture}
+\end{figure}
+
+\subsubsection{How Poly1305 Works}
+
+Poly1305 is, like GHASH, a polynomial evaluated at a secret point, but in a different kind of arithmetic: ordinary integers modulo the prime $p = 2^{130} - 5$, which gives the algorithm its name.
+
+\begin{enumerate}
+    \item \textbf{Clamp $r$.} Clear 22 fixed bits of $r$: the top 4 bits of bytes 3, 7, 11 and 15, and the bottom 2 bits of bytes 4, 8 and 12. This keeps intermediate values small enough for fast 64-bit implementations, at a negligible cost in security.
+    \item \textbf{Read the message in 16-byte blocks.} Each block is read as a little-endian number, with an extra byte \texttt{01} placed above its last byte. A full block becomes a 129-bit number. The extra 1 makes trailing zero bytes count, so that \texttt{ab} and \texttt{ab00} give different tags.
+    \item \textbf{Accumulate.} Starting from 0, for each block $n$: $acc \leftarrow (acc + n) \cdot r \bmod p$.
+    \item \textbf{Finish.} $tag = (acc + s) \bmod 2^{128}$: add $s$ and keep the low 16 bytes.
+\end{enumerate}
+
+The next three figures show the steps. Figure~\ref{fig:ch5-poly-key} splits the key and clamps $r$: the mask is applied byte by byte with a bitwise \texttt{AND}, and the red bytes are the ones that lose bits (\texttt{0f} clears the top four bits of a byte, \texttt{fc} the bottom two).
+
+\begin{figure}[H]
+\caption{The Poly1305 key: $r$ is clamped with a mask, $s$ is kept as it is}
+\label{fig:ch5-poly-key}
+\centering
+\begin{tikzpicture}[by/.style={cell,minimum width=0.68cm,minimum height=0.55cm,inner sep=0pt,font=\scriptsize\ttfamily}]
+\node[dkey,minimum width=5.4cm,anchor=west] (kr) at (0,3.2) {$r$: key bytes 0--15};
+\node[dgray,fill=green!15,minimum width=5.4cm,anchor=west] (ks) at (5.5,3.2) {$s$: key bytes 16--31, kept as it is};
+\foreach \k in {0,...,15} \node[font=\tiny] at (\k*0.68+0.34,1.55) {\k};
+\foreach \k/\m/\c in {0/ff/white,1/ff/white,2/ff/white,3/0f/red!20,4/fc/red!20,5/ff/white,6/ff/white,7/0f/red!20,8/fc/red!20,9/ff/white,10/ff/white,11/0f/red!20,12/fc/red!20,13/ff/white,14/ff/white,15/0f/red!20} \node[by,fill=\c] at (\k*0.68+0.34,1.1) {\m};
+\node[font=\scriptsize,anchor=east] at (-0.1,1.1) {mask (AND)};
+\node[font=\scriptsize,anchor=east] at (-0.1,1.55) {byte};
+\draw[arr] (kr.south) -- ++(0,-0.5) node[midway,right,font=\scriptsize]{clamp};
+\node[dout,minimum width=10.88cm,anchor=west,fill=yellow!30] (rc) at (0,0.2) {clamped $r$ (128 bits, 22 of them cleared), read as a little-endian number};
+\draw[arr] (0.34+5.4*0.68-0.34,0.82) -- (5.4*0.68,0.52);
+\end{tikzpicture}
+\end{figure}
+
+Figure~\ref{fig:ch5-poly-block} shows how a message block becomes a number. The bytes are read with the first byte as the \emph{least} significant (little-endian), and a byte with the value 1 is added above the last byte of the block. A full block therefore has its extra bit at position 128, and a short last block, such as 5 bytes, at position 40.
+
+\begin{figure}[H]
+\caption{A message block becomes a number: the bytes, then a 1 above the last one}
+\label{fig:ch5-poly-block}
+\centering
+\begin{tikzpicture}[x=1cm]
+\node[cell,fill=green!15,minimum width=8.0cm,anchor=west] (b1) at (0,0) {16 message bytes (byte 0 is the least significant)};
+\node[cell,fill=yellow!40,minimum width=1.0cm,anchor=west] (o1) at (b1.east) {\texttt{01}};
+\draw[decorate,decoration={brace,amplitude=4pt},thick] (b1.north west) -- (o1.north east) node[midway,above=4pt,font=\scriptsize]{$n = \text{bytes} + 2^{128}$ (a 129-bit number)};
+\node[cell,fill=green!15,minimum width=3.2cm,anchor=west] (b2) at (0,-1.6) {5 message bytes};
+\node[cell,fill=yellow!40,minimum width=1.0cm,anchor=west] (o2) at (b2.east) {\texttt{01}};
+\draw[decorate,decoration={brace,amplitude=4pt},thick] (b2.north west) -- (o2.north east) node[midway,above=4pt,font=\scriptsize]{$n = \text{bytes} + 2^{40}$};
+\node[font=\scriptsize,anchor=west] at (4.5,-1.6) {last, shorter block};
+\end{tikzpicture}
+\end{figure}
+
+Figure~\ref{fig:ch5-poly-chain} shows the loop and the end. The accumulator starts at 0. Each block is added, the sum is multiplied by $r$, and only the remainder modulo $p$ is kept, so the accumulator never exceeds 130 bits. After the last block, $s$ is added, and only the low 128 bits are kept: that is the tag.
+
+\begin{figure}[H]
+\caption{Poly1305: add a block, multiply by $r$ modulo $p$, repeat, then add $s$}
+\label{fig:ch5-poly-chain}
+\centering
+\begin{tikzpicture}[node distance=0.35cm,sb/.style={dbox,minimum width=1.3cm,font=\scriptsize},mb/.style={dbox,fill=blue!15,thick,minimum width=1.8cm,font=\scriptsize}]
+\node[ddata,minimum width=0.7cm,font=\scriptsize] (a0) {0};
+\node[sb,right=of a0] (p1) {$+$ block 1};
+\node[mb,right=of p1] (m1) {$\times\, r \bmod p$};
+\node[sb,right=of m1] (p2) {$+$ block 2};
+\node[mb,right=of p2] (m2) {$\times\, r \bmod p$};
+\node[right=of m2,font=\small] (d) {$\ldots$};
+\node[mb,right=of d,fill=yellow!30,minimum width=2.4cm] (f) {$+\,s \bmod 2^{128}$};
+\node[dout,right=of f,minimum width=1.0cm,font=\scriptsize] (t) {tag};
+\draw[arr] (a0) -- (p1); \draw[arr] (p1) -- (m1); \draw[arr] (m1) -- (p2); \draw[arr] (p2) -- (m2); \draw[arr] (m2) -- (d); \draw[arr] (d) -- (f); \draw[arr] (f) -- (t);
+\node[dkey,minimum width=0.8cm,font=\scriptsize,above=0.6cm of m1] (r1) {$r$};
+\node[dkey,minimum width=0.8cm,font=\scriptsize,above=0.6cm of m2] (r2) {$r$};
+\node[dkey,minimum width=0.8cm,font=\scriptsize,above=0.6cm of f] (s) {$s$};
+\draw[arr] (r1) -- (m1); \draw[arr] (r2) -- (m2); \draw[arr] (s) -- (f);
+\node[font=\scriptsize,below=0.5cm of d] {one round for every 16-byte block};
+\end{tikzpicture}
+\end{figure}
+
+Adding $s$ at the end masks the result, just as $E_K(J_0)$ masks GHASH. The pair $(r, s)$ must be used for one message only: two tags with the same pair let an attacker solve for $r$ and forge messages. In ChaCha20-Poly1305 the pair comes from the nonce, so that requirement is the same as ``never repeat a nonce''. There is one difference from \gls{gcm}: because a new $r$ is made for every nonce, a repeated nonce exposes only the messages with that nonce, while in \gls{gcm} the leaked $H$ is valid for the whole key. The key stream still repeats, so a repeated nonce is a serious failure in both.
+
+Listing~\ref{lst:ch5-poly-hand} writes Poly1305 out with \texttt{BigInteger}, using the example of \gls{rfc}~8439, section~2.5.2, and compares the result with the \texttt{Poly1305} class of the Bouncy Castle lightweight \gls{api}.
+
+\captionof{listing}{Poly1305 written out with BigInteger}
+\label{lst:ch5-poly-hand}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import org.bouncycastle.crypto.macs.Poly1305;
+import org.bouncycastle.crypto.params.KeyParameter;
+
+/** Poly1305 written out with BigInteger (educational only), checked against RFC 8439 and Bouncy Castle. */
+public class Poly1305ByHand {
+    static final BigInteger P = BigInteger.ONE.shiftLeft(130).subtract(BigInteger.valueOf(5));   // 2^130 - 5
+
+    public static void main(String[] args) {
+        // The example of RFC 8439, section 2.5.2
+        byte[] key = Demo.HEX.parseHex(
+                "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b");
+        byte[] msg = "Cryptographic Forum Research Group".getBytes(StandardCharsets.US_ASCII);
+
+        byte[] mine = poly1305(key, msg);
+        Poly1305 bc = new Poly1305();
+        bc.init(new KeyParameter(key));
+        bc.update(msg, 0, msg.length);
+        byte[] theirs = new byte[16];
+        bc.doFinal(theirs, 0);
+
+        Demo.print("r clamped", toBytes(clampedR(key), 16));
+        Demo.print("tag", mine);
+        System.out.println("same as Bouncy Castle: " + Arrays.equals(mine, theirs));
+    }
+
+    static byte[] poly1305(byte[] key, byte[] msg) {
+        BigInteger r = clampedR(key);
+        BigInteger s = fromBytes(Arrays.copyOfRange(key, 16, 32));
+        BigInteger acc = BigInteger.ZERO;
+        for (int i = 0; i < msg.length; i += 16) {
+            byte[] block = Arrays.copyOfRange(msg, i, Math.min(i + 16, msg.length));
+            byte[] withOne = Arrays.copyOf(block, block.length + 1);
+            withOne[block.length] = 1;                                // add a 1 byte above the block
+            acc = acc.add(fromBytes(withOne)).multiply(r).mod(P);    // acc = (acc + n) * r mod p
+        }
+        return toBytes(acc.add(s), 16);                               // tag = (acc + s) mod 2^128
+    }
+
+    /** r is the first 16 bytes of the key with 22 bits cleared ("clamped"). */
+    static BigInteger clampedR(byte[] key) {
+        byte[] r = Arrays.copyOf(key, 16);
+        r[3] &= 15; r[7] &= 15; r[11] &= 15; r[15] &= 15;
+        r[4] &= (byte) 252; r[8] &= (byte) 252; r[12] &= (byte) 252;
+        return fromBytes(r);
+    }
+
+    static BigInteger fromBytes(byte[] littleEndian) {
+        byte[] big = new byte[littleEndian.length];
+        for (int i = 0; i < big.length; i++) {
+            big[i] = littleEndian[littleEndian.length - 1 - i];
+        }
+        return new BigInteger(1, big);
+    }
+
+    static byte[] toBytes(BigInteger value, int length) {
+        byte[] out = new byte[length];
+        for (int i = 0; i < length; i++) {
+            out[i] = value.shiftRight(8 * i).byteValue();             // lowest byte first
+        }
+        return out;
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-poly-hand}}
+\label{lst:ch5-poly-hand-output}
+\begin{minted}[linenos=false]{text}
+r clamped   : 85d6be0854556d037c44520e40d50608
+tag         : a8061dc1305136c6c22b8baf0c0127a9
+same as Bouncy Castle: true
+\end{minted}
+\end{listing}
+
+The clamped $r$ (\texttt{85d6be08\ldots}) and the tag (\texttt{a8061dc1\ldots}) are the values printed in the \gls{rfc}.
+
+\subsubsection{ChaCha20-Poly1305 in Java}
+
+The \gls{jdk} provides the cipher as \texttt{ChaCha20-Poly1305}. The nonce is passed in an \texttt{IvParameterSpec} of 12 bytes; the tag is always 16 bytes. Listing~\ref{lst:ch5-chachapoly} encrypts and decrypts with \gls{aad}, tries to encrypt again with the same key and nonce, and finally uses XChaCha20-Poly1305 from Bouncy Castle.
+
+\captionof{listing}{ChaCha20-Poly1305 and XChaCha20-Poly1305}
+\label{lst:ch5-chachapoly}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.nio.charset.StandardCharsets;
+import java.security.InvalidKeyException;
+import java.security.SecureRandom;
+import java.security.Security;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.IvParameterSpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** ChaCha20-Poly1305 in the JDK, and XChaCha20-Poly1305 with a random 24-byte nonce in Bouncy Castle. */
+public class ChaChaPolyExample {
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        SecretKey key = KeyGenerator.getInstance("ChaCha20").generateKey();     // 256 bits
+        byte[] aad = "header".getBytes(StandardCharsets.US_ASCII);
+        byte[] text = "meet at noon".getBytes(StandardCharsets.US_ASCII);
+
+        Cipher cipher = Cipher.getInstance("ChaCha20-Poly1305");
+        cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(Demo.NONCE)); // 12 bytes
+        cipher.updateAAD(aad);
+        byte[] sealed = cipher.doFinal(text);
+        System.out.println("ChaCha20-Poly1305: " + text.length + " bytes -> " + sealed.length + " bytes");
+
+        cipher.init(Cipher.DECRYPT_MODE, key, new IvParameterSpec(Demo.NONCE));
+        cipher.updateAAD(aad);
+        System.out.println("decrypted: " + new String(cipher.doFinal(sealed), StandardCharsets.US_ASCII));
+
+        try {                                                                   // the JDK remembers the last pair
+            cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(Demo.NONCE));
+            System.out.println("same key and nonce again: allowed");
+        } catch (InvalidKeyException e) {
+            System.out.println("same key and nonce again: " + e.getMessage());
+        }
+
+        byte[] nonce24 = new byte[24];                                          // random nonce is safe here
+        new SecureRandom().nextBytes(nonce24);
+        Cipher x = Cipher.getInstance("XChaCha20-Poly1305", "BC");
+        x.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(nonce24));
+        x.updateAAD(aad);
+        System.out.println("XChaCha20-Poly1305 with a 24-byte nonce: " + x.doFinal(text).length + " bytes");
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-chachapoly}}
+\label{lst:ch5-chachapoly-output}
+\begin{minted}[linenos=false]{text}
+ChaCha20-Poly1305: 12 bytes -> 28 bytes
+decrypted: meet at noon
+same key and nonce again: Matching key and nonce from previous initialization
+XChaCha20-Poly1305 with a 24-byte nonce: 28 bytes
+\end{minted}
+\end{listing}
+
+As with \gls{gcm}, the output is 16 bytes longer than the input, and the \gls{jdk} refuses to encrypt twice with the key and nonce it used last. It throws \texttt{InvalidKeyException} at \texttt{init()} already. Again, this protects only against a mistake inside one \texttt{Cipher} object.
+
+\subsubsection{XChaCha20-Poly1305}
+
+A 96-bit random nonce is too short to pick at random for very many messages: as with \gls{gcm}, the risk of a repeat becomes noticeable after about $2^{32}$ messages. XChaCha20-Poly1305 extends the nonce to 192 bits. It first derives a subkey from the key and the first 16 bytes of the nonce with a function called HChaCha20, and then runs ordinary ChaCha20-Poly1305 with that subkey and the last 8 bytes of the nonce. With 192 bits, random nonces can be used without counting messages. It is described in an \gls{ietf} draft, not an \gls{rfc}, but is widely implemented (libsodium, Bouncy Castle). It is not in the \gls{jdk}.
+
+\subsubsection{Contrast: Poly1305 in a Prime Field}
+
+Poly1305 has the same shape as GHASH (Section~\ref{sec:ch5-gf}): a polynomial in a secret value $r$ masked by a value $s$, but it computes in the integers modulo the prime $2^{130} - 5$. Table~\ref{tab:ch5-gf-compare} sets the two side by side.
+
+\begin{table}[H]
+\caption{GHASH and Poly1305 compared}
+\label{tab:ch5-gf-compare}
+\centering
+\begin{tabular}{p{2.8cm}p{5.3cm}p{5.3cm}}
+\hline
+\textbf{Property} & \textbf{GHASH (\gls{gcm})} & \textbf{Poly1305} \\ \hline\hline
+Field & GF($2^{128}$), polynomials modulo $x^{128} + x^7 + x^2 + x + 1$ & Integers modulo the prime $2^{130} - 5$ \\ \hline
+Addition & \gls{xor}, no carries & Ordinary addition with carries \\ \hline
+Secret point & $H = E_K(0)$, the same for all messages under a key & $r$, new for every nonce \\ \hline
+Mask & $E_K(J_0)$, \gls{xor}ed & $s$, added modulo $2^{128}$ \\ \hline
+Fast with & Carry-less multiply instructions & 64-bit integer multiplication \\ \hline
+Nonce reused & $H$ found: any captured message under the key can be altered & $r$ and $s$ found: forgeries for that nonce \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{Other Authenticated Modes}
+\label{sec:ch5-other}
+
+\gls{gcm} and ChaCha20-Poly1305 cover most needs. The other modes exist because they make different trade-offs, and some of them are mandatory in particular protocols. All four are in Bouncy Castle, and none is in the \gls{jdk}.
+
+\subsubsection{CCM: Counter with CBC-MAC}
+
+\gls{ccm} (\gls{nist} SP~800-38C, \gls{rfc}~3610) combines \gls{ctr} encryption with a \gls{cbcmac}, using one key for both (Figure~\ref{fig:ch5-ccm}).
+
+\paragraph{What CBC-MAC is.} A \gls{cbcmac} turns a block cipher into a \gls{mac}. The message is encrypted in \gls{cbc} mode with an \gls{iv} of zeros, all the ciphertext blocks are thrown away, and the \emph{last} block is the tag (Figure~\ref{fig:ch5-cbcmac}). Because every block is mixed into the chain, changing any bit of the message changes the last block completely.
+
+\begin{figure}[H]
+\caption{CBC-MAC: chain the blocks through the cipher and keep only the last output}
+\label{fig:ch5-cbcmac}
+\centering
+\begin{tikzpicture}[ek/.style={dfn,minimum width=1.0cm,minimum height=0.6cm},bb/.style={dgray,minimum width=1.2cm,minimum height=0.6cm,font=\scriptsize}]
+\node[bb,fill=green!15] (p1) at (0,2) {$P_1$};
+\node[bb,fill=green!15] (p2) at (2.6,2) {$P_2$};
+\node[bb,fill=green!15] (p3) at (5.2,2) {$P_3$};
+\node[ek] (e1) at (0,0.6) {$E_K$};
+\node[dxor] (x2) at (2.6,0.6) {}; \node[ek] (e2) at (3.7,0.6) {$E_K$};
+\node[dxor] (x3) at (5.2,0.6) {}; \node[ek] (e3) at (6.3,0.6) {$E_K$};
+\node[dout,minimum width=1.2cm,minimum height=0.6cm] (t) at (8.2,0.6) {tag};
+\draw[arr] (p1) -- (e1); \draw[arr] (p2) -- (x2); \draw[arr] (p3) -- (x3);
+\draw[arr] (e1) -- (x2); \draw[arr] (x2) -- (e2); \draw[arr] (e2) -- (x3); \draw[arr] (x3) -- (e3); \draw[arr] (e3) -- (t);
+\node[font=\scriptsize] at (0,-0.35) {IV $=0$};
+\node[font=\scriptsize,gray,anchor=west] at (2.0,-0.35) {intermediate outputs are not published};
+\end{tikzpicture}
+\end{figure}
+
+The catch is that plain \gls{cbcmac} is secure only when all messages have the \emph{same length}. With variable lengths it can be forged: if the tag of $m$ is $t$, and the tag of another message $m'$ is $t'$, then the message $m \,\|\, (m'_1 \oplus t) \,\|\, m'_2 \ldots$ also has the tag $t'$, because the first block of $m'$ is cancelled by $t$. Two fixes exist. \gls{ccm} puts the length of the message into the first block $B_0$, so the attacker cannot extend it. \gls{cmac} (\gls{nist} SP~800-38B) \gls{xor}s a key-derived subkey into the last block, which makes the last block special and stops the trick for any length.
+
+\paragraph{The three steps of CCM.}
+\begin{enumerate}
+    \item Build a first block $B_0$ from flags, the nonce and the length of the plaintext. The nonce is 7 to 13 bytes, and the rest of the block holds the length, so a shorter nonce allows longer messages.
+    \item Run \gls{cbcmac} over $B_0$, the \gls{aad} preceded by its length, and the plaintext, each padded with zeros to whole blocks. The result is $T$.
+    \item Encrypt in counter mode with counter blocks $A_1, A_2, \ldots$ made from the nonce. The tag is $T$ \gls{xor} $E_K(A_0)$, cut to the chosen length (4 to 16 bytes).
+\end{enumerate}
+
+\begin{figure}[H]
+\caption{CCM: pass 1 computes the CBC-MAC $T$, pass 2 encrypts in counter mode and hides $T$ in the tag}
+\label{fig:ch5-ccm}
+\centering
+\begin{tikzpicture}[ek/.style={dfn,minimum width=0.9cm,minimum height=0.6cm},bb/.style={dgray,minimum width=1.3cm,minimum height=0.6cm,font=\scriptsize},oo/.style={dout,minimum width=1.0cm,minimum height=0.6cm,font=\scriptsize}]
+% panel 1
+\draw[dashed,rounded corners,gray] (-1.0,0.2) rectangle (10.4,3.3);
+\node[font=\small\bfseries,anchor=west] at (-0.8,3.0) {Pass 1: CBC-MAC gives the value $T$};
+\node[bb,fill=yellow!30,align=center,minimum width=1.9cm,minimum height=0.8cm] (b0) at (0,2.0) {$B_0$\\ flags, nonce, length};
+\node[bb,fill=yellow!30] (b1) at (2.6,2.0) {AAD};
+\node[bb,fill=green!15] (b2) at (5.0,2.0) {$P_1$};
+\node[bb,fill=green!15] (b3) at (7.4,2.0) {$P_2$};
+\node[ek] (e0) at (0,0.8) {$E_K$};
+\node[dxor] (x1) at (2.6,0.8) {}; \node[ek] (e1) at (3.7,0.8) {$E_K$};
+\node[dxor] (x2) at (5.0,0.8) {}; \node[ek] (e2) at (6.1,0.8) {$E_K$};
+\node[dxor] (x3) at (7.4,0.8) {}; \node[ek] (e3) at (8.5,0.8) {$E_K$};
+\node[oo] (t) at (9.7,0.8) {$T$};
+\draw[arr] (b0) -- (e0); \draw[arr] (b1) -- (x1); \draw[arr] (b2) -- (x2); \draw[arr] (b3) -- (x3);
+\draw[arr] (e0) -- (x1); \draw[arr] (x1) -- (e1); \draw[arr] (e1) -- (x2); \draw[arr] (x2) -- (e2);
+\draw[arr] (e2) -- (x3); \draw[arr] (x3) -- (e3); \draw[arr] (e3) -- (t);
+% panel 2
+\draw[dashed,rounded corners,gray] (-1.0,-4.7) rectangle (11.6,-0.3);
+\node[font=\small\bfseries,anchor=west] at (-0.8,-0.65) {Pass 2: counter mode encrypts $P$ and hides $T$};
+\node[bb] (a1) at (5.0,-1.5) {$A_1$};
+\node[bb] (a2) at (7.4,-1.5) {$A_2$};
+\node[bb] (a0) at (9.7,-1.5) {$A_0$};
+\node[ek] (f1) at (5.0,-2.4) {$E_K$}; \node[ek] (f2) at (7.4,-2.4) {$E_K$}; \node[ek] (f0) at (9.7,-2.4) {$E_K$};
+\draw[arr] (a1) -- (f1); \draw[arr] (a2) -- (f2); \draw[arr] (a0) -- (f0);
+\node[dxor] (y1) at (5.0,-3.3) {}; \node[dxor] (y2) at (7.4,-3.3) {}; \node[dxor] (y0) at (9.7,-3.3) {};
+\node[bb,fill=green!15,minimum width=0.9cm] (q1) at (3.6,-3.3) {$P_1$};
+\node[bb,fill=green!15,minimum width=0.9cm] (q2) at (6.0,-3.3) {$P_2$};
+\draw[arr] (f1) -- (y1); \draw[arr] (f2) -- (y2); \draw[arr] (f0) -- (y0);
+\draw[arr] (q1) -- (y1); \draw[arr] (q2) -- (y2);
+\draw[arr] (t.east) -- ++(1.2,0) |- (y0.east);
+\node[oo] (c1) at (5.0,-4.2) {$C_1$}; \node[oo] (c2) at (7.4,-4.2) {$C_2$};
+\node[oo,minimum width=1.3cm] (tg) at (9.7,-4.2) {tag};
+\draw[arr] (y1) -- (c1); \draw[arr] (y2) -- (c2); \draw[arr] (y0) -- (tg);
+\node[font=\scriptsize,anchor=east] at (3.0,-1.5) {counter blocks};
+\node[font=\scriptsize,anchor=east] at (3.0,-1.9) {from the nonce};
+\end{tikzpicture}
+\end{figure}
+
+\gls{ccm} needs two \gls{aes} operations per block and cannot be parallelised in its MAC part. Because the length goes into the first block, the whole message must be known before encryption starts: \gls{ccm} is not online. In exchange it needs only the \gls{aes} encryption function, which suits small hardware. It is used in WPA2 Wi-Fi (CCMP), Bluetooth Low Energy, Zigbee and some \gls{tls} cipher suites.
+
+\subsubsection{EAX}
+
+\gls{eax} was proposed by Bellare, Rogaway and Wagner in 2004. Like \gls{ccm} it builds an \gls{aead} from two simple parts, \gls{ctr} for confidentiality and a block-cipher \gls{mac} for authenticity, but it is a cleaner design: the nonce can have any length, the \gls{aad} and the message can be processed as a stream without knowing the length first (it is \emph{online}), and there is a security proof from the security of the block cipher alone. The name is usually read as ``encrypt-then-authenticate-then-translate'', which hints at what it does: encrypt, authenticate the result, and tie everything together with the nonce.
+
+The \gls{mac} is \gls{cmac}, which the paper calls OMAC. It is used three times with the same key. To make the three outputs independent, the input of each call starts with one block that holds the number 0, 1 or 2. Written as $\text{OMAC}^t_K(x) = \text{CMAC}_K([t]_{128} \,\|\, x)$:
+\begin{align*}
+N &= \text{OMAC}^0_K(\text{nonce}), \qquad H = \text{OMAC}^1_K(\text{AAD}), \\
+C &= \text{CTR}_K(N,\, P), \qquad\qquad \text{tag} = N \oplus H \oplus \text{OMAC}^2_K(C).
+\end{align*}
+
+\begin{figure}[H]
+\caption{EAX: three CMAC calls, one counter-mode encryption and one XOR}
+\label{fig:ch5-eax}
+\centering
+\begin{tikzpicture}[ek/.style={dfn,minimum width=2.1cm,minimum height=0.7cm,font=\scriptsize},bb/.style={dgray,minimum width=1.3cm,minimum height=0.6cm,font=\scriptsize},oo/.style={dout,minimum width=0.9cm,minimum height=0.6cm,font=\scriptsize}]
+% row 1: nonce
+\node[bb,fill=yellow!30] (n) at (0.6,4.2) {nonce};
+\node[ek] (m0) at (2.9,4.2) {CMAC, prefix 0};
+\node[oo] (nn) at (5.0,4.2) {$N$};
+\draw[arr] (n) -- (m0); \draw[arr] (m0) -- (nn);
+% row 2: plaintext
+\node[bb,fill=green!15] (p) at (0.6,2.3) {plaintext $P$};
+\node[ek] (ct) at (5.0,2.3) {CTR, start at $N$};
+\node[oo] (c) at (7.1,2.3) {$C$};
+\node[ek] (m2) at (9.2,2.3) {CMAC, prefix 2};
+\draw[arr] (p) -- (ct); \draw[arr] (nn) -- (ct); \draw[arr] (ct) -- (c); \draw[arr] (c) -- (m2);
+% row 3: AAD
+\node[bb,fill=yellow!30] (a) at (0.6,0.4) {AAD};
+\node[ek] (m1) at (2.9,0.4) {CMAC, prefix 1};
+\node[oo] (hh) at (5.0,0.4) {$H$};
+\draw[arr] (a) -- (m1); \draw[arr] (m1) -- (hh);
+% tag
+\node[dxor] (x) at (11.4,2.3) {};
+\node[oo,minimum width=1.1cm] (tg) at (12.9,2.3) {tag};
+\draw[arr] (nn.east) -| (x.north);
+\draw[arr] (hh.east) -| (x.south);
+\draw[arr] (m2) -- (x); \draw[arr] (x) -- (tg);
+% panel labels
+\node[font=\scriptsize,gray,anchor=west] at (-0.1,5.0) {nonce lane};
+\node[font=\scriptsize,gray,anchor=west] at (-0.1,3.1) {message lane};
+\node[font=\scriptsize,gray,anchor=west] at (-0.1,1.2) {header lane};
+\end{tikzpicture}
+\end{figure}
+
+Figure~\ref{fig:ch5-eax} has one lane for each input. In the top lane the first \gls{cmac} turns the nonce into $N$, which is used twice: as the starting counter of the encryption (the arrow down) and in the final \gls{xor}. In the middle lane the plaintext is encrypted in counter mode to give $C$, and the third \gls{cmac} authenticates $C$. In the bottom lane the second \gls{cmac} turns the \gls{aad} into $H$. The tag is the \gls{xor} of the three, so it depends on the nonce, the \gls{aad} and the ciphertext at once. The cost is two passes over the message (one to encrypt, one to authenticate), the same as \gls{ccm}, but \gls{eax} has none of its restrictions on length. It was never standardised by \gls{nist}, yet it has a proof and no patents, and it is a popular choice in small libraries.
+
+Figure~\ref{fig:ch5-eax-detail} opens the three \gls{cmac} boxes and the counter mode of Figure~\ref{fig:ch5-eax}, for a message of two blocks and an \gls{aad} of two blocks.
+
+\begin{figure}[H]
+\caption{EAX in detail, block by block, with two plaintext blocks and two AAD blocks}
+\label{fig:ch5-eax-detail}
+\centering
+\begin{tikzpicture}[scale=0.88,transform shape,ek/.style={dfn,minimum width=1.0cm,minimum height=0.6cm},bb/.style={dgray,minimum width=1.0cm,minimum height=0.55cm,font=\scriptsize},oo/.style={dout,minimum width=1.0cm,minimum height=0.6cm,font=\scriptsize},nt/.style={font=\tiny,gray}]
+% panels
+\draw[dashed,rounded corners,gray,fill=gray!6] (-0.8,7.2) rectangle (7.4,10.0);
+\draw[dashed,rounded corners,gray,fill=blue!4] (-0.8,-0.3) rectangle (10.6,6.9);
+\draw[dashed,rounded corners,gray,fill=orange!5] (-0.8,-3.4) rectangle (10.6,-0.6);
+\node[font=\small\bfseries,anchor=west] at (-0.6,9.7) {1. Nonce lane};
+\node[font=\small\bfseries,anchor=west] at (-0.6,6.6) {2. Message lane};
+\node[font=\small\bfseries,anchor=west] at (-0.6,-0.9) {3. Header lane (AAD)};
+% nonce lane
+\node[bb,fill=yellow!30] (z0) at (0.4,7.9) {$[0]_{128}$};
+\node[ek] (n1) at (1.9,7.9) {$E_K$};
+\node[dxor] (nx) at (3.3,7.9) {}; \node[bb,fill=yellow!30] (nn0) at (3.3,8.9) {nonce};
+\node[ek] (n2) at (4.7,7.9) {$E_K$};
+\node[oo,fill=orange!25] (nn) at (6.5,7.9) {$N$};
+\draw[arr] (z0) -- (n1); \draw[arr] (n1) -- (nx); \draw[arr] (nn0) -- (nx); \draw[arr] (nx) -- (n2); \draw[arr] (n2) -- (nn);
+\node[nt] at (3.3,7.4) {$\oplus$ subkey};
+% counter blocks
+\draw (nn.south) -- (6.5,5.75) -- (2.0,5.75);
+\node[bb] (c0) at (2.0,5.1) {$N$};
+\node[bb] (c1) at (5.0,5.1) {$N+1$};
+\draw[arr] (2.0,5.75) -- (c0.north); \draw[arr] (5.0,5.75) -- (c1.north);
+\node[font=\scriptsize,anchor=west] at (6.6,4.3) {A) counter mode, block by block};
+\node[ek] (k0) at (2.0,4.2) {$E_K$}; \node[ek] (k1) at (5.0,4.2) {$E_K$};
+\draw[arr] (c0) -- (k0); \draw[arr] (c1) -- (k1);
+\node[dxor] (y0) at (2.0,3.3) {}; \node[dxor] (y1) at (5.0,3.3) {};
+\node[bb,fill=green!15] (q0) at (0.3,3.3) {$P_1$}; \node[bb,fill=green!15] (q1) at (3.3,3.3) {$P_2$};
+\draw[arr] (k0) -- (y0); \draw[arr] (k1) -- (y1); \draw[arr] (q0) -- (y0); \draw[arr] (q1) -- (y1);
+\node[oo] (d0) at (2.0,2.3) {$C_1$}; \node[oo] (d1) at (5.0,2.3) {$C_2$};
+\draw[arr] (y0) -- (d0); \draw[arr] (y1) -- (d1);
+\node[font=\scriptsize,anchor=west] at (6.6,2.3) {B) CMAC of the ciphertext};
+% CMAC over C
+\node[bb,fill=yellow!30] (r2) at (0.3,0.9) {$[2]_{128}$};
+\node[ek] (a1) at (1.6,0.9) {$E_K$}; \node[dxor] (ax) at (2.9,0.9) {};
+\node[ek] (a2) at (4.2,0.9) {$E_K$}; \node[dxor] (ay) at (5.6,0.9) {};
+\node[ek] (a3) at (7.0,0.9) {$E_K$};
+\node[oo,fill=orange!25] (tc) at (8.9,0.9) {$T_C$};
+\draw[arr] (r2) -- (a1); \draw[arr] (a1) -- (ax); \draw[arr] (ax) -- (a2); \draw[arr] (a2) -- (ay); \draw[arr] (ay) -- (a3); \draw[arr] (a3) -- (tc);
+\draw[arr] (d0.south) -- (2.0,1.7) -- (2.9,1.7) -- (ax.north);
+\draw[arr] (d1.south) -- (5.0,1.7) -- (5.6,1.7) -- (ay.north);
+\node[nt] at (5.6,0.35) {also $\oplus$ subkey};
+% header lane
+\node[bb,fill=yellow!30] (r1) at (0.3,-2.5) {$[1]_{128}$};
+\node[ek] (h1) at (1.6,-2.5) {$E_K$}; \node[dxor] (hx) at (2.9,-2.5) {};
+\node[ek] (h2) at (4.2,-2.5) {$E_K$}; \node[dxor] (hy) at (5.6,-2.5) {};
+\node[ek] (h3) at (7.0,-2.5) {$E_K$};
+\node[oo,fill=orange!25] (hh) at (8.9,-2.5) {$H$};
+\node[bb,fill=yellow!30] (g1) at (2.9,-1.6) {$\mathrm{AAD}_1$}; \node[bb,fill=yellow!30] (g2) at (5.6,-1.6) {$\mathrm{AAD}_2$};
+\draw[arr] (r1) -- (h1); \draw[arr] (h1) -- (hx); \draw[arr] (hx) -- (h2); \draw[arr] (h2) -- (hy); \draw[arr] (hy) -- (h3); \draw[arr] (h3) -- (hh);
+\draw[arr] (g1) -- (hx); \draw[arr] (g2) -- (hy);
+\node[nt] at (5.6,-3.05) {also $\oplus$ subkey};
+% final xor
+\node[dxor] (fx) at (11.6,0.9) {};
+\node[oo,fill=red!15,minimum width=1.1cm] (tg) at (12.9,0.9) {tag};
+\draw[arr] (nn.east) -| (fx.north);
+\draw[arr] (tc) -- node[above,font=\scriptsize] {$T_C$} (fx);
+\draw[arr] (hh.east) -| (fx.south);
+\node[font=\scriptsize,above] at (9.5,7.9) {$N$};
+\node[font=\scriptsize,anchor=west] at (11.7,-1.4) {$H$};
+\draw[arr] (fx) -- (tg);
+\end{tikzpicture}
+\end{figure}
+
+In the figure, each \gls{cmac} is a \gls{cbcmac} chain that starts with the block holding its prefix (0, 1 or 2) and ends with the last data block \gls{xor}ed with a secret subkey, as in the \gls{cmac} description above. The counter blocks for the encryption are $N, N+1, \ldots$, so the first keystream block already depends on the authenticated nonce. The ciphertext blocks $C_1$ and $C_2$, not the plaintext, are what the second lane authenticates, which makes \gls{eax} an encrypt-then-\gls{mac} design. The final \gls{xor} joins the three lanes, so a change in any input changes the tag.
+
+\subsubsection{OCB: Offset Codebook Mode}
+
+\gls{ocb}, by Phillip Rogaway, is the fastest of the block-cipher modes. It needs \emph{one} \gls{aes} call per block, where \gls{gcm}, \gls{ccm} and \gls{eax} need one for the encryption and another (a multiplication or a second \gls{aes} call) for the authentication. This works because the cipher does both jobs at once.
+
+The idea is a \emph{tweakable block cipher}. A plain block cipher always maps a block to the same output. \gls{ocb} wants a different permutation for every block position, so that swapping or repeating blocks is detected, but without paying for a new key each time. The trick is a secret \emph{offset} $\Delta_i$ that is \gls{xor}ed into the block before and after the cipher (a construction called \gls{xor}-encrypt-\gls{xor}):
+\[
+C_i = \Delta_i \oplus E_K(P_i \oplus \Delta_i).
+\]
+The offsets come from the key and the nonce. The first, $\Delta_0$, is derived by encrypting the nonce, and every next offset is the previous one \gls{xor}ed with a value $L_{\mathrm{ntz}(i)}$ taken from a small table that depends only on the key ($\mathrm{ntz}(i)$ is the number of trailing zero bits of $i$, so the table is short). This costs one \gls{xor} per block and makes every offset different.
+
+\begin{figure}[H]
+\caption{OCB: XOR with an offset, encrypt, XOR with the same offset; the plaintext blocks are also XORed into a checksum}
+\label{fig:ch5-ocb}
+\centering
+\begin{tikzpicture}[ek/.style={dfn,minimum width=1.0cm,minimum height=0.6cm},bb/.style={dgray,minimum width=1.2cm,minimum height=0.6cm,font=\scriptsize}]
+\foreach \i/\x/\dx in {1/0/-1.7,2/3.6/1.9} {
+  \node[bb,fill=green!15] (p\i) at (\x,3.4) {$P_\i$};
+  \node[dxor] (a\i) at (\x,2.4) {};
+  \node[ek] (e\i) at (\x,1.4) {$E_K$};
+  \node[dxor] (b\i) at (\x,0.4) {};
+  \node[dout,minimum width=1.2cm,minimum height=0.6cm] (c\i) at (\x,-0.7) {$C_\i$};
+  \node[dkey,minimum width=1.0cm,minimum height=0.55cm,font=\scriptsize] (d\i) at (\dx,1.4) {$\Delta_\i$};
+  \draw[arr] (p\i) -- (a\i); \draw[arr] (a\i) -- (e\i); \draw[arr] (e\i) -- (b\i); \draw[arr] (b\i) -- (c\i);
+  \draw[arr] (d\i.north) |- (a\i.west);
+  \draw[arr] (d\i.south) |- (b\i.west);
+}
+\node[font=\scriptsize,align=left,anchor=west] at (5.0,2.9) {$\Delta_0$ comes from the nonce;\\ $\Delta_i=\Delta_{i-1}\oplus L_{\mathrm{ntz}(i)}$};
+\node[font=\scriptsize,align=left,anchor=west] at (5.0,1.2) {The same $P_i$ also go\\ into the checksum below.};
+\node[dgray,minimum width=3.0cm,minimum height=0.6cm,font=\scriptsize] (ck) at (0.9,-2.2) {checksum $=P_1\oplus P_2\oplus\cdots$};
+\node[ek] (te) at (4.4,-2.2) {$E_K$};
+\node[dxor] (hx) at (6.2,-2.2) {};
+\node[dout,minimum width=1.2cm,minimum height=0.6cm] (tg) at (8.0,-2.2) {tag};
+\node[dgray,minimum width=2.4cm,minimum height=0.6cm,font=\scriptsize,fill=yellow!30] (hs) at (6.2,-0.9) {HASH(AAD)};
+\draw[arr] (ck) -- (te);
+\node[font=\scriptsize,align=center] at (3.0,-2.85) {then $\oplus\,\Delta_{\text{last}}\oplus L_\$$};
+\draw[arr] (te) -- (hx); \draw[arr] (hs) -- (hx); \draw[arr] (hx) -- (tg);
+\end{tikzpicture}
+\end{figure}
+
+The tag is computed from the \gls{xor} of all plaintext blocks (the checksum), which is combined with the last offset and encrypted once more. A second value, the hash of the \gls{aad}, is \gls{xor}ed in at the end; the hash uses the same offset idea, so it also costs one \gls{aes} call per block. The result is that encryption, decryption and authentication together need about one \gls{aes} call per block, and the blocks are independent, so they can be processed in parallel.
+
+\gls{ocb} has two drawbacks. The first is history: patents kept it out of \gls{tls}, \gls{ssh} and most standards for years. They were abandoned in 2021 (the free licence for open-source use came earlier), but by then \gls{gcm} was entrenched. The second is that, like \gls{gcm}, it needs a nonce that never repeats under one key. Version 3 is \gls{rfc}~7253. It is a good choice when you control both ends and want the highest speed with a block cipher.
+
+\subsubsection{GCM-SIV: Resistant to Nonce Misuse}
+
+\gls{gcm}-\gls{siv} (\gls{rfc}~8452) is designed for the situation that makes \gls{gcm} fail: a nonce that repeats by accident. Instead of using a counter from the nonce, it derives the counter from the message itself, a \emph{synthetic} \gls{iv} (Figure~\ref{fig:ch5-siv}).
+
+\begin{enumerate}
+    \item From the key and the nonce, derive two keys for this nonce: one for authentication and one for encryption.
+    \item Compute POLYVAL, a variant of GHASH with a more convenient bit order, over the \gls{aad}, the \emph{plaintext} and their lengths.
+    \item \gls{xor} the nonce into the result, clear one bit, and encrypt it with the encryption key. This is the tag.
+    \item Use the tag, with its top bit set, as the first counter block, and encrypt the plaintext in counter mode.
+\end{enumerate}
+
+\begin{figure}[H]
+\caption{GCM-SIV: the tag is computed from the plaintext first and then used as the counter}
+\label{fig:ch5-siv}
+\centering
+\begin{tikzpicture}[node distance=0.7cm]
+\node[ddata] (p) {plaintext};
+\node[dgray,below=0.3cm of p] (a) {AAD};
+\node[dfn,right=1.2cm of p,yshift=-0.5cm,minimum height=1.3cm] (pv) {POLYVAL\\(auth key)};
+\draw[arr] (p) -- (p-|pv.west); \draw[arr] (a) -- (a-|pv.west);
+\node[dxor,right=of pv] (x) {};
+\node[dkey,above=0.4cm of x] (n) {nonce};
+\draw[arr] (pv) -- (x); \draw[arr] (n) -- (x);
+\node[dfn,right=of x,minimum width=1.4cm] (e) {$E$\\(enc key)};
+\draw[arr] (x) -- (e);
+\node[dout,right=of e] (t) {tag};
+\draw[arr] (e) -- (t);
+\node[dfn,below=1.3cm of t,minimum width=2.6cm] (ctr) {counter mode\\from the tag};
+\draw[arr] (t) -- node[font=\scriptsize,right]{as counter} (ctr);
+\node[dout,right=1.0cm of ctr] (c) {ciphertext};
+\draw[arr] (ctr) -- (c);
+\draw[arr] (p.west) -- ++(-0.4,0) |- ($(ctr.south)+(0,-0.5)$) -- (ctr.south);
+\end{tikzpicture}
+\end{figure}
+
+Figure~\ref{fig:ch5-siv-detail} shows the four steps in detail, for a message of two blocks and an \gls{aad} of one block.
+
+\begin{figure}[H]
+\caption{GCM-SIV in detail: derive the keys, authenticate the plaintext, then use the tag as the counter}
+\label{fig:ch5-siv-detail}
+\centering
+\begin{tikzpicture}[scale=0.82,transform shape,ek/.style={dfn,minimum width=1.0cm,minimum height=0.6cm},bb/.style={dgray,minimum width=1.0cm,minimum height=0.55cm,font=\scriptsize},oo/.style={dout,minimum width=1.0cm,minimum height=0.6cm,font=\scriptsize},nt/.style={font=\tiny,gray}]
+\draw[dashed,rounded corners,gray,fill=gray!6] (-0.8,7.9) rectangle (14.0,11.0);
+\draw[dashed,rounded corners,gray,fill=blue!4] (-0.8,3.4) rectangle (14.0,7.5);
+\draw[dashed,rounded corners,gray,fill=orange!5] (-0.8,-1.5) rectangle (14.0,3.0);
+\node[font=\small\bfseries,anchor=west] at (-0.6,10.7) {1. Key derivation (one pair of keys per nonce)};
+\node[font=\small\bfseries,anchor=west] at (-0.6,7.2) {2. Tag: POLYVAL over the AAD and the plaintext};
+\node[font=\small\bfseries,anchor=east] at (13.8,2.7) {3. Encryption: counter mode starting from the tag};
+% step 1
+\foreach \i/\x in {0/1.8,1/4.0,2/6.2,3/8.4} {
+  \node[bb,fill=yellow!30,minimum width=1.7cm] (in\i) at (\x,10.0) {$[\i]_{32}\,\|\,$nonce};
+  \node[ek] (ke\i) at (\x,9.1) {$E_K$};
+  \draw[arr] (in\i) -- (ke\i);
+}
+\node[bb,fill=orange!25,minimum width=1.6cm] (ak0) at (2.9,8.2) {auth key};
+\node[bb,fill=orange!25,minimum width=1.6cm] (ek0) at (7.3,8.2) {enc key};
+\draw[arr] (ke0.south) -- (ak0.north west); \draw[arr] (ke1.south) -- (ak0.north east);
+\draw[arr] (ke2.south) -- (ek0.north west); \draw[arr] (ke3.south) -- (ek0.north east);
+\node[nt,anchor=west] at (9.0,9.1) {first 8 bytes};
+\node[nt,anchor=west] at (9.0,8.8) {of each output};
+% step 2
+\node[bb,fill=yellow!30,minimum width=1.4cm] (g0) at (1.0,6.4) {$\mathrm{AAD}$};
+\node[bb,fill=green!15,minimum width=1.4cm] (g1) at (2.9,6.4) {$P_1$};
+\node[bb,fill=green!15,minimum width=1.4cm] (g2) at (4.8,6.4) {$P_2$};
+\node[bb,minimum width=1.4cm] (g3) at (6.7,6.4) {lengths};
+\foreach \i/\x in {0/1.0,1/2.9,2/4.8,3/6.7} {
+  \node[dxor] (px\i) at (\x,5.2) {};
+  \node[dmul] (pm\i) at (\x+0.85,5.2) {};
+  \draw[arr] (g\i) -- (px\i); \draw[arr] (px\i) -- (pm\i);
+}
+\foreach \i/\j in {0/1,1/2,2/3} { \draw[arr] (pm\i) -- (px\j); }
+\node[font=\scriptsize] at (-0.1,5.2) {$0$}; \draw[arr] (0.1,5.2) -- (px0);
+\node[dxor] (nx) at (8.7,5.2) {}; \node[bb,fill=yellow!30] (nq) at (8.7,6.4) {nonce};
+\node[bb,minimum width=1.5cm] (cl) at (10.3,5.2) {clear 1 bit};
+\node[ek] (te) at (11.9,5.2) {$E$};
+\node[oo,fill=red!15] (tg) at (13.2,5.2) {tag};
+\draw[arr] (pm3) -- (nx); \draw[arr] (nq) -- (nx); \draw[arr] (nx) -- (cl); \draw[arr] (cl) -- (te); \draw[arr] (te) -- (tg);
+\node[bb,fill=orange!25,minimum width=1.6cm] (ak) at (3.9,3.9) {auth key $H$};
+\draw (ak.north) -- (3.9,4.45); \draw (1.85,4.45) -- (7.55,4.45);
+\foreach \x in {1.85,3.75,5.65,7.55} \draw[arr] (\x,4.45) -- (\x,4.88);
+\node[bb,fill=orange!25,minimum width=1.6cm] (ek1) at (11.9,3.9) {enc key};
+\draw[arr] (ek1.north) -- (te.south);
+\node[nt,anchor=west] at (4.9,3.9) {each $\bullet$ multiplies by $H$ in the field};
+% step 3
+\node[bb,fill=red!15,minimum width=1.9cm] (tb) at (0.9,1.9) {tag, top bit set};
+\node[bb] (cc0) at (3.9,1.9) {$T$}; \node[bb] (cc1) at (6.6,1.9) {$T+1$};
+\draw[arr] (tb) -- (cc0); \draw[arr] (cc0) -- node[above,font=\tiny] {+1} (cc1);
+\node[ek] (f0) at (3.9,1.0) {$E$}; \node[ek] (f1) at (6.6,1.0) {$E$};
+\draw[arr] (cc0) -- (f0); \draw[arr] (cc1) -- (f1);
+\node[dxor] (z0) at (3.9,0.1) {}; \node[dxor] (z1) at (6.6,0.1) {};
+\node[bb,fill=green!15] (r0) at (2.5,0.1) {$P_1$}; \node[bb,fill=green!15] (r1) at (5.2,0.1) {$P_2$};
+\draw[arr] (f0) -- (z0); \draw[arr] (f1) -- (z1); \draw[arr] (r0) -- (z0); \draw[arr] (r1) -- (z1);
+\node[oo] (d0) at (3.9,-0.9) {$C_1$}; \node[oo] (d1) at (6.6,-0.9) {$C_2$};
+\draw[arr] (z0) -- (d0); \draw[arr] (z1) -- (d1);
+\node[nt,anchor=west] at (8.0,1.0) {both $E$ use the enc key};
+\node[nt,anchor=west] at (8.0,0.7) {first 32 bits count, little-endian};
+% link tag -> step 3
+\draw[arr] (tg.south) -- (13.2,3.2) -- (0.9,3.2) -- (tb.north);
+\end{tikzpicture}
+\end{figure}
+
+In step~1 the master key encrypts four blocks, each made of a little-endian 32-bit counter 0 to 3 and the nonce, and keeps the first 8 bytes of every result. The first two halves form the authentication key $H$, the last two the encryption key. Because both keys depend on the nonce, a repeated nonce is the only thing two messages share. In step~2 POLYVAL (a version of GHASH with a different bit order) treats the padded \gls{aad}, the padded plaintext and a final block with both lengths as one chain: each block is \gls{xor}ed into the running value, which is then multiplied by $H$. The nonce is \gls{xor}ed into the result, one bit is cleared, and the \emph{encryption} of that value is the tag. In step~3 the tag, with its top bit set again, is the first counter, and counter mode produces the ciphertext. The tag therefore depends on every plaintext bit before any ciphertext exists, which is why two different messages never share a key stream and why the plaintext must be read twice.
+
+If two messages share a nonce but differ in content, they get different tags and therefore different key streams, so nothing leaks. If they are identical, the outputs are identical, which shows the attacker only that the same message was sent twice. The cost is that encryption needs two passes over the plaintext: the tag must be finished before the first byte can be encrypted, so \gls{gcm}-\gls{siv} is not online. It suits short messages and keys, for example in database fields and tokens.
+
+\subsubsection{The Modes in Java}
+
+Bouncy Castle offers all of these under the \texttt{Cipher} class, with the same calls as \gls{gcm}: a \texttt{GCMParameterSpec} for the tag length and nonce, \texttt{updateAAD()}, then \texttt{doFinal()}. Listing~\ref{lst:ch5-other-modes} runs each mode, then repeats one nonce for two different messages with \gls{gcm} and with \gls{gcm}-\gls{siv}.
+
+\captionof{listing}{Five AEAD modes from Bouncy Castle, and nonce reuse}
+\label{lst:ch5-other-modes}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.nio.charset.StandardCharsets;
+import java.security.Security;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** CCM, EAX, OCB and GCM-SIV from Bouncy Castle, all through the same Cipher calls. */
+public class OtherModes {
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        byte[] aad = "header".getBytes(StandardCharsets.US_ASCII);
+        byte[] text = "meet at noon".getBytes(StandardCharsets.US_ASCII);
+
+        for (String mode : new String[] {"GCM", "CCM", "EAX", "OCB", "GCM-SIV"}) {
+            byte[] sealed = seal(mode, aad, text);
+            Cipher d = Cipher.getInstance("AES/" + mode + "/NoPadding", "BC");
+            d.init(Cipher.DECRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+            d.updateAAD(aad);
+            boolean ok = Arrays.equals(text, d.doFinal(sealed));
+            System.out.printf("%-8s %d bytes -> %d bytes, round trip: %b%n", mode, text.length, sealed.length, ok);
+        }
+
+        // Nonce reuse: GCM leaks the XOR of the texts, GCM-SIV only whether they are equal
+        byte[] a = "transfer 100 EUR".getBytes(StandardCharsets.US_ASCII);
+        byte[] b = "transfer 900 EUR".getBytes(StandardCharsets.US_ASCII);
+        for (String mode : new String[] {"GCM", "GCM-SIV"}) {
+            byte[] ca = seal(mode, aad, a);
+            byte[] cb = seal(mode, aad, b);
+            byte[] caAgain = seal(mode, aad, a);
+            int same = 0;
+            for (int i = 0; i < 16; i++) {
+                if ((ca[i] ^ cb[i]) == (a[i] ^ b[i])) {
+                    same++;
+                }
+            }
+            System.out.printf("%-8s same text twice gives the same output: %b; "
+                    + "C1 xor C2 = P1 xor P2 in %d of 16 bytes%n", mode, Arrays.equals(ca, caAgain), same);
+        }
+    }
+
+    static byte[] seal(String mode, byte[] aad, byte[] text) throws Exception {
+        Cipher c = Cipher.getInstance("AES/" + mode + "/NoPadding", "BC");
+        c.init(Cipher.ENCRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+        c.updateAAD(aad);
+        return c.doFinal(text);
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-other-modes}}
+\label{lst:ch5-other-modes-output}
+\begin{minted}[linenos=false]{text}
+GCM      12 bytes -> 28 bytes, round trip: true
+CCM      12 bytes -> 28 bytes, round trip: true
+EAX      12 bytes -> 28 bytes, round trip: true
+OCB      12 bytes -> 28 bytes, round trip: true
+GCM-SIV  12 bytes -> 28 bytes, round trip: true
+GCM      same text twice gives the same output: true; C1 xor C2 = P1 xor P2 in 16 of 16 bytes
+GCM-SIV  same text twice gives the same output: true; C1 xor C2 = P1 xor P2 in 0 of 16 bytes
+\end{minted}
+\end{listing}
+
+Every mode turns 12 bytes into 28: the ciphertext and a 16-byte tag. The last two lines show the difference under a repeated nonce. Both modes are deterministic for the same input, but \gls{gcm} leaks the \gls{xor} of the two plaintexts in all 16 bytes, while in \gls{gcm}-\gls{siv} the \gls{xor} of the ciphertexts is unrelated to the plaintexts (0 of 16 bytes match).
+
+\subsubsection{Comparing the Modes}
+
+Table~\ref{tab:ch5-modes} sums up the modes.
+
+\begin{table}[H]
+\caption{Authenticated encryption modes compared}
+\label{tab:ch5-modes}
+\centering
+\small
+\begin{tabular}{p{2.7cm}p{1.1cm}p{1.1cm}p{2.4cm}p{1.6cm}p{3.4cm}}
+\hline
+\textbf{Mode} & \textbf{Passes} & \textbf{Online} & \textbf{Nonce reuse} & \textbf{Provider} & \textbf{Use} \\ \hline\hline
+\gls{aes}-\gls{gcm} & 2 & yes & leaks $H$, forgery & \gls{jdk}, BC & Default choice with \gls{aes} hardware \\ \hline
+ChaCha20-Poly1305 & 2 & yes & forgery for that nonce & \gls{jdk}, BC & Default choice without \gls{aes} hardware \\ \hline
+XChaCha20-Poly1305 & 2 & yes & as above, but random nonces are safe & BC & Many messages with random nonces \\ \hline
+\gls{ccm} & 2 & no & key stream leak, forgery & BC & Wi-Fi, Bluetooth, IoT \\ \hline
+EAX & 2 & yes & key stream leak, forgery & BC & Simple, patent-free alternative \\ \hline
+\gls{ocb} & 1 & yes & key stream leak, forgery & BC & Highest speed with a block cipher \\ \hline
+\gls{gcm}-\gls{siv} & 2 & no & only equal messages show & BC & Where nonces may repeat \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{Key Wrapping}
+\label{sec:ch5-wrap}
+
+Sooner or later a key has to leave the program that made it: to be stored in a file or a database, or sent to another system. It must then be encrypted, with another key called the \gls{kek}. Encrypting a key with a key is called \emph{key wrapping}.
+
+The usual structure is \emph{envelope encryption} (Figure~\ref{fig:ch5-envelope}). Each file or record is encrypted with its own data key. The data key is wrapped with a \gls{kek} and stored next to the data. The \gls{kek} itself stays in one well-protected place, such as an \gls{hsm} or a cloud key management service (KMS), and never leaves it. Changing the \gls{kek} then means re-wrapping a few small keys, not re-encrypting all the data.
+
+\begin{figure}[H]
+\caption{Envelope encryption: data keys wrapped by one key encryption key}
+\label{fig:ch5-envelope}
+\centering
+\begin{tikzpicture}
+\node[dkey,minimum width=3.2cm,thick] (kek) at (0,2.2) {KEK\\(in an HSM or KMS)};
+\foreach \i/\x in {1/-4.2,2/0,3/4.2} {
+  \node[dkey,minimum width=2.5cm,font=\scriptsize] (dk\i) at (\x,0.6) {data key \i};
+  \node[ddata,minimum width=2.5cm,font=\scriptsize] (d\i) at (\x,-0.8) {file \i};
+  \node[dout,minimum width=3.5cm,font=\scriptsize] (s\i) at (\x,-2.3) {wrapped key \i\ $\|$ encrypted file \i};
+  \draw[arr] (kek) -- node[font=\scriptsize,fill=white,inner sep=1pt]{wrap} (dk\i);
+  \draw[arr] (dk\i) -- node[font=\scriptsize,right]{AEAD} (d\i);
+  \draw[arr] (d\i) -- (s\i);
+}
+\end{tikzpicture}
+\end{figure}
+
+A key could be wrapped with \gls{gcm} like any other data. Dedicated key-wrap algorithms exist because keys are a special case: they are short and random. That allows a construction without a nonce. The same key wrapped twice under the same \gls{kek} gives the same result, which reveals nothing but that fact, and the program does not have to store or manage nonces. Key wrapping is \emph{deterministic authenticated encryption}.
+
+\subsubsection{Wrapping with the Cipher Class}
+
+The \texttt{Cipher} class has two modes for this, \texttt{WRAP\_MODE} and \texttt{UNWRAP\_MODE}, with the methods \texttt{wrap(Key)} and \texttt{unwrap(byte[], String algorithm, int keyType)}. The key type is \texttt{Cipher.SECRET\_KEY}, \texttt{PUBLIC\_KEY} or \texttt{PRIVATE\_KEY}. Working with \texttt{Key} objects instead of byte arrays matters when the keys live in a hardware token: the provider can wrap and unwrap inside the token, and the raw key bytes never reach the program. \texttt{wrap()} also works with ordinary ciphers; with \texttt{AES/GCM/NoPadding} it returned 48 bytes for a 32-byte key in a test.
+
+\subsubsection{AES Key Wrap Step by Step}
+
+The \gls{aes} Key Wrap algorithm (\gls{rfc}~3394, called KW in \gls{nist} SP~800-38F) encrypts a key with another key, the \gls{kek}, without a nonce. It cuts the data into 64-bit halves of an \gls{aes} block and mixes them many times, so that every output bit depends on every input bit. Three names are needed to read the algorithm.
+
+\begin{description}
+    \item[$A$, the integrity register (64 bits).] It starts with the fixed value \texttt{A6A6A6A6A6A6A6A6}. It acts as an integrity accumulator: if one bit of the wrapped key is changed, the value of $A$ at the end of unwrapping will not match, and the key is refused.
+    \item[$R_1, R_2, \ldots, R_n$, the data registers (64 bits each).] This is the key to protect, cut into 8-byte pieces. A 128-bit key gives two pieces, $R_1$ and $R_2$, so $n = 2$. The algorithm needs $n \geq 2$.
+    \item[$t$, the step counter.] A whole number that counts the steps, $t = 1, 2, 3, \ldots$ It is mixed into every step so that no two steps are alike, which removes symmetries that could weaken the construction.
+\end{description}
+
+\paragraph{What one step does.} In step $t$, the algorithm takes $A$ and one register $R_i$ (64 + 64 bits) and joins them into one 128-bit \gls{aes} block (Figure~\ref{fig:ch5-kw}, left).
+
+\begin{enumerate}
+    \item Encrypt the block with the \gls{kek}: $B = E_{KEK}(A \,\|\, R_i)$. This gives 128 scrambled bits.
+    \item Cut $B$ in half. The left 64 bits are \gls{xor}ed with the step number $t$ and become the new $A$.
+    \item The right 64 bits become the new $R_i$, replacing the old value of that register.
+\end{enumerate}
+
+\paragraph{How to read the order of steps.} To make every bit influence every other bit, the algorithm makes six complete rounds ($j = 0$ to $j = 5$) over all registers (Figure~\ref{fig:ch5-kw}, right). The formula $t = n \cdot j + i$ only gives the number of the current step, where $n$ is the number of registers. For $n = 2$:
+\begin{itemize}
+    \item round $j = 0$: $R_1$ ($i = 1$) is step $t = 2 \cdot 0 + 1 = 1$, and $R_2$ ($i = 2$) is step $t = 2 \cdot 0 + 2 = 2$;
+    \item round $j = 1$: $R_1$ is step $t = 2 \cdot 1 + 1 = 3$, and $R_2$ is step $t = 2 \cdot 1 + 2 = 4$;
+    \item and so on up to round $j = 5$, which ends at $t = 12$.
+\end{itemize}
+That is $6n = 12$ calls to \gls{aes} for a 128-bit key. After the last step the wrapped key is simply $A \,\|\, R_1 \,\|\, R_2$, which is 192 bits, one 64-bit block longer than the input.
+
+\begin{figure}[H]
+\caption{AES Key Wrap: one step, and the order of the steps for $n = 2$}
+\label{fig:ch5-kw}
+\centering
+\begin{tikzpicture}[hb/.style={cell,minimum width=1.6cm}]
+\node[hb,fill=yellow!30] (a) at (0,0) {$A$};
+\node[hb,fill=green!15,anchor=west] (r) at (a.east) {$R_i$};
+\node[font=\scriptsize] at ($(a.north east)+(0,0.25)$) {64 + 64 bits = one AES block};
+\node[dfn,minimum width=3.2cm,minimum height=0.6cm] (e) at ($(a.east)+(0,-1.2)$) {$E_{KEK}$};
+\draw[arr] (a.south) -- (a.south|-e.north); \draw[arr] (r.south) -- (r.south|-e.north);
+\node[dxor] (x) at ($(a.south|-e.south)+(0,-0.7)$) {};
+\node[font=\scriptsize,left=0.15cm of x,align=right] {$t = n j + i$};
+\draw[arr] (a.south|-e.south) -- node[font=\tiny,right] {left 64} (x);
+\node[hb,fill=yellow!30] (a2) at ($(x)+(0,-0.9)$) {new $A$};
+\node[hb,fill=green!15,anchor=west] (r2) at (a2.east) {new $R_i$};
+\draw[arr] (x) -- (a2); \draw[arr] (r.south|-e.south) -- node[font=\tiny,right] {right 64} (r2.north);
+% order of steps
+\begin{scope}[xshift=6.3cm,yshift=0.2cm]
+\foreach \j in {0,...,5} {
+  \node[cell,minimum width=1.0cm,fill=blue!10] at (0,-\j*0.48) {$t=\pgfmathparse{int(2*\j+1)}\pgfmathresult$};
+  \node[cell,minimum width=1.0cm,fill=blue!10] at (1.1,-\j*0.48) {$t=\pgfmathparse{int(2*\j+2)}\pgfmathresult$};
+  \node[font=\scriptsize,anchor=east] at (-0.6,-\j*0.48) {$j=\j$};
+}
+\node[font=\scriptsize] at (0,0.5) {$R_1$}; \node[font=\scriptsize] at (1.1,0.5) {$R_2$};
+\node[font=\scriptsize,align=center] at (0.55,-3.2) {12 AES calls for\\a 128-bit key};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\paragraph{A complete run.}\raggedright Table~\ref{tab:ch5-kw-trace} lists all twelve steps for the 128-bit key \texttt{00112233445566778899aabbccddeeff}, wrapped with the \gls{kek} \texttt{000102030405060708090a0b0c0d0e0f} (test vector 4.1 of \gls{rfc}~3394). The values come from a short program that follows the algorithm above and prints $A$, $R_1$ and $R_2$ after every step. The last row is the wrapped key given in the \gls{rfc}. Watch how $R_1$ changes only in the odd steps and $R_2$ only in the even steps, while $A$ changes in every step and carries the effect of one register into the next.\par
+
+\begin{table}[H]
+\caption{AES Key Wrap of a 128-bit key: the registers after every step}
+\label{tab:ch5-kw-trace}
+\centering
+\scriptsize
+\begin{tabular}{p{0.6cm}p{0.5cm}p{0.5cm}p{3.1cm}p{3.1cm}p{3.1cm}}
+\hline
+\textbf{$t$} & \textbf{$j$} & \textbf{$i$} & \textbf{$A$} & \textbf{$R_1$} & \textbf{$R_2$} \\ \hline\hline
+0 & -- & -- & \texttt{a6a6a6a6a6a6a6a6} & \texttt{0011223344556677} & \texttt{8899aabbccddeeff} \\ \hline
+1 & 0 & 1 & \texttt{f4740052e82a2250} & \texttt{74ce86fbd7b805e7} & \texttt{8899aabbccddeeff} \\ \hline
+2 & 0 & 2 & \texttt{06ba4ebde7768d09} & \texttt{74ce86fbd7b805e7} & \texttt{d132ee38147e76f8} \\ \hline
+3 & 1 & 1 & \texttt{fc967627be93720b} & \texttt{fe6e8d679c5d3460} & \texttt{d132ee38147e76f8} \\ \hline
+4 & 1 & 2 & \texttt{5896ea9028ee203f} & \texttt{fe6e8d679c5d3460} & \texttt{07b2bd973e36a6fc} \\ \hline
+5 & 2 & 1 & \texttt{93aea71b258d90c6} & \texttt{25f5a3adc2195401} & \texttt{07b2bd973e36a6fc} \\ \hline
+6 & 2 & 2 & \texttt{e3ee986344d878f1} & \texttt{25f5a3adc2195401} & \texttt{f14863bb1e9ca90a} \\ \hline
+7 & 3 & 1 & \texttt{2bfc21b2c20e4001} & \texttt{b556d35ed8cef052} & \texttt{f14863bb1e9ca90a} \\ \hline
+8 & 3 & 2 & \texttt{4be8ce99c0a43a75} & \texttt{b556d35ed8cef052} & \texttt{64bae5818d0570bb} \\ \hline
+9 & 4 & 1 & \texttt{ebe1ce91067024fa} & \texttt{be114b343eb00981} & \texttt{64bae5818d0570bb} \\ \hline
+10 & 4 & 2 & \texttt{5a9c7b1f5b1c3b4c} & \texttt{be114b343eb00981} & \texttt{4fd3d2b7d74fbb42} \\ \hline
+11 & 5 & 1 & \texttt{93b71967eed41ff7} & \texttt{aef34bd8fb5a7b82} & \texttt{4fd3d2b7d74fbb42} \\ \hline
+12 & 5 & 2 & \texttt{1fa68b0a8112b447} & \texttt{aef34bd8fb5a7b82} & \texttt{9d3e862371d2cfe5} \\ \hline
+\end{tabular}
+\end{table}
+
+Unwrapping runs the same steps backwards, from $t = 6n$ down to $1$. In each step the left half is $A \oplus t$, it is joined to $R_i$ and decrypted with the \gls{kek}, which gives back the old $A$ and $R_i$. At the end, $A$ must again be \texttt{A6A6A6A6A6A6A6A6}. If one bit of the wrapped key was changed, $A$ comes out as random bytes, and the unwrap fails. The fixed value acts as a 64-bit authentication tag.
+
+Listing~\ref{lst:ch5-kw-hand} writes the algorithm out and checks it against test vector 4.1 of \gls{rfc}~3394, a 128-bit key wrapped with a 128-bit \gls{kek}, and against the \gls{jdk}. It then damages one bit of the result.
+
+\captionof{listing}{AES Key Wrap (RFC 3394) written out}
+\label{lst:ch5-kw-hand}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+
+/** AES Key Wrap (RFC 3394) written out (educational only), checked against the RFC and the JDK. */
+public class KeyWrapByHand {
+    static final long IV = 0xa6a6a6a6a6a6a6a6L;               // the default initial value
+
+    public static void main(String[] args) throws Exception {
+        // Test vector 4.1 of RFC 3394: a 128-bit key wrapped with a 128-bit KEK
+        SecretKeySpec kek = new SecretKeySpec(Demo.HEX.parseHex("000102030405060708090a0b0c0d0e0f"), "AES");
+        byte[] keyData = Demo.HEX.parseHex("00112233445566778899aabbccddeeff");
+
+        byte[] wrapped = wrap(kek, keyData);
+        Demo.print("wrapped", wrapped);
+
+        Cipher jdk = Cipher.getInstance("AESWrap");
+        jdk.init(Cipher.WRAP_MODE, kek);
+        System.out.println("same as the JDK: " + Arrays.equals(wrapped, jdk.wrap(new SecretKeySpec(keyData, "AES"))));
+
+        Demo.print("unwrapped", unwrap(kek, wrapped));
+        wrapped[20] ^= 1;                                       // damage one bit
+        try {
+            unwrap(kek, wrapped);
+        } catch (SecurityException e) {
+            System.out.println("damaged: " + e.getMessage());
+        }
+    }
+
+    static byte[] wrap(SecretKey kek, byte[] keyData) throws Exception {
+        Cipher aes = Cipher.getInstance("AES/ECB/NoPadding");
+        aes.init(Cipher.ENCRYPT_MODE, kek);
+        int n = keyData.length / 8;                             // number of 64-bit blocks
+        long a = IV;
+        long[] r = new long[n + 1];                             // r[1..n]
+        ByteBuffer in = ByteBuffer.wrap(keyData);
+        for (int i = 1; i <= n; i++) {
+            r[i] = in.getLong();
+        }
+        for (int j = 0; j < 6; j++) {                           // six passes over all blocks
+            for (int i = 1; i <= n; i++) {
+                byte[] in16 = ByteBuffer.allocate(16).putLong(a).putLong(r[i]).array();
+                byte[] b = aes.doFinal(in16);                   // B = AES(KEK, A | R[i])
+                ByteBuffer bb = ByteBuffer.wrap(b);
+                a = bb.getLong() ^ (n * j + i);                 // A = MSB64(B) XOR t
+                r[i] = bb.getLong();                            // R[i] = LSB64(B)
+            }
+        }
+        ByteBuffer out = ByteBuffer.allocate(8 * (n + 1)).putLong(a);
+        for (int i = 1; i <= n; i++) {
+            out.putLong(r[i]);
+        }
+        return out.array();
+    }
+
+    static byte[] unwrap(SecretKey kek, byte[] wrapped) throws Exception {
+        Cipher aes = Cipher.getInstance("AES/ECB/NoPadding");
+        aes.init(Cipher.DECRYPT_MODE, kek);
+        int n = wrapped.length / 8 - 1;
+        ByteBuffer in = ByteBuffer.wrap(wrapped);
+        long a = in.getLong();
+        long[] r = new long[n + 1];
+        for (int i = 1; i <= n; i++) {
+            r[i] = in.getLong();
+        }
+        for (int j = 5; j >= 0; j--) {                          // the same steps backwards
+            for (int i = n; i >= 1; i--) {
+                long t = n * j + i;
+                byte[] b = aes.doFinal(ByteBuffer.allocate(16).putLong(a ^ t).putLong(r[i]).array());
+                ByteBuffer bb = ByteBuffer.wrap(b);
+                a = bb.getLong();
+                r[i] = bb.getLong();
+            }
+        }
+        if (a != IV) {                                          // the integrity check
+            throw new SecurityException("integrity check failed, A = " + Long.toHexString(a));
+        }
+        ByteBuffer out = ByteBuffer.allocate(8 * n);
+        for (int i = 1; i <= n; i++) {
+            out.putLong(r[i]);
+        }
+        return out.array();
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-kw-hand}}
+\label{lst:ch5-kw-hand-output}
+\begin{minted}[linenos=false]{text}
+wrapped     : 1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5
+same as the JDK: true
+unwrapped   : 00112233445566778899aabbccddeeff
+damaged: integrity check failed, A = 442bdaee9026b4b5
+\end{minted}
+\end{listing}
+
+The wrapped value \texttt{1fa68b0a\ldots} is the one in the \gls{rfc}. After the damage, $A$ ends as \texttt{442bdaee\ldots} instead of \texttt{a6a6a6a6\ldots}, and the key is refused. The \gls{jdk} reports the same case as an \texttt{InvalidKeyException} with the message ``Integrity check failed''.
+
+\subsubsection{Key Wrap with Padding}
+
+KW needs a multiple of 8 bytes, and at least 16. Keys of other sizes, such as a 20-byte \gls{hmac} key, need KWP (\gls{rfc}~5649). It replaces the fixed value by an \emph{alternative initial value} that records the true length, and pads with zeros (Figure~\ref{fig:ch5-kwp}):
+
+\begin{itemize}
+    \item $A$ = \texttt{A65959A6} followed by the length of the key in bytes as a 32-bit number;
+    \item the key is padded with zero bytes to a multiple of 8;
+    \item if the padded key is a single 8-byte block, it is encrypted with $A$ as one \gls{aes} block; otherwise the KW steps run as before.
+\end{itemize}
+
+On unwrapping, the receiver checks the first four bytes of $A$, that the length fits the number of blocks, and that the padding bytes are zero.
+
+\begin{figure}[H]
+\caption{KWP for a 20-byte key: the initial value records the length}
+\label{fig:ch5-kwp}
+\centering
+\begin{tikzpicture}[x=0.42cm]
+\node[cell,fill=yellow!30,minimum width=4*0.42cm,anchor=west] (c) at (0,0) {A65959A6};
+\node[cell,fill=yellow!30,minimum width=4*0.42cm,anchor=west] (l) at (c.east) {00000014};
+\node[cell,fill=green!15,minimum width=20*0.42cm,anchor=west] (k) at (l.east) {key: 20 bytes};
+\node[cell,fill=white,minimum width=4*0.42cm,anchor=west] (p) at (k.east) {0 0 0 0};
+\draw[decorate,decoration={brace,amplitude=4pt},thick] (c.north west) -- (l.north east) node[midway,above=4pt,font=\scriptsize]{$A$: 8 bytes};
+\draw[decorate,decoration={brace,amplitude=4pt},thick] (k.north west) -- (p.north east) node[midway,above=4pt,font=\scriptsize]{3 blocks of 8 bytes};
+\node[font=\scriptsize,below=0.1cm of l.south east,anchor=north] {length 20 = 0x14};
+\node[font=\scriptsize,below=0.1cm of p] {padding};
+\node[font=\scriptsize] at (16,-1.2) {wrapped: $8 + 24 = 32$ bytes};
+\end{tikzpicture}
+\end{figure}
+
+\subsubsection{Key Wrapping in Java}
+
+Table~\ref{tab:ch5-wrap-names} lists the names under which the SunJCE provider of \gls{jdk}~25 offers the algorithms. Bouncy Castle has \texttt{AESWrap} and \texttt{AESWrapPad} as well.
+
+\begin{table}[H]
+\caption{Key wrap algorithm names in the JDK}
+\label{tab:ch5-wrap-names}
+\centering
+\begin{tabular}{p{3.8cm}p{2.6cm}p{7.0cm}}
+\hline
+\textbf{Name} & \textbf{Older name} & \textbf{Algorithm} \\ \hline\hline
+\texttt{AES/KW/NoPadding} & \texttt{AESWrap} & KW, \gls{rfc}~3394. Keys of 16 bytes or more, in multiples of 8. \\ \hline
+\texttt{AES/KWP/NoPadding} & \texttt{AESWrapPad} & KWP, \gls{rfc}~5649. Keys of any length. \\ \hline
+\texttt{AES/KW/PKCS5Padding} & & KW after PKCS\#5 padding. Not a standard; only for systems that expect it. \\ \hline
+\end{tabular}
+\end{table}
+
+Listing~\ref{lst:ch5-kw-jce} wraps a 256-bit \gls{aes} key, unwraps it, and checks that \texttt{AESWrap} gives the same bytes. It then wraps the 20-byte \gls{hmac} key of the \gls{rfc}~5649 test vector with KWP, and finally tries the same key with KW.
+
+\captionof{listing}{Wrapping keys with the Cipher class}
+\label{lst:ch5-kw-jce}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.security.Key;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+
+/** Wrapping keys with the Cipher class: AES-KW, AES-KWP and the names the JDK gives them. */
+public class KeyWrapJce {
+    public static void main(String[] args) throws Exception {
+        KeyGenerator generator = KeyGenerator.getInstance("AES");
+        generator.init(256);
+        SecretKey kek = generator.generateKey();                 // key-encryption key
+        SecretKey dataKey = generator.generateKey();             // the key to protect
+
+        Cipher wrapper = Cipher.getInstance("AES/KW/NoPadding");
+        wrapper.init(Cipher.WRAP_MODE, kek);
+        byte[] wrapped = wrapper.wrap(dataKey);
+        System.out.println("AES-KW : 32-byte key -> " + wrapped.length + " bytes");
+
+        wrapper.init(Cipher.UNWRAP_MODE, kek);
+        Key back = wrapper.unwrap(wrapped, "AES", Cipher.SECRET_KEY);
+        System.out.println("unwrapped equals the original: " + Arrays.equals(back.getEncoded(), dataKey.getEncoded()));
+
+        Cipher oldName = Cipher.getInstance("AESWrap");
+        oldName.init(Cipher.WRAP_MODE, kek);
+        System.out.println("AESWrap gives the same bytes: " + Arrays.equals(wrapped, oldName.wrap(dataKey)));
+
+        // AES-KWP wraps keys of any length: test vector of RFC 5649, a 20-byte key
+        SecretKeySpec kek192 = new SecretKeySpec(
+                Demo.HEX.parseHex("5840df6e29b02af1ab493b705bf16ea1ae8338f4dcc176a8"), "AES");
+        SecretKeySpec hmacKey = new SecretKeySpec(
+                Demo.HEX.parseHex("c37b7e6492584340bed12207808941155068f738"), "HmacSHA1");
+        Cipher kwp = Cipher.getInstance("AES/KWP/NoPadding");
+        kwp.init(Cipher.WRAP_MODE, kek192);
+        Demo.print("AES-KWP", kwp.wrap(hmacKey));
+
+        try {
+            wrapper.init(Cipher.WRAP_MODE, kek);
+            wrapper.wrap(hmacKey);                                // 20 bytes is not a multiple of 8
+        } catch (Exception e) {
+            System.out.println("AES-KW with 20 bytes: " + e.getClass().getSimpleName());
+        }
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-kw-jce}}
+\label{lst:ch5-kw-jce-output}
+\begin{minted}[linenos=false]{text}
+AES-KW : 32-byte key -> 40 bytes
+unwrapped equals the original: true
+AESWrap gives the same bytes: true
+AES-KWP     : 138bdeaa9b8fa7fc61f97742e72248ee5ae6ae5360d1ae6a5f54f373fa543b6a
+AES-KW with 20 bytes: IllegalBlockSizeException
+\end{minted}
+\end{listing}
+
+The 32-byte key becomes 40 bytes, the KWP result is the value printed in \gls{rfc}~5649, and KW refuses 20 bytes. For an \gls{aes} key, use KW; for anything whose length is not a multiple of 8, use KWP. Private keys of asymmetric algorithms can be wrapped too, as their encoded bytes, with KWP. Wrapping with a public key, so that only the holder of the private key can unwrap, uses \gls{rsa} or key agreement and is covered in a later chapter.
+
+\subsection{The SealedObject Class}
+\label{sec:ch5-sealed}
+
+\texttt{javax.crypto.SealedObject} encrypts an entire Java object. It is an old API, and for new code it is not the first choice: it depends on Java serialization, which is discouraged for new designs. It is covered because it is part of the \gls{jdk} and still appears in existing code, and the last part of this section shows the modern alternative. Its constructor takes any \texttt{Serializable} object and an initialised \texttt{Cipher}. It serializes the object to bytes, encrypts them, and keeps three things: the encrypted bytes, the name of the algorithm, and the encoded parameters of the cipher, such as the nonce (Figure~\ref{fig:ch5-sealed}). A \texttt{SealedObject} is itself \texttt{Serializable}, so it can be written to a file or a socket like any other object.
+
+\begin{figure}[H]
+\caption{What a \texttt{SealedObject} contains}
+\label{fig:ch5-sealed}
+\centering
+\begin{tikzpicture}[node distance=0.6cm]
+\node[ddata] (o) {object};
+\node[dfn,right=of o,minimum width=2.2cm] (s) {serialize};
+\node[dfn,right=of s,minimum width=2.2cm] (c) {Cipher\\\texttt{doFinal}};
+\node[dkey,above=0.4cm of c] (k) {key, nonce};
+\draw[arr] (o) -- (s); \draw[arr] (s) -- (c); \draw[arr] (k) -- (c);
+\node[draw,thick,rounded corners=3pt,right=0.9cm of c,minimum width=5.0cm,minimum height=2.4cm,fill=orange!8] (box) {};
+\node[font=\scriptsize,anchor=north] at (box.north) {\texttt{SealedObject}};
+\node[cell,fill=orange!20,minimum width=4.6cm] (e1) at ($(box.center)+(0,0.35)$) {encrypted bytes};
+\node[cell,fill=gray!15,minimum width=4.6cm,below=0cm of e1] (e2) {\texttt{AES/GCM/NoPadding}};
+\node[cell,fill=yellow!30,minimum width=4.6cm,below=0cm of e2] (e3) {parameters (nonce, tag length)};
+\draw[arr] (c) -- (box);
+\end{tikzpicture}
+\end{figure}
+
+There are three ways to open it:
+
+\begin{itemize}
+    \item \texttt{getObject(Key)} builds a cipher from the stored algorithm name and parameters, so the key is all you need.
+    \item \texttt{getObject(Key, String provider)} does the same with a provider of your choice.
+    \item \texttt{getObject(Cipher)} uses a cipher that you have initialised yourself for decryption.
+\end{itemize}
+
+Each method decrypts the bytes and then \emph{deserializes} them. That second step deserves attention. Java deserialization can create objects of any class on the class path and run code in them, and it has a long history of remote code execution attacks. With an \gls{aead} cipher only a key holder can produce content that decrypts, which limits the risk, but the object read from the outer stream, and any program that uses an unauthenticated cipher such as \gls{cbc}, are still exposed. Since Java~9 (JEP~290), an \texttt{ObjectInputFilter} can restrict which classes may be deserialized. Set one, either in the program or with the \texttt{jdk.serialFilter} system property, and allow only the classes you expect.
+
+Listing~\ref{lst:ch5-sealed} sets a global filter that allows the example's own record, \texttt{SealedObject} itself and \texttt{java.lang}, and rejects everything else. It seals a payment with \gls{aes}-\gls{gcm}, sends it through serialization, and opens it with the key alone. It then seals a \texttt{HashMap} with a new nonce, which the filter does not allow.
+
+\captionof{listing}{Sealing a Serializable object with AES-GCM}
+\label{lst:ch5-sealed}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputFilter;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.Serializable;
+import java.util.HashMap;
+import javax.crypto.Cipher;
+import javax.crypto.SealedObject;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** Sealing a Serializable object with AES-GCM, sending it, and opening it with a filter in place. */
+public class SealedObjectExample {
+    record Payment(String to, long cents) implements Serializable { }
+
+    public static void main(String[] args) throws Exception {
+        // Only our record and a few basic JDK classes may be deserialized; everything else is rejected
+        ObjectInputFilter.Config.setSerialFilter(ObjectInputFilter.Config.createFilter(
+                "com.crypto.ch5.*;javax.crypto.SealedObject;java.lang.*;!*"));
+
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.NONCE));
+        SealedObject sealed = new SealedObject(new Payment("alice", 10_000), cipher);
+        System.out.println("algorithm stored in the object: " + sealed.getAlgorithm());
+
+        byte[] wire = serialize(sealed);                              // e.g. written to a file
+        SealedObject received = (SealedObject) deserialize(wire);
+        Payment payment = (Payment) received.getObject(Demo.KEY);    // decrypts and deserializes
+        System.out.println("opened: " + payment);
+
+        // A sealed HashMap is decrypted, but the filter stops its deserialization
+        cipher.init(Cipher.ENCRYPT_MODE, Demo.KEY, new GCMParameterSpec(128, Demo.HEX.parseHex("000000000000000000000001")));
+        SealedObject other = new SealedObject(new HashMap<String, String>(), cipher);
+        try {
+            other.getObject(Demo.KEY);
+        } catch (Exception e) {
+            System.out.println("filtered: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    static byte[] serialize(Object o) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+            out.writeObject(o);
+        }
+        return bytes.toByteArray();
+    }
+
+    static Object deserialize(byte[] data) throws Exception {
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(data))) {
+            return in.readObject();
+        }
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-sealed}}
+\label{lst:ch5-sealed-output}
+\begin{minted}[linenos=false]{text}
+algorithm stored in the object: AES/GCM/NoPadding
+opened: Payment[to=alice, cents=10000]
+filtered: InvalidClassException: filter status: REJECTED
+\end{minted}
+\end{listing}
+
+The output confirms that the object stores the algorithm with its parameters: \texttt{getObject(Key)} opened it without being told the nonce. The \texttt{HashMap} was decrypted, but the filter stopped its deserialization with an \texttt{InvalidClassException}.
+
+Points to remember:
+
+\begin{itemize}
+    \item The cipher is used once by the constructor. With \gls{gcm}, give it a new nonce for every object, as the example does.
+    \item Choose an \gls{aead} cipher. With \gls{cbc} or \gls{ctr}, a changed \texttt{SealedObject} is decrypted and deserialized without any check.
+    \item The format is Java serialization, so only Java programs can read it, and class changes can break old data. For data shared with other systems or kept for a long time, and in fact for any new code, encode it in a neutral format such as \gls{json} or Protocol Buffers, encrypt it with \gls{gcm}, and put the type and version in the \gls{aad}.
+\end{itemize}
+
+\subsubsection{The Modern Alternative}
+
+For new code, do the two steps yourself and keep them apart: turn the data into bytes in a format you control, then encrypt the bytes with \gls{gcm}. Listing~\ref{lst:ch5-sealed-alt} does this with a \texttt{record}. For simplicity the record is written with a tiny fixed binary encoding from the \gls{jdk}; in a real project use \gls{json} or Protocol Buffers there. The nonce is random and is stored in front of the ciphertext, and the type and version of the data (\texttt{payment/v1}) go into the \gls{aad}.
+
+\captionof{listing}{A record encrypted with AES-GCM, with the type and version as AAD}
+\label{lst:ch5-sealed-alt}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** The modern alternative: a record, an explicit encoding, AES-GCM, and the type and version as AAD. */
+public class SealedAlternative {
+    record Payment(String to, long cents) {
+        // An explicit format with fixed fields. In a real project use JSON or Protocol Buffers here.
+        byte[] encode() throws IOException {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (DataOutputStream out = new DataOutputStream(bytes)) {
+                out.writeUTF(to);
+                out.writeLong(cents);
+            }
+            return bytes.toByteArray();
+        }
+
+        static Payment decode(byte[] data) throws IOException {
+            try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
+                return new Payment(in.readUTF(), in.readLong());
+            }
+        }
+    }
+
+    static final SecureRandom RANDOM = new SecureRandom();
+
+    /** Returns nonce || ciphertext || tag. */
+    static byte[] seal(SecretKey key, byte[] plain, String context) throws GeneralSecurityException {
+        byte[] nonce = new byte[12];
+        RANDOM.nextBytes(nonce);
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
+        c.updateAAD(context.getBytes(StandardCharsets.UTF_8));
+        byte[] body = c.doFinal(plain);
+        byte[] out = Arrays.copyOf(nonce, 12 + body.length);
+        System.arraycopy(body, 0, out, 12, body.length);
+        return out;
+    }
+
+    static byte[] open(SecretKey key, byte[] blob, String context) throws GeneralSecurityException {
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, blob, 0, 12));
+        c.updateAAD(context.getBytes(StandardCharsets.UTF_8));
+        return c.doFinal(blob, 12, blob.length - 12);
+    }
+
+    public static void main(String[] args) throws Exception {
+        byte[] blob = seal(Demo.KEY, new Payment("alice", 10_000).encode(), "payment/v1");
+        System.out.println("stored bytes: " + blob.length + " (12 nonce + 15 data + 16 tag)");
+
+        // Opening is plain decryption: no class is created before the tag has been checked
+        System.out.println("opened: " + Payment.decode(open(Demo.KEY, blob, "payment/v1")));
+
+        try {
+            open(Demo.KEY, blob, "payment/v2");
+        } catch (GeneralSecurityException e) {
+            System.out.println("wrong context: " + e.getClass().getSimpleName());
+        }
+        blob[20] ^= 1;
+        try {
+            open(Demo.KEY, blob, "payment/v1");
+        } catch (GeneralSecurityException e) {
+            System.out.println("damaged data: " + e.getClass().getSimpleName());
+        }
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch5-sealed-alt}}
+\label{lst:ch5-sealed-alt-output}
+\begin{minted}[linenos=false]{text}
+stored bytes: 43 (12 nonce + 15 data + 16 tag)
+opened: Payment[to=alice, cents=10000]
+wrong context: AEADBadTagException
+damaged data: AEADBadTagException
+\end{minted}
+\end{listing}
+
+The stored value is 43 bytes: 12 for the nonce, 15 for the data and 16 for the tag. Compared with \texttt{SealedObject}:
+\begin{itemize}
+    \item Decryption returns plain bytes. No class is created until the tag has been checked and the decoder has read the fields, so there is no deserialization attack and no \texttt{ObjectInputFilter} to maintain.
+    \item The format is yours. Other languages can read it, and renaming a Java class does not break stored data.
+    \item The \gls{aad} binds the data to its meaning. The same ciphertext opened as \texttt{payment/v2} fails with an \texttt{AEADBadTagException}, and so does a damaged byte, so an old record cannot be replayed as another type or version.
+    \item The nonce handling is visible: every call to \texttt{seal} draws a new random 12-byte nonce, which is safe for a moderate number of messages per key (see the limits of \gls{gcm} above).
+\end{itemize}
+
+\subsection{Choosing a Tool}
+
+Table~\ref{tab:ch5-choose} matches common needs to the tools of this chapter.
+
+\begin{table}[H]
+\caption{Choosing an authenticated encryption tool}
+\label{tab:ch5-choose}
+\centering
+\begin{tabular}{p{5.4cm}p{8.6cm}}
+\hline
+\textbf{Need} & \textbf{Choice} \\ \hline\hline
+Encrypt messages or records, \gls{aes} hardware & \gls{aes}-\gls{gcm}, 12-byte nonce from a counter or \texttt{SecureRandom}, 128-bit tag \\ \hline
+Encrypt on devices without \gls{aes} hardware & ChaCha20-Poly1305 \\ \hline
+Very many messages with random nonces & XChaCha20-Poly1305, or \gls{gcm} with regular key changes \\ \hline
+Nonces might repeat & \gls{gcm}-\gls{siv} \\ \hline
+A protocol or device requires it & \gls{ccm} (Wi-Fi, Bluetooth, IoT), as specified \\ \hline
+Large files & \gls{gcm} in chunks, each with its own nonce and its position in the \gls{aad} \\ \hline
+Store or send a symmetric key & AES-KW (\texttt{AES/KW/NoPadding}) under a \gls{kek} \\ \hline
+Store a key of any length & AES-KWP (\texttt{AES/KWP/NoPadding}) \\ \hline
+Store a Java object & Encode it (record with \gls{json} or Protocol Buffers), then \gls{aes}-\gls{gcm} with type and version as \gls{aad} \\ \hline
+Existing code that already uses Java serialization, short-lived and Java only & \texttt{SealedObject} with \gls{aes}-\gls{gcm} and an \texttt{ObjectInputFilter} \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{Summary}
+
+\begin{itemize}
+    \item Encryption alone is malleable: in a stream mode, flipping a ciphertext bit flips the plaintext bit. Always authenticate.
+    \item An \gls{aead} cipher encrypts the plaintext, authenticates it together with associated data that stays readable, and returns nothing if the tag is wrong. Use the \gls{aad} to bind a ciphertext to its context.
+    \item \gls{aes}-\gls{gcm} is counter mode plus GHASH, a polynomial evaluated at $H = E_K(0)$ in GF($2^{128}$) (Section~\ref{sec:ch5-gf}). A repeated nonce leaks the \gls{xor} of the plaintexts and lets an attacker recover $H$ and forge messages.
+    \item ChaCha20-Poly1305 makes a one-time Poly1305 key from block 0 of the key stream and encrypts from block 1. XChaCha20 extends the nonce to 192 bits so that random nonces are safe.
+    \item The \gls{jdk} refuses a repeated key and nonce on the same \texttt{Cipher} object, but cannot see repeats across objects. Unique nonces are the programmer's job.
+    \item The \gls{jdk} releases \gls{gcm} plaintext only after the tag is checked; Bouncy Castle releases it earlier. Do not use output before decryption has finished.
+    \item \gls{ccm}, EAX and \gls{ocb} are alternatives with other trade-offs. \gls{gcm}-\gls{siv} survives a repeated nonce, at the cost of two passes.
+    \item Key wrapping (KW, KWP) is deterministic authenticated encryption for keys, with a fixed or length-carrying initial value as its integrity check. Use \texttt{WRAP\_MODE} and \texttt{UNWRAP\_MODE}.
+    \item \texttt{SealedObject} stores an encrypted serialized object with its algorithm and parameters. Use an \gls{aead} cipher and an \texttt{ObjectInputFilter}. For new code prefer to encode the data yourself and encrypt it with \gls{gcm}, with the type and version as \gls{aad}.
+\end{itemize}
+
+\subsection{Further Reading}
+
+\begin{itemize}
+    \item \href{https://www.rfc-editor.org/rfc/rfc5116}{RFC 5116: An Interface and Algorithms for Authenticated Encryption}
+    \item \href{https://csrc.nist.gov/pubs/sp/800/38/d/final}{NIST SP 800-38D: Galois/Counter Mode (GCM) and GMAC}
+    \item \href{https://csrc.nist.gov/pubs/sp/800/38/c/upd1/final}{NIST SP 800-38C: the CCM mode} and \href{https://www.rfc-editor.org/rfc/rfc3610}{RFC 3610: Counter with CBC-MAC (CCM)}
+    \item \href{https://www.rfc-editor.org/rfc/rfc8439}{RFC 8439: ChaCha20 and Poly1305 for IETF Protocols}
+    \item \href{https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha}{IETF draft: XChaCha, eXtended-nonce ChaCha and AEAD\_XChaCha20\_Poly1305}
+    \item \href{https://www.rfc-editor.org/rfc/rfc8452}{RFC 8452: AES-GCM-SIV, Nonce Misuse-Resistant Authenticated Encryption}
+    \item \href{https://www.rfc-editor.org/rfc/rfc7253}{RFC 7253: The OCB Authenticated-Encryption Algorithm}
+    \item \href{https://web.cs.ucdavis.edu/~rogaway/papers/eax.pdf}{Bellare, Rogaway and Wagner: The EAX Mode of Operation}
+    \item \href{https://csrc.nist.gov/pubs/sp/800/38/f/final}{NIST SP 800-38F: Methods for Key Wrapping (KW, KWP)}
+    \item \href{https://www.rfc-editor.org/rfc/rfc3394}{RFC 3394: AES Key Wrap Algorithm} and \href{https://www.rfc-editor.org/rfc/rfc5649}{RFC 5649: AES Key Wrap with Padding}
+    \item \href{https://csrc.nist.gov/csrc/media/projects/block-cipher-techniques/documents/bcm/comments/800-38-series-drafts/gcm/joux_comments.pdf}{Antoine Joux: Authentication failures in NIST version of GCM} (the forbidden attack)
+    \item \href{https://eprint.iacr.org/2016/475}{Böck, Zauner, Devlin, Somorovsky and Jovanovic: Nonce-Disrespecting Adversaries: Practical Forgery Attacks on GCM in TLS}
+    \item \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Cipher.html}{Java 25 API: \texttt{Cipher}}, \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/GCMParameterSpec.html}{\texttt{GCMParameterSpec}}, \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/SealedObject.html}{\texttt{SealedObject}} and \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ObjectInputFilter.html}{\texttt{ObjectInputFilter}}
+    \item \href{https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html}{Java Security Standard Algorithm Names}
+\end{itemize}
+
+\subsubsection{Books}
+
+\begin{itemize}
+    \item Jean-Philippe Aumasson, \href{https://nostarch.com/serious-cryptography-2nd-edition}{\emph{Serious Cryptography}, 2nd edition} (No Starch Press): a chapter on authenticated encryption covers \gls{gcm}, \gls{ocb} and \gls{siv}.
+    \item David Wong, \href{https://www.manning.com/books/real-world-cryptography}{\emph{Real-World Cryptography}} (Manning): authenticated encryption, \gls{aes}-\gls{gcm} and ChaCha20-Poly1305 in practice.
+    \item Niels Ferguson, Bruce Schneier and Tadayoshi Kohno, \href{https://www.schneier.com/books/cryptography-engineering/}{\emph{Cryptography Engineering}} (Wiley).
+\end{itemize}
+
+\subsubsection{Videos}
+
+\begin{itemize}
+    \item Computerphile, \href{https://www.youtube.com/watch?v=-fpVv_T4xwA}{\emph{AES GCM (Advanced Encryption Standard in Galois Counter Mode)}} (YouTube).
+    \item Christof Paar, \href{https://www.youtube.com/watch?v=4FBgb2uobWI}{\emph{Lecture 9: Modes of Operation for Block Ciphers}} (YouTube).
+    \item IACR, \href{https://www.youtube.com/watch?v=4IQTvr4fQvU}{\emph{Online Authenticated Encryption and its Nonce Reuse Misuse Resistance}} (YouTube).
+\end{itemize}
+
+\subsubsection{Online Courses}
+
+\begin{itemize}
+    \item Coursera, Stanford: \href{https://www.coursera.org/learn/crypto}{\emph{Cryptography I}}, taught by Dan Boneh. The week on authenticated encryption explains why encrypt-then-\gls{mac} and \gls{aead} modes are needed.
+\end{itemize}
+
+\subsubsection{Practice}
+
+\begin{itemize}
+    \item \href{https://cryptopals.com/sets/8}{Cryptopals set 8}: key-recovery attacks on \gls{gcm} with repeated nonces and with truncated tags.
+    \item \href{https://aes.cryptohack.org/forbidden_fruit/}{CryptoHack: Forbidden Fruit}: forge an \gls{aes}-\gls{gcm} tag after a nonce reuse.
+    \item \href{https://cryptohack.org/courses/symmetric/}{CryptoHack: Symmetric Ciphers}: a course of puzzles on block cipher modes.
+    \item \href{https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program}{NIST Cryptographic Algorithm Validation Program}: test vectors for \gls{gcm}, \gls{ccm} and key wrapping.
+\end{itemize}
+

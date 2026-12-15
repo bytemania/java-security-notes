@@ -3090,7 +3090,7 @@ GCM & no & unique nonce & yes & Preferred: encrypts and authenticates \\ \hline
 \end{tabularx}
 \end{table}
 
-For new designs, choose an authenticated cipher: \gls{aes} in \gls{gcm} mode, or ChaCha20-Poly1305. Both are covered with authentication in a later chapter. The modes in Table~\ref{tab:ch2-modes} that only encrypt remain important to understand, because authenticated modes are built on them and older systems still use them. NIST IR~8459 reviews the weaknesses of the SP~800-38 modes.
+For new designs, choose an authenticated cipher: \gls{aes} in \gls{gcm} mode, or ChaCha20-Poly1305. Both are covered with authentication in Section~\ref{sec:authenc}. The modes in Table~\ref{tab:ch2-modes} that only encrypt remain important to understand, because authenticated modes are built on them and older systems still use them. NIST IR~8459 reviews the weaknesses of the SP~800-38 modes.
 
 Table~\ref{tab:ch2-cipher-compare} compares the ciphers themselves. The last column says whether the cipher is considered secure today when it is used correctly.
 
