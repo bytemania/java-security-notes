@@ -55,7 +55,7 @@ disparate computer architectures.
 \gls{asn1} specifications are organized into self-contained modules.
 A module defines a scope for types and values, governed by an optional \gls{oid}:
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{ASN.1 Module Organization}
 \label{lst:asn1-module}
 \begin{minted}{text}
@@ -468,7 +468,7 @@ each field with only the bits its constraint needs.
 }
 \end{figure}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \centering
 \caption{Encoded size of the same value under each encoding.}
 \label{fig:asn1-size}
@@ -553,7 +553,7 @@ matching for \texttt{switch}, text blocks, virtual threads, and the
 Java 25 simplified entry point (instance \texttt{main} and 
 \texttt{java.lang.IO}).
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{build.gradle.kts}
 \label{lst:tutorial-gradle}
 \begin{minted}{kotlin}
@@ -639,8 +639,7 @@ public record UserProfileMetadata(String department, boolean active)
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
-\caption{UserProfile.java}
+\captionof{listing}{UserProfile.java}
 \label{lst:tutorial-profile}
 \begin{minted}{java}
 package com.crypto.asn1.model;
@@ -689,7 +688,6 @@ public record UserProfile(String name, int age, LocalDate dateOfBirth,
     }
 }
 \end{minted}
-\end{listing}
 
 \subsubsection{BER Codec}
 
@@ -879,6 +877,237 @@ public class NodeRunner {
 }
 \end{minted}
 
+\subsection{Post-Quantum Keys in ASN.1}
+\label{sec:asn1-pq}
+
+A quantum computer does nothing to \gls{asn1} itself: it is a notation and a set of encodings, with no secret to attack. What changes is what the structures carry. The post-quantum algorithms of Section~\ref{sec:ch1-pq} reuse the structures that already hold \gls{rsa} and \gls{ec} keys, X.509's \texttt{SubjectPublicKeyInfo} for public keys and PKCS~\#8 (\texttt{OneAsymmetricKey}, \gls{rfc}~5958) for private keys, with new object identifiers and much larger contents. Three \glspl{rfc} define them: \gls{rfc}~9881 for \gls{mldsa}, \gls{rfc}~9935 for \gls{mlkem} and \gls{rfc}~9909 for \gls{slhdsa}.
+
+\subsubsection{Object Identifiers}
+
+Each parameter set has its own \gls{oid} under the \gls{nist} arc \texttt{2.16.840.1.101.3.4}, so the \gls{oid} alone says both the algorithm and its security level (Table~\ref{tab:asn1-pq-oids}). Unlike an \gls{ec} key, whose \texttt{AlgorithmIdentifier} names the curve in its parameters, the parameters field is \textbf{absent} for all three algorithms.
+
+\begin{table}[htbp]
+\caption{Object identifiers of the post-quantum standards}
+\label{tab:asn1-pq-oids}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{5.6cm}>{\raggedright\arraybackslash}p{2.2cm}}
+\hline
+\textbf{Algorithm} & \textbf{OID} & \textbf{Defined in} \\ \hline\hline
+ML-KEM-512, -768, -1024 & \texttt{2.16.840.1.101.3.4.4.1} to \texttt{.4.3} & RFC 9935 \\ \hline
+ML-DSA-44, -65, -87 & \texttt{2.16.840.1.101.3.4.3.17} to \texttt{.3.19} & RFC 9881 \\ \hline
+SLH-DSA (12 parameter sets) & \texttt{2.16.840.1.101.3.4.3.20} to \texttt{.3.31} & RFC 9909 \\ \hline
+\end{tabular}
+\end{table}
+
+Hybrids follow the same pattern. A composite \gls{mldsa} key, which joins an \gls{mldsa} key with a classical one, has one \gls{oid} for each pair of algorithms (\gls{rfc}~10073); composite \gls{mlkem} is still an Internet-Draft.
+
+\subsubsection{Public and Private Keys}
+
+Figure~\ref{fig:asn1-pq-encoding} shows both encodings of an \gls{mldsa}-65 key, with the \gls{der} bytes of each header.
+
+\begin{itemize}
+    \item \textbf{Public key.} The \texttt{BIT STRING} of the \texttt{SubjectPublicKeyInfo} holds the raw public key of the FIPS standard, with no further \gls{asn1} inside. The headers add exactly 22 bytes, whatever the parameter set: 4 for the outer \texttt{SEQUENCE}, 13 for the \texttt{AlgorithmIdentifier} and 5 for the \texttt{BIT STRING}. Keys of 1--3~KB need two-byte lengths (\texttt{82~LL~LL}), which \gls{der} handles without any change.
+    \item \textbf{Private key.} The \texttt{privateKey} \texttt{OCTET STRING} of PKCS~\#8 holds a \texttt{CHOICE} of three forms. The \textbf{seed} form, tagged \texttt{[0]}, keeps only the random seed from which key generation starts: 32 bytes for \gls{mldsa} and 64 for \gls{mlkem}. The \textbf{expandedKey} form keeps the private key as FIPS 203 or 204 defines it, 4,032 bytes for \gls{mldsa}-65. The \textbf{both} form keeps the two in a \texttt{SEQUENCE}.
+\end{itemize}
+
+\begin{figure}[htbp]
+\caption{The DER encoding of an ML-DSA-65 public key (top) and private key (bottom)}
+\label{fig:asn1-pq-encoding}
+\centering
+\begin{tikzpicture}[
+  fld/.style={draw,rounded corners=2pt,fill=white,align=left,font=\footnotesize,
+    anchor=north west,inner sep=3pt},
+  hdr/.style={font=\footnotesize,anchor=north west,align=left},
+]
+% ---- Panel 1: SubjectPublicKeyInfo ----
+\draw[dashed,rounded corners=6pt] (-0.3,0.55) rectangle (12.6,-3.15);
+\node[font=\small\bfseries,anchor=west] at (-0.1,0.25) {Public key: SubjectPublicKeyInfo, 1,974 bytes};
+\draw[rounded corners=3pt,fill=blue!8] (0,-0.1) rectangle (12.3,-2.95);
+\node[hdr] at (0.1,-0.15) {\texttt{30 82 07 B2}\quad \texttt{SEQUENCE}};
+\draw[rounded corners=3pt,fill=yellow!25] (0.3,-0.65) rectangle (12.0,-1.65);
+\node[hdr] at (0.4,-0.7) {\texttt{30 0B}\quad \texttt{AlgorithmIdentifier}, with no parameters};
+\node[fld,text width=10.9cm] at (0.6,-1.08) {\texttt{06 09 60 86 48 01 65 03 04 03 12}\quad OID 2.16.840.1.101.3.4.3.18 (ML-DSA-65)};
+\draw[rounded corners=3pt,fill=green!15] (0.3,-1.85) rectangle (12.0,-2.8);
+\node[hdr] at (0.4,-1.9) {\texttt{03 82 07 A1 00}\quad \texttt{BIT STRING} (no unused bits)};
+\node[fld,text width=10.9cm] at (0.6,-2.3) {raw public key $\rho \,\|\, t_1$ of FIPS 204: 1,952 bytes};
+% ---- Panel 2: OneAsymmetricKey ----
+\begin{scope}[yshift=-4.0cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.55) rectangle (12.6,-4.75);
+\node[font=\small\bfseries,anchor=west] at (-0.1,0.25) {Private key: PKCS \#8 OneAsymmetricKey};
+\draw[rounded corners=3pt,fill=blue!8] (0,-0.1) rectangle (12.3,-4.55);
+\node[hdr] at (0.1,-0.15) {\texttt{30 \ldots}\quad \texttt{SEQUENCE}};
+\node[fld,text width=10.9cm] at (0.3,-0.6) {\texttt{02 01 00}\quad version 0};
+\node[fld,text width=10.9cm] at (0.3,-1.15) {\texttt{30 0B 06 09 \ldots 12}\quad \texttt{AlgorithmIdentifier}, the same OID as the public key};
+\draw[rounded corners=3pt,fill=orange!18] (0.3,-1.75) rectangle (12.0,-4.4);
+\node[hdr] at (0.4,-1.8) {\texttt{04 \ldots}\quad \texttt{privateKey OCTET STRING}, which holds one of three forms of a \texttt{CHOICE}:};
+\node[fld,text width=3.35cm,minimum height=1.75cm] at (0.55,-2.3) {\textbf{seed}\\\texttt{80 20}\\\texttt{[0]} 32-byte seed\\PKCS \#8: 54 bytes\\JDK default};
+\node[fld,text width=3.35cm,minimum height=1.75cm] at (4.25,-2.3) {\textbf{expandedKey}\\\texttt{04 82 0F C0}\\\texttt{OCTET STRING}\\4,032-byte FIPS 204\\private key};
+\node[fld,text width=3.35cm,minimum height=1.75cm] at (7.95,-2.3) {\textbf{both}\\\texttt{30 82 \ldots}\\\texttt{SEQUENCE} of seed\\and expandedKey\\BC default};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+The seed is the better form. It is small, it determines both the expanded private key and the public key, and \gls{rfc}~9881 and \gls{rfc}~9935 recommend it. The expanded key cannot be turned back into the seed, so a key that is stored only in expanded form can never be exported in seed form. The \textbf{both} form needs care on import, because its seed and expanded key may not match. \gls{rfc}~9881 asks the recipient to regenerate the expanded key from the seed and to reject the key if the two differ; its Appendix~C.4 has inconsistent keys to test with. When parsing, the tag tells the forms apart: \texttt{0x80} for the seed, \texttt{0x04} for the expanded key and \texttt{0x30} for both. The length must not be used for this.
+
+\gls{slhdsa} has no seed form. Its private key is a plain \texttt{OCTET STRING} that joins four $n$-byte values, $\mathit{SK.seed} \,\|\, \mathit{SK.prf} \,\|\, \mathit{PK.seed} \,\|\, \mathit{PK.root}$, and its public key holds the last two. With $n = 16$ for the 128-bit sets, that is 64 and 32 bytes.
+
+Table~\ref{tab:asn1-pq-sizes} compares the sizes of the encoded keys, as measured with Java 25.0.5.1 and Bouncy Castle 1.87. The \gls{rsa} private key varies by a byte from key to key, because its integers vary in length.
+
+\begin{table}[htbp]
+\caption{Sizes in bytes of encoded keys}
+\label{tab:asn1-pq-sizes}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{3.8cm}>{\raggedright\arraybackslash}p{3.6cm}}
+\hline
+\textbf{Key} & \textbf{SubjectPublicKeyInfo} & \textbf{PKCS \#8 private key} \\ \hline\hline
+Ed25519 & 44 & 48 \\ \hline
+ECDSA P-256 & 91 & 67 \\ \hline
+RSA-3072 & 422 & 1,794 to 1,795 \\ \hline
+ML-KEM-768, JDK (seed) & 1,206 & 86 \\ \hline
+ML-KEM-768, BC (both) & 1,206 & 2,498 \\ \hline
+ML-DSA-65, JDK (seed) & 1,974 & 54 \\ \hline
+ML-DSA-65, BC (both) & 1,974 & 4,098 \\ \hline
+SLH-DSA-SHA2-128s, BC & 50 & 84 \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Reading the Encodings with Bouncy Castle}
+
+Listing~\ref{lst:asn1-pq-formats} generates \gls{mldsa}-65 and \gls{mlkem}-768 key pairs with the \gls{jdk} and with Bouncy Castle, and takes their encodings apart with the \gls{asn1} classes of this chapter. \texttt{PrivateKeyInfo.parsePrivateKey()} parses the contents of the \texttt{privateKey} \texttt{OCTET STRING}, and the class of the result shows which form of the \texttt{CHOICE} is present. The program then checks a test vector: the seed-form \gls{mldsa}-44 private key of \gls{rfc}~9881, Appendix~C.1.1.1, must give the public key of Appendix~C.2. The public key is compared through its SHA-256 hash, which was computed from the \gls{rfc} text. Finally, the \gls{jdk} loads the same key, signs with it, and Bouncy Castle verifies the signature.
+
+\needspace{6\baselineskip}
+\captionof{listing}{Taking post-quantum key encodings apart, and checking RFC 9881}
+\label{lst:asn1-pq-formats}
+\begin{minted}{java}
+package com.crypto.asn1.pq;
+
+import java.nio.charset.StandardCharsets;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.Security;
+import java.security.Signature;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.util.Base64;
+import java.util.HexFormat;
+import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.ASN1Primitive;
+import org.bouncycastle.asn1.ASN1Sequence;
+import org.bouncycastle.asn1.ASN1TaggedObject;
+import org.bouncycastle.asn1.pkcs.PrivateKeyInfo;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.jcajce.interfaces.MLDSAPrivateKey;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** Inspects the ASN.1 encodings of post-quantum keys and checks RFC 9881. */
+public class PqKeyFormats {
+    // RFC 9881, Appendix C.1.1.1: ML-DSA-44 private key, seed format,
+    // seed 000102...1e1f
+    static final String RFC_SEED_KEY = "MDQCAQAwCwYJYIZIAWUDBAMRBCKAIAABAgMEBQ"
+            + "YHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
+    // SHA-256 of the DER public key of RFC 9881, Appendix C.2 (ML-DSA-44)
+    static final String RFC_PUB_SHA256 =
+            "837832708c5236d951581f1fddf2b79991b3424a0486d16da1ddad0fd69701be";
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+
+        describe("JDK", KeyPairGenerator.getInstance("ML-DSA-65", "SUN"));
+        describe("BC", KeyPairGenerator.getInstance("ML-DSA-65", "BC"));
+        describe("JDK", KeyPairGenerator.getInstance("ML-KEM-768", "SunJCE"));
+        describe("BC", KeyPairGenerator.getInstance("ML-KEM-768", "BC"));
+
+        // Test vector: the seed-format key of RFC 9881 gives its public key
+        PKCS8EncodedKeySpec spec =
+                new PKCS8EncodedKeySpec(Base64.getDecoder().decode(RFC_SEED_KEY));
+        PrivateKey bcKey =
+                KeyFactory.getInstance("ML-DSA", "BC").generatePrivate(spec);
+        PublicKey pub = ((MLDSAPrivateKey) bcKey).getPublicKey();
+        byte[] hash = MessageDigest.getInstance("SHA-256").digest(pub.getEncoded());
+        System.out.println("RFC 9881 public key matches: "
+                + HexFormat.of().formatHex(hash).equals(RFC_PUB_SHA256));
+
+        // The JDK reads the same seed-format key; BC verifies its signature
+        PrivateKey jdkKey =
+                KeyFactory.getInstance("ML-DSA", "SUN").generatePrivate(spec);
+        byte[] msg = "post-quantum".getBytes(StandardCharsets.UTF_8);
+        Signature signer = Signature.getInstance("ML-DSA", "SUN");
+        signer.initSign(jdkKey);
+        signer.update(msg);
+        byte[] sig = signer.sign();
+        Signature verifier = Signature.getInstance("ML-DSA", "BC");
+        verifier.initVerify(pub);
+        verifier.update(msg);
+        System.out.println("JDK signature verified by BC: " + verifier.verify(sig));
+    }
+
+    static void describe(String who, KeyPairGenerator kpg) throws Exception {
+        KeyPair kp = kpg.generateKeyPair();
+        byte[] spkiDer = kp.getPublic().getEncoded();
+        byte[] pkcs8Der = kp.getPrivate().getEncoded();
+        SubjectPublicKeyInfo spki = SubjectPublicKeyInfo.getInstance(spkiDer);
+        PrivateKeyInfo info = PrivateKeyInfo.getInstance(pkcs8Der);
+
+        System.out.printf("%s %s, OID %s, parameters %s%n", who, kpg.getAlgorithm(),
+                spki.getAlgorithm().getAlgorithm(),
+                spki.getAlgorithm().getParameters() == null ? "absent" : "present");
+        System.out.printf("  public key:  %d bytes, SubjectPublicKeyInfo %d bytes%n",
+                spki.getPublicKeyData().getOctets().length, spkiDer.length);
+
+        // The OCTET STRING privateKey holds a CHOICE, told apart by its tag
+        ASN1Primitive key = info.parsePrivateKey().toASN1Primitive();
+        String form;
+        if (key instanceof ASN1TaggedObject tagged) {
+            int n = ASN1OctetString.getInstance(tagged, false).getOctets().length;
+            form = "seed [0], " + n + "-byte seed";
+        } else if (key instanceof ASN1Sequence both) {
+            int seed = octets(both, 0).length;
+            int exp = octets(both, 1).length;
+            form = "both, " + seed + "-byte seed and " + exp + "-byte expanded key";
+        } else {
+            int n = ASN1OctetString.getInstance(key).getOctets().length;
+            form = "expandedKey, " + n + " bytes";
+        }
+        System.out.printf("  private key: %s; PKCS#8 %d bytes%n",
+                form, pkcs8Der.length);
+    }
+
+    static byte[] octets(ASN1Sequence seq, int index) {
+        return ASN1OctetString.getInstance(seq.getObjectAt(index)).getOctets();
+    }
+}
+\end{minted}
+
+Listing~\ref{lst:asn1-pq-formats-output} shows the output. Both libraries produce the same public key encoding, but they store private keys differently: the \gls{jdk} writes the seed form, 54 bytes for \gls{mldsa}-65, and Bouncy Castle writes the both form, 4,098 bytes. Each library also reads the other's private keys, in both directions; this was checked separately for both algorithms. The last two lines show that the \gls{rfc} test vector matches, and that a key in seed form works the same in both libraries.
+
+\begin{listing}[H]
+\caption{Output of the key encoding program}
+\label{lst:asn1-pq-formats-output}
+\begin{minted}[linenos=false]{text}
+JDK ML-DSA-65, OID 2.16.840.1.101.3.4.3.18, parameters absent
+  public key:  1952 bytes, SubjectPublicKeyInfo 1974 bytes
+  private key: seed [0], 32-byte seed; PKCS#8 54 bytes
+BC ML-DSA-65, OID 2.16.840.1.101.3.4.3.18, parameters absent
+  public key:  1952 bytes, SubjectPublicKeyInfo 1974 bytes
+  private key: both, 32-byte seed and 4032-byte expanded key; PKCS#8 4098 bytes
+JDK ML-KEM-768, OID 2.16.840.1.101.3.4.4.2, parameters absent
+  public key:  1184 bytes, SubjectPublicKeyInfo 1206 bytes
+  private key: seed [0], 64-byte seed; PKCS#8 86 bytes
+BC ML-KEM-768, OID 2.16.840.1.101.3.4.4.2, parameters absent
+  public key:  1184 bytes, SubjectPublicKeyInfo 1206 bytes
+  private key: both, 64-byte seed and 2400-byte expanded key; PKCS#8 2498 bytes
+RFC 9881 public key matches: true
+JDK signature verified by BC: true
+\end{minted}
+\end{listing}
+
+The size of a post-quantum key has consequences beyond \gls{asn1}. A structure that holds several keys or signatures, such as a certificate chain, grows by kilobytes. Code that limits the length of a field, allocates a fixed buffer, or assumes that a length fits in one byte must be checked. The later chapters on certificates and key storage come back to these sizes.
+
 \subsection{Chapter Summary}
 \label{sec:asn1-summary}
 
@@ -893,6 +1122,7 @@ heterogeneous systems to exchange the same structures reliably.
     \item \textbf{Encoding rules.} \gls{ber}, \gls{per}, \gls{xer} and \gls{ecn} encode the same abstract value in different ways (Figure~\ref{fig:asn1-overview}). The size comparison in Figure~\ref{fig:asn1-size} shows the trade-off: the more an encoding relies on the schema, the smaller the message, but the less self-describing it is.
     \item \textbf{Tooling.} \gls{asn1} compilers generate language bindings and codecs from a specification (Figure~\ref{fig:asn1-toolchain}), and the notation is used alongside \gls{sdl} and \gls{ttcn}-3 in telecommunications (Figure~\ref{fig:asn1-ecosystem}).
     \item \textbf{Bouncy Castle.} The \texttt{org.bouncycastle.asn1} package gives low-level, hand-written control over \gls{asn1} structures. In the tutorial, two Java records modelled a protocol message, which was sent over a socket as \gls{der} and as \gls{ber} (Listings~\ref{lst:tutorial-profile}--\ref{lst:tutorial-noderunner}).
+    \item \textbf{Post-quantum keys.} \gls{mlkem}, \gls{mldsa} and \gls{slhdsa} keys use the same \texttt{SubjectPublicKeyInfo} and PKCS~\#8 structures, with one \gls{oid} per parameter set and no parameters. The public key is the raw FIPS key; the private key is a \texttt{CHOICE} of seed, expanded key or both, and the \gls{jdk} and Bouncy Castle choose different forms (Section~\ref{sec:asn1-pq}).
 \end{itemize}
 
 Two practical points are worth remembering when working with real systems. First, always decode with the same schema the sender used, especially for \gls{per} and \gls{ecn}, which cannot be parsed without it. Second, whenever a value is signed or hashed, re-encode it with \gls{der}, or verify the original bytes. Never sign a structure that has been decoded and re-serialised with a more permissive rule set.
@@ -904,6 +1134,8 @@ Two practical points are worth remembering when working with real systems. First
     \item Olivier Dubuisson, \emph{ASN.1: Communication Between Heterogeneous Systems}, and John Larmouth, \emph{ASN.1 Complete}. Both are freely available online and cover the notation in depth.
     \item \gls{rfc} 5280 (X.509 certificates and \glspl{crl}) and \gls{rfc} 5652 (Cryptographic Message Syntax), for \gls{asn1} modules used in real \gls{pki} deployments.
     \item The Bouncy Castle documentation and the Javadoc for \texttt{org.bouncycastle.asn1}.
+    \item \href{https://www.rfc-editor.org/rfc/rfc9881}{\gls{rfc}~9881}, \href{https://www.rfc-editor.org/rfc/rfc9935}{\gls{rfc}~9935} and \href{https://www.rfc-editor.org/rfc/rfc9909}{\gls{rfc}~9909}: the algorithm identifiers and key formats of \gls{mldsa}, \gls{mlkem} and \gls{slhdsa} in X.509, each with example keys in its appendices.
+    \item \href{https://www.rfc-editor.org/rfc/rfc5958.html}{\gls{rfc}~5958: Asymmetric Key Packages}, which defines \texttt{OneAsymmetricKey}, and \href{https://www.rfc-editor.org/rfc/rfc10073}{\gls{rfc}~10073} for composite \gls{mldsa} keys.
 \end{itemize}
 
 

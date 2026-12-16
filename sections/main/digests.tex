@@ -66,7 +66,7 @@ Message digest & Data & A fixed-size fingerprint & Detect changes, identify data
 
 A message digest function takes any amount of data, from one byte to many gigabytes, and returns a short value of fixed size. That value is the \emph{digest}, also called the \emph{hash} or the \emph{fingerprint} (Figure~\ref{fig:ch4-digest}). A fingerprint is a good comparison. It is small, it identifies a person, and two different people do not share one. A person cannot be rebuilt from a fingerprint, and the data cannot be rebuilt from a digest.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{A digest turns input of any size into a value of fixed size}
 \label{fig:ch4-digest}
 \centering
@@ -157,7 +157,7 @@ Avalanche (a design goal) & If one bit of the input changes, how much of the dig
 
 The avalanche effect is easy to see. Listing~\ref{lst:ch4-avalanche} changes one bit of the input, turning the letter \texttt{H} into \texttt{I}, and counts the bits of the digest that change (Listing~\ref{lst:ch4-avalanche-output}). Nothing in the second digest looks like the first, and about half of its 256 bits differ. If you try different inputs you will see the same, even when the input is much shorter than the digest.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{One changed bit changes half of the digest}
 \label{lst:ch4-avalanche}
 \begin{minted}{java}
@@ -190,7 +190,7 @@ public class Avalanche {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Avalanche}
 \label{lst:ch4-avalanche-output}
 \begin{minted}[linenos=false]{text}
@@ -210,7 +210,7 @@ The \emph{birthday paradox} says that in a room of only 23 people there is a bet
 
 Listing~\ref{lst:ch4-birthday} shows it. It uses only the first 32 bits of \mbox{SHA-256} and hashes \texttt{message 0}, \texttt{message 1} and so on until two of them share those bits. There are over four billion values, but the collision comes after fewer than 120\,000 tries (Listing~\ref{lst:ch4-birthday-output}), and it takes a fraction of a second. For the whole 256 bits the same search would need about $2^{128}$ tries, which is out of reach.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Finding a collision of a 32-bit hash}
 \label{lst:ch4-birthday}
 \begin{minted}{java}
@@ -245,7 +245,7 @@ public class BirthdayCollision {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of BirthdayCollision}
 \label{lst:ch4-birthday-output}
 \begin{minted}[linenos=false]{text}
@@ -257,7 +257,7 @@ after 116759 tries (2^32 is 4294967296):
 
 This is why the size of the digest matters, and why truncating one is a risk. Table~\ref{tab:ch4-strength} shows the strengths from \gls{nist} SP~800-57.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Digest size and collision strength}
 \label{tab:ch4-strength}
 \centering
@@ -374,7 +374,7 @@ Output of any length & No & Yes, as with SHAKE \\ \hline
 
 Table~\ref{tab:ch4-families} lists the digests you will meet, with their status today.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Common message digests}
 \label{tab:ch4-families}
 \centering
@@ -401,7 +401,7 @@ Making a collision like this is no longer hard. Public tools such as \texttt{fas
 
 SHA-256 is a good example of the Merkle--Damgård family. MD5, SHA-1 and the other SHA-2 digests do the same things with different sizes (Table~\ref{tab:ch4-md-sizes}). There are four stages: padding, the start value, the compression of each block, and the output.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Sizes in the Merkle--Damgård digests}
 \label{tab:ch4-md-sizes}
 \centering
@@ -440,7 +440,7 @@ Figure~\ref{fig:ch4-sha256-padding} shows the result for the three bytes \texttt
 
 A message of up to 55 bytes fits in one block, because the one byte \texttt{0x80} and the 8 bytes of length must also fit. A message of 56 bytes does not: the zeros would have to fill a negative space, so the padding spills into a second block, which holds only zeros and the length. Table~\ref{tab:ch4-padding} shows how the number of blocks grows with the message. A message whose length is an exact multiple of 64 still gets a whole extra block, because the padding is never optional. The words of a block are read \emph{big endian}, the first byte is the most significant one. MD5 does the opposite and reads and writes little endian, which is a frequent source of errors in handwritten code.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Padding in SHA-256 for different message lengths}
 \label{tab:ch4-padding}
 \centering
@@ -469,7 +469,7 @@ SHA-512 uses the same rules with a block of 128 bytes, a length of 128 bits, and
     \item \textbf{The feed-forward.} The eight working words are added to the state that the block started with. This is the new state. The addition matters for the same reason as in ChaCha20: every round can be undone, so without the feed-forward somebody who knew the output could run the rounds backwards. After the addition the step is one-way.
 \end{enumerate}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{How SHA-256 compresses one block}
 \label{fig:ch4-sha256-block}
 \centering
@@ -489,7 +489,7 @@ SHA-512 uses the same rules with a block of 128 bytes, a length of 128 bits, and
 
 \subparagraph{The tools.} Everything in SHA-256 is built from a few operations on 32-bit words. Addition is always modulo $2^{32}$: the carry out of the top bit is thrown away. Table~\ref{tab:ch4-ops} lists them, and Table~\ref{tab:ch4-toy} shows what they do to bits on an 8-bit example, which is small enough to check by hand.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{The operations used by SHA-256}
 \label{tab:ch4-ops}
 \centering
@@ -510,7 +510,7 @@ $\sigma_1(x)$ & $\mathrm{ROTR}^{17}(x) \oplus \mathrm{ROTR}^{19}(x) \oplus \math
 \end{tabular}
 \end{table}
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{The operations on 8-bit values (the real ones use 32 bits)}
 \label{tab:ch4-toy}
 \centering
@@ -663,7 +663,7 @@ public class Sha256Trace {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Sha256Trace}
 \label{lst:ch4-sha256-trace-output}
 \begin{minted}[linenos=false]{text}
@@ -898,7 +898,7 @@ public class Sha256ByHand {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Sha256ByHand}
 \label{lst:ch4-sha256-output}
 \begin{minted}[linenos=false]{text}
@@ -916,7 +916,7 @@ SHA-1 and SHA-512 run 80 steps for every block, and MD5 and SHA-256 run 64. The 
 
 \paragraph{The state and the padding.} The state of SHA-1 is five words of 32 bits, $a$, $b$, $c$, $d$ and $e$, which together are the 160 bits of the digest. The start values are \texttt{67452301 efcdab89 98badcfe 10325476 c3d2e1f0}. They are not roots of primes. They are an easy pattern: the first four are the digits \texttt{01234567}, \texttt{89abcdef}, \texttt{fedcba98} and \texttt{76543210}, each with its bytes in reverse order. The padding is the same as in SHA-256: \texttt{0x80}, zeros, and the length in bits as 8 bytes, big endian (Table~\ref{tab:ch4-padding}). Figure~\ref{fig:ch4-sha1-block} gives the overview of one block, and the next paragraphs explain each part.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{How SHA-1 compresses one block: 80 steps in four groups, then the feed-forward}
 \label{fig:ch4-sha1-block}
 \centering
@@ -977,7 +977,7 @@ The rotation by one bit is the only difference from SHA-0, the first version, wh
 \end{align*}
 Compared with SHA-256 there is only one word that is really new in each step, and only one function $f$ per step, where SHA-256 has $\mathrm{Ch}$, $\mathrm{Maj}$ and two $\Sigma$ functions in each. That makes it fast, and also easier to attack. Figure~\ref{fig:ch4-sha1-step} shows the step. The words move one place to the right, and the two green words are new: the new $a$ is the sum from the formula, and the new $c$ is $b$ rotated by 30 bits. The rest is the same as in SHA-256: after the 80 steps the five words are added to the state at the start of the block, which is the feed-forward, and the result is the state for the next block.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{The four groups of 20 steps in SHA-1}
 \label{tab:ch4-sha1-groups}
 \centering
@@ -992,7 +992,7 @@ Compared with SHA-256 there is only one word that is really new in each step, an
 \end{tabular}
 \end{table}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{One step of SHA-1. The green words are new, the grey words only move}
 \label{fig:ch4-sha1-step}
 \centering
@@ -1111,7 +1111,7 @@ public class Sha1ByHand {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Sha1ByHand}
 \label{lst:ch4-sha1-output}
 \begin{minted}[linenos=false]{text}
@@ -1145,7 +1145,7 @@ The request is accepted when the tag matches. The attacker sees the message and 
 
 When the server calculates $\mathrm{SHA\text{-}256}(\mathit{secret} \parallel \mathit{message} \parallel \mathit{glue} \parallel \mathit{extra})$ it gets exactly the forged tag, because every block was processed in the same way and in the same order (Figure~\ref{fig:ch4-lenext}). The server cannot see that the secret was never known. The glue sits in the middle of the message as a few unreadable bytes, which a lot of parsers accept as part of a field. In a query string such as \texttt{amount=100\&to=alice} the attacker can add \texttt{\&amount=9999\&to=mallory}, and many parsers use the last value of a repeated parameter. This is not only theory: in 2009 Thai Duong and Juliano Rizzo showed that the signatures of the Flickr API, which were made like this with MD5, could be forged in this way. It is the reason that \gls{hmac} exists.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{Length extension: the attacker continues the chain from the tag}
 \label{fig:ch4-lenext}
 \centering
@@ -1245,7 +1245,7 @@ public class LengthExtension {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of LengthExtension}
 \label{lst:ch4-lenext-output}
 \begin{minted}[linenos=false]{text}
@@ -1279,7 +1279,7 @@ SHA3-256 follows the sponge design, and its stages have the same names, but they
 
 In bytes this means that SHA3-256 puts \texttt{0x06} directly after the message, fills with \texttt{0x00}, and ends the block with \texttt{0x80}. Figure~\ref{fig:ch4-sha3-padding} shows it for \texttt{abc}.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The padded block of SHA3-256 for the message \texttt{abc}, with the size of each part}
 \label{fig:ch4-sha3-padding}
 \centering
@@ -1315,7 +1315,7 @@ The padding still has to be unambiguous, so that two different messages can neve
 
 Why the suffix bits? They separate the functions: the same message gives unrelated results in SHA3-256 and in SHAKE, because a different suffix changes the block. The suffix bits of the family are listed in Table~\ref{tab:ch4-sha3-suffix}. The original Keccak had no suffix bits, which is why \texttt{KECCAK-256} and \texttt{SHA3-256} differ in Listing~\ref{lst:ch4-bc-output}.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{The first padding byte of the Keccak functions}
 \label{tab:ch4-sha3-suffix}
 \centering
@@ -1333,7 +1333,7 @@ cSHAKE with a customization string & \texttt{00} & \texttt{0x04} \\ \hline
 
 \paragraph{The state as a cube.} The 1600 bits of the state are usually drawn as a cube of $5 \times 5 \times 64$ bits (Figure~\ref{fig:ch4-keccak-cube}). Every bit has three coordinates: $x$ and $y$ go from 0 to 4, and $z$ goes from 0 to 63 into the depth. The value 64 is the length of a lane, called $w$ in the specification, and $5 \cdot 5 \cdot 64 = 1600$. All the coordinates count modulo their size: the neighbour of $x = 4$ is $x = 0$, and the neighbour of $z = 63$ is $z = 0$, so the cube wraps around in every direction.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The Keccak state as a cube of $5 \times 5 \times 64$ bits (only 8 of the 64 slices are drawn)}
 \label{fig:ch4-keccak-cube}
 \centering
@@ -1362,7 +1362,7 @@ The parts of the cube have names, and the steps of the permutation are described
 \newcommand{\ktop}[4]{\fill[red!35] (#1,5,#2)--(#3,5,#2)--(#3,5,#4)--(#1,5,#4)--cycle;}
 \newcommand{\kright}[4]{\fill[red!25] (5,#1,#2)--(5,#3,#2)--(5,#3,#4)--(5,#1,#4)--cycle;}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The parts of the Keccak state. The red bits belong to the part}
 \label{fig:ch4-keccak-parts}
 \centering
@@ -1394,7 +1394,7 @@ The parts of the cube have names, and the steps of the permutation are described
 \end{tikzpicture}
 \end{figure}
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{The parts of the Keccak state}
 \label{tab:ch4-keccak-parts}
 \centering
@@ -1443,7 +1443,7 @@ sheet & $x$ & 320 bits & five lanes on top of each other \\ \hline
 \newcommand{\kT}[5]{\fill[#1] (#2,5,#3)--(#4,5,#3)--(#4,5,#5)--(#2,5,#5)--cycle;}
 \newcommand{\kN}[3]{\node[font=\tiny] at (#1+0.5,#2+0.5,0) {#3};}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The five steps of a Keccak-f round, applied to the cube}
 \label{fig:ch4-keccak-steps}
 \centering
@@ -1633,7 +1633,7 @@ public class Sha3ByHand {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Sha3ByHand}
 \label{lst:ch4-sha3-output}
 \begin{minted}[linenos=false]{text}
@@ -1647,7 +1647,7 @@ first round constant 0000000000000001
 
 Table~\ref{tab:ch4-compare-designs} compares the two designs.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{SHA-256 and SHA3-256 side by side}
 \label{tab:ch4-compare-designs}
 \centering
@@ -1672,7 +1672,7 @@ Length extension & Possible & Not possible \\ \hline
 
 The \gls{jca} gives access to digests through \texttt{java.security.MessageDigest}. Like \texttt{Cipher}, an object is not created with \texttt{new} but with the factory method \texttt{getInstance}. There is no key and no setup. You add data with \texttt{update}, as often as you like, and ask for the result with \texttt{digest} (Figure~\ref{fig:ch4-api}). The call to \texttt{digest} also resets the object, so it can be used again.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The life of a MessageDigest}
 \label{fig:ch4-api}
 \centering
@@ -1687,7 +1687,7 @@ The \gls{jca} gives access to digests through \texttt{java.security.MessageDiges
 
 The other useful methods are \texttt{getDigestLength}, which returns the size in bytes, and the static \texttt{MessageDigest.isEqual}, which compares two byte arrays in constant time. For a one-shot calculation, \texttt{digest(byte[])} takes the whole input. Listing~\ref{lst:ch4-families} asks the \gls{jdk} for the digests of Table~\ref{tab:ch4-families} and prints the first 16 bytes of the digest of the three bytes \texttt{abc}. These are the standard test inputs, so you can compare the results with the \gls{nist} examples (Listing~\ref{lst:ch4-families-output}).
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{The digests of the JDK}
 \label{lst:ch4-families}
 \begin{minted}{java}
@@ -1714,7 +1714,7 @@ public class DigestFamilies {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of DigestFamilies}
 \label{lst:ch4-families-output}
 \begin{minted}[linenos=false]{text}
@@ -1732,7 +1732,7 @@ SHA3-512     512 bits  b751850b1a57168a5693cd924b6b096e...
 
 Bouncy Castle adds digests the \gls{jdk} does not have, such as BLAKE2b, RIPEMD-160 and SM3, and the original Keccak. Listing~\ref{lst:ch4-bc} calls them through the same \texttt{MessageDigest} class by naming the \texttt{BC} provider. Note that \texttt{KECCAK-256}, used by Ethereum, gives a different result from \texttt{SHA3-256}: the standard changed the padding of the original Keccak, so the two must not be mixed up (Listing~\ref{lst:ch4-bc-output}).
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Digests from Bouncy Castle}
 \label{lst:ch4-bc}
 \begin{minted}{java}
@@ -1762,7 +1762,7 @@ public class BcDigests {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of BcDigests}
 \label{lst:ch4-bc-output}
 \begin{minted}[linenos=false]{text}
@@ -1851,8 +1851,7 @@ A few rules prevent most mistakes.
 
 \label{sec:ch4-ambiguous}The ambiguity is easy to overlook. If you hash \texttt{ab} and \texttt{c} by writing them one after the other, you get the same input as for \texttt{a} and \texttt{bc}, and so the same digest. An attacker can use that to move bytes from one field to the next. The fix is to make the boundary part of the input, here by writing the length of each field first. Listing~\ref{lst:ch4-ambiguous} shows both (Listing~\ref{lst:ch4-ambiguous-output}). The \texttt{TupleHash} function, described with the \glspl{xof} below, does exactly this for you.
 
-\begin{listing}[H]
-\caption{Joining fields: ambiguous and with a length prefix}
+\captionof{listing}{Joining fields: ambiguous and with a length prefix}
 \label{lst:ch4-ambiguous}
 \begin{minted}{java}
 package com.crypto.ch4;
@@ -1889,7 +1888,6 @@ public class AmbiguousConcat {
     }
 }
 \end{minted}
-\end{listing}
 
 \begin{listing}[H]
 \caption{Output of AmbiguousConcat}
@@ -2028,7 +2026,7 @@ public class MacExample {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of MacExample}
 \label{lst:ch4-mac-output}
 \begin{minted}[linenos=false]{text}
@@ -2044,7 +2042,7 @@ wrong key ok       : false
 
 A \gls{mac} can be built from a digest or from a block cipher, and the newest designs from a sponge (Table~\ref{tab:ch4-mac-kinds}). \gls{hmac} is the most common by far.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Common MAC algorithms}
 \label{tab:ch4-mac-kinds}
 \centering
@@ -2075,7 +2073,7 @@ It is natural to build a \gls{mac} from a digest, and the result is called an \g
     \item The \emph{outer} digest is calculated over the key \gls{xor}ed with a different constant, \texttt{0x5c} repeated (the \emph{opad}), followed by the inner digest. This is the tag.
 \end{enumerate}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{HMAC: two nested digests with two different versions of the key}
 \label{fig:ch4-hmac}
 \centering
@@ -2153,7 +2151,7 @@ public class HmacByHand {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of HmacByHand}
 \label{lst:ch4-hmac-output}
 \begin{minted}[linenos=false]{text}
@@ -2171,7 +2169,7 @@ In practice, use \texttt{HmacSHA256} unless a protocol asks for another. The key
 
 A secret is not always a key. The shared secret that comes out of a key agreement is not uniformly random, and it has a fixed size that may not suit the cipher. A protocol may also need several keys, for example one to encrypt, one to authenticate, and an \gls{iv}, and using the same key for two jobs can break both. A \gls{kdf} fixes these problems (Figure~\ref{fig:ch4-kdf}). It takes a secret and some public context, and produces as much key material as is needed. Different contexts give unrelated keys.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{A KDF turns one secret into several independent keys}
 \label{fig:ch4-kdf}
 \centering
@@ -2332,7 +2330,7 @@ public class KdfByHand {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of KdfByHand}
 \label{lst:ch4-kdf-output}
 \begin{minted}[linenos=false]{text}
@@ -2348,6 +2346,7 @@ one-step matches Bouncy Castle : true
 \paragraph{Limits and choices.} The counter has four bytes, so there can be at most $2^{32}-1$ blocks, which is far more key material than anybody needs. What does matter is that the digest has at least the strength of the key you generate: SHA-256 for keys up to 256 bits. SP~800-56C also allows \gls{hmac} or \gls{kmac} in place of the plain digest, with a salt as the key. A related family, the key-based \glspl{kdf} of SP~800-108, uses the same counter idea but starts from a key that is already uniformly random, and calculates $K_i = \mathrm{PRF}(key,\ counter \,\|\, label \,\|\, \texttt{0x00} \,\|\, context \,\|\, L)$ with \gls{hmac} or \gls{cmac} as the pseudorandom function, where $L$ is the output length in bits. HKDF, in the next section, separates the two jobs of a \gls{kdf} more clearly: first make a uniform key, then expand it.
 
 \subsubsection{HKDF}
+\label{sec:ch4-hkdf}
 
 \texttt{HKDF}, specified in \gls{rfc}~5869, is the \gls{kdf} used by \gls{tls}~1.3, Signal, \gls{hpke} and many other protocols. It is built from \gls{hmac}, and this section explains it in the same order as the counter based \glspl{kdf}: the idea, the inputs, the two steps, and an example with real numbers.
 
@@ -2517,7 +2516,7 @@ public class HkdfExample {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of HkdfExample}
 \label{lst:ch4-hkdf-output}
 \begin{minted}[linenos=false]{text}
@@ -2530,7 +2529,7 @@ all equal     : true
 
 \paragraph{The info keeps keys apart.} Listing~\ref{lst:ch4-separation} derives two keys from the same secret, and only the \emph{info} differs. The keys have nothing in common (Listing~\ref{lst:ch4-separation-output}). A good \emph{info} names the purpose, the protocol and its version, so that a key for one purpose can never be used for another. \gls{tls}~1.3 does this systematically: every key and \gls{iv} comes from the same secret with an info that contains a label such as \texttt{"tls13 key"} or \texttt{"tls13 iv"}, and the length. As with the counter based \glspl{kdf}, the length is worth including: HKDF with the same inputs and a different $L$ gives outputs that start with the same bytes.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{One secret, two unrelated keys}
 \label{lst:ch4-separation}
 \begin{minted}{java}
@@ -2564,7 +2563,7 @@ public class KeySeparation {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of KeySeparation}
 \label{lst:ch4-separation-output}
 \begin{minted}[linenos=false]{text}
@@ -2735,7 +2734,7 @@ So the length is yours to choose, with two rules. Used as a digest, choose at le
 
 \gls{nist} SP~800-185 defines four functions on top of SHAKE (Table~\ref{tab:ch4-xof-family}). All of them solve one of the weaknesses above.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{The functions derived from SHAKE}
 \label{tab:ch4-xof-family}
 \centering
@@ -2770,7 +2769,7 @@ The key fills a whole block of its own, so it is absorbed completely before the 
 
 Figure~\ref{fig:ch4-cshake-input} puts the inputs of cSHAKE and \gls{kmac} side by side.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{What cSHAKE and KMAC absorb. Each grey box is padded to a whole block of $r$ bytes, so the message always starts in a new block}
 \label{fig:ch4-cshake-input}
 \centering
@@ -2793,7 +2792,7 @@ Figure~\ref{fig:ch4-cshake-input} puts the inputs of cSHAKE and \gls{kmac} side 
 
 \paragraph{TupleHash and ParallelHash.} TupleHash hashes a list of items, and encodes every item with \texttt{encode\_string}, so \texttt{ab}, \texttt{c} and \texttt{a}, \texttt{bc} give different results. It is the standard answer to the problem of joined fields. Figure~\ref{fig:ch4-tuplehash} shows the bytes for the two lists of the earlier example: the length in front of each item makes them different, although the items join to the same string. 
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{What TupleHash128 absorbs after its name block, for two lists that join to the same string \texttt{abc}. Each item gets its length in bits in front; $L = 128$ bits at the end}
 \label{fig:ch4-tuplehash}
 \centering
@@ -2912,7 +2911,7 @@ public class XofExample {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of XofExample}
 \label{lst:ch4-xof-output}
 \begin{minted}[linenos=false]{text}
@@ -2931,7 +2930,7 @@ TupleHash a|bc    : 69eb32f82ce6f610e0961db55e727916
 
 Table~\ref{tab:ch4-xof-choose} sums up the functions of this section, with what speaks for and against each one, and when to use it.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Choosing an XOF}
 \label{tab:ch4-xof-choose}
 \centering
@@ -2958,7 +2957,7 @@ The classes above all choose an algorithm by a name such as \texttt{SHA-256}. Ma
 
 The \emph{calculator interfaces} do this (Figure~\ref{fig:ch4-calc}). A \texttt{DigestCalculator} has an \texttt{AlgorithmIdentifier}, an output stream that you write the data to, and a method that returns the digest. A \texttt{MacCalculator} is the same for a \gls{mac}, with a \texttt{getMac} method and a key. The application does not care which library or provider does the work, and the identifier is ready to be written into the data structure. These classes are in the \texttt{bcpkix} library.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{A digest calculator: an identifier in, a stream to write to, a digest out}
 \label{fig:ch4-calc}
 \centering
@@ -3090,11 +3089,236 @@ MAC          : 8e079dd2d9b271a17a4d3dfa3a808b41d2105fee7aabe7ceccfdf66e8339e5d7
 \end{minted}
 \end{listing}
 
+\subsection{Post-Quantum Security of Hash Functions}
+\label{sec:ch4-pq}
+
+Hash functions, like block ciphers, have no algebraic structure for Shor's algorithm to use (Section~\ref{sec:ch1-pq}). They are a cornerstone of post-quantum cryptography: \gls{slhdsa}, \gls{lms} and \gls{xmss} are signatures built from nothing but a hash function, and \gls{mlkem} and \gls{mldsa} use SHA-3 and SHAKE throughout. This section looks at what a quantum computer does to each property of a digest, and then builds the simplest hash-based signature by hand.
+
+\subsubsection{Preimages, Collisions and Keyed Functions}
+
+\begin{itemize}
+    \item \textbf{Preimages.} Finding an input with a given $n$-bit digest is a search, so Grover's algorithm applies: about $2^{n/2}$ quantum evaluations of the hash function instead of $2^n$. The same limit on the length of a quantum computation that protects \gls{aes} applies here (Section~\ref{sec:ch2-pq}), and a preimage of SHA-256 stays far out of reach.
+    \item \textbf{Collisions.} A classical attacker finds a collision after about $2^{n/2}$ evaluations, because of the birthday paradox. The quantum algorithm of Brassard, H{\o}yer and Tapp (BHT) needs only about $2^{n/3}$ evaluations, but it also needs about $2^{n/3}$ words of fast quantum memory. Bernstein compared its cost with that of parallel classical collision search (the van Oorschot--Wiener method) on hardware of the same size, and found the classical method cheaper, even under optimistic assumptions about quantum computers. \gls{nist} defines two of its five security categories by collision search: category~2 by SHA-256 and category~4 by SHA3-384 (Table~\ref{tab:ch1-pq-categories}). It estimates a collision on a 256-bit digest at about $2^{146}$ classical gates and gives no faster quantum figure.
+    \item \textbf{Keyed functions.} \gls{hmac}, KMAC and the \glspl{kdf} of this chapter depend on a secret key. The best quantum attack is a Grover search for the key, so a 256-bit key gives a large margin. Their tags and outputs keep their classical strength.
+\end{itemize}
+
+The practical advice changes little. SHA-256, SHA-384, SHA-512 and SHA-3 all remain secure. Where a system targets a high category throughout, for example \gls{mlkem}-1024 with \gls{mldsa}-87 (category~5), use a 384- or 512-bit digest so that the hash is not the weakest part: a preimage search on SHA-256 costs about as much as a key search on \gls{aes}-128.
+
+The post-quantum standards rely on the Keccak family of Section~\ref{sec:digests}. \gls{mlkem} (FIPS 203) uses SHA3-256 and SHA3-512 as hash functions, SHAKE256 as a pseudorandom function, and SHAKE128 to expand a 32-byte seed into its public matrix. \gls{mldsa} (FIPS 204) uses SHAKE256 to hash and SHAKE128 to expand its matrix. \gls{slhdsa} (FIPS 205) comes in two versions, one built on SHA-2 and one on SHAKE.
+
+\subsubsection{A Signature from a Hash Function: Lamport}
+
+In 1979 Leslie Lamport showed how to sign with nothing but a one-way function. The scheme signs one message per key, and it is the ancestor of every hash-based signature in use today. Figure~\ref{fig:ch4-pq-lamport} shows it for SHA-256:
+
+\begin{enumerate}
+    \item \textbf{Key generation.} For each of the 256 bits of a digest, choose two random 32-byte secrets $x_{i,0}$ and $x_{i,1}$. The private key is these 512 secrets. The public key is their hashes, $y_{i,b} = H(x_{i,b})$.
+    \item \textbf{Signing.} Compute $d = H(m)$. For each bit $d_i$, reveal the secret for that value: $\sigma_i = x_{i,d_i}$. The signature is the 256 revealed secrets.
+    \item \textbf{Verification.} Compute $d = H(m)$ and check that $H(\sigma_i) = y_{i,d_i}$ for every $i$. Forging a signature for a different digest needs at least one unrevealed secret, which means inverting $H$.
+\end{enumerate}
+
+\begin{figure}[H]
+\caption{A Lamport signature with SHA-256: signing reveals one secret per digest bit (left), and verification hashes them and compares with the public key (right)}
+\label{fig:ch4-pq-lamport}
+\centering
+\begin{tikzpicture}[
+  lc/.style={draw,minimum width=0.95cm,minimum height=0.5cm,font=\scriptsize,inner sep=1pt},
+  sel/.style={lc,fill=orange!35,thick},
+  uns/.style={lc,fill=gray!12},
+  pkc/.style={lc,fill=yellow!30},
+  hfn/.style={draw,circle,fill=blue!15,thick,font=\scriptsize,inner sep=1pt,minimum size=5mm},
+  lbl/.style={font=\scriptsize,anchor=east,align=right},
+]
+% ---------------- Panel 1: Sign ----------------
+\draw[dashed,rounded corners=6pt] (-2.1,1.75) rectangle (4.85,-2.35);
+\node[font=\small\bfseries] at (1.55,1.45) {Sign};
+\node[lbl] at (-0.55,0.95) {$d = H(m)$};
+\node[lbl] at (-0.55,0.3) {$x_{i,0}$};
+\node[lbl] at (-0.55,-0.3) {$x_{i,1}$};
+\node[lbl] at (-0.55,-1.6) {$\sigma$};
+% column 0: d=1
+\node[font=\scriptsize] at (0,0.95) {$1$};
+\node[uns] at (0,0.3) {$x_{0,0}$};
+\node[sel] at (0,-0.3) {$x_{0,1}$};
+\node[sel] at (0,-1.6) {$x_{0,1}$};
+% column 1: d=0
+\node[font=\scriptsize] at (1.05,0.95) {$0$};
+\node[sel] at (1.05,0.3) {$x_{1,0}$};
+\node[uns] at (1.05,-0.3) {$x_{1,1}$};
+\node[sel] at (1.05,-1.6) {$x_{1,0}$};
+% column 2: d=1
+\node[font=\scriptsize] at (2.1,0.95) {$1$};
+\node[uns] at (2.1,0.3) {$x_{2,0}$};
+\node[sel] at (2.1,-0.3) {$x_{2,1}$};
+\node[sel] at (2.1,-1.6) {$x_{2,1}$};
+% ellipsis column
+\node[font=\scriptsize] at (3.05,0.95) {$\cdots$};
+\node[font=\scriptsize] at (3.05,0.3) {$\cdots$};
+\node[font=\scriptsize] at (3.05,-0.3) {$\cdots$};
+\node[font=\scriptsize] at (3.05,-1.6) {$\cdots$};
+% column 255: d=0
+\node[font=\scriptsize] at (4.0,0.95) {$0$};
+\node[sel] at (4.0,0.3) {$x_{255,0}$};
+\node[uns] at (4.0,-0.3) {$x_{255,1}$};
+\node[sel] at (4.0,-1.6) {$x_{255,0}$};
+\draw[-{Latex[length=2mm]},thick] (3.05,-0.6) -- (3.05,-1.3);
+\node[font=\scriptsize,anchor=west] at (3.12,-0.95) {reveal};
+\node[font=\scriptsize] at (1.55,-2.1) {256 secrets of 32 bytes: 8,192 bytes};
+% ---------------- Panel 2: Verify ----------------
+\begin{scope}[xshift=7.35cm]
+\draw[dashed,rounded corners=6pt] (-1.75,1.75) rectangle (4.85,-2.35);
+\node[font=\small\bfseries] at (1.55,1.45) {Verify};
+\node[lbl] at (-0.55,0.95) {$\sigma$};
+\node[lbl] at (-0.55,-0.95) {$y_{i,d_i}$};
+\foreach \x/\s/\y/\k in {0/{x_{0,1}}/{y_{0,1}}/a, 1.05/{x_{1,0}}/{y_{1,0}}/b, 2.1/{x_{2,1}}/{y_{2,1}}/c, 4.0/{x_{255,0}}/{y_{255,0}}/d} {
+  \node[sel] (s\k) at (\x,0.95) {$\s$};
+  \node[hfn] (h\k) at (\x,0.05) {$H$};
+  \node[pkc] (p\k) at (\x,-0.95) {$\y$};
+  \draw[-{Latex[length=1.6mm]}] (s\k) -- (h\k);
+  \draw[-{Latex[length=1.6mm]}] (h\k) -- node[right,font=\scriptsize,inner sep=1pt] {$=$} (p\k);
+}
+\node[font=\scriptsize] at (3.05,0.95) {$\cdots$};
+\node[font=\scriptsize] at (3.05,0.05) {$\cdots$};
+\node[font=\scriptsize] at (3.05,-0.95) {$\cdots$};
+\node[font=\scriptsize,align=center] at (1.55,-1.85) {$y_{i,d_i}$ is chosen from the public key\\by the bits of $d = H(m)$};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+The price is size and a strict rule. With SHA-256, the public key has 16,384 bytes and every signature 8,192 bytes, and a key may sign \textbf{only once}. Each signature reveals half of the secrets; a second signature on a different message reveals some of the other halves, and from there an attacker can combine them into signatures of their own. Listing~\ref{lst:ch4-pq-lamport} implements the scheme with the \gls{jdk}'s SHA-256, and then misuses it: it signs eight messages with the same key and plays the attacker.
+
+\needspace{6\baselineskip}
+\captionof{listing}{A Lamport one-time signature, and a forgery after the key is reused}
+\label{lst:ch4-pq-lamport}
+\begin{minted}{java}
+package com.crypto.ch4;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+
+/** A Lamport one-time signature built from SHA-256, and a forgery after reuse. */
+public class LamportSignature {
+    static final int BITS = 256;                 // one pair of secrets per digest bit
+    static final SecureRandom RANDOM = new SecureRandom();
+
+    public static void main(String[] args) throws Exception {
+        // Key generation: two random 32-byte secrets per bit; the public key holds
+        // their hashes
+        byte[][][] secret = new byte[BITS][2][32];
+        byte[][][] pub = new byte[BITS][2][];
+        for (int i = 0; i < BITS; i++) {
+            for (int b = 0; b < 2; b++) {
+                RANDOM.nextBytes(secret[i][b]);
+                pub[i][b] = sha256(secret[i][b]);
+            }
+        }
+        System.out.println("Public key: " + BITS * 2 * 32 + " bytes, signature: "
+                + BITS * 32 + " bytes");
+
+        byte[] message = utf8("Pay Bob 10 euros");
+        byte[][] sig = sign(secret, message);
+        System.out.println("Signature verifies:        " + verify(pub, message, sig));
+        System.out.println("Same signature, other msg: "
+                + verify(pub, utf8("Pay Bob 1000 euros"), sig));
+
+        // Misuse: sign 8 messages with the same key; an attacker keeps every secret
+        byte[][][] seen = new byte[BITS][2][];
+        for (int m = 1; m <= 8; m++) {
+            byte[] msg = utf8("Message " + m);
+            byte[] digest = sha256(msg);
+            byte[][] s = sign(secret, msg);
+            for (int i = 0; i < BITS; i++) {
+                seen[i][bit(digest, i)] = s[i];
+            }
+        }
+        int both = 0;
+        for (int i = 0; i < BITS; i++) {
+            both += (seen[i][0] != null && seen[i][1] != null) ? 1 : 0;
+        }
+        System.out.println("Bits with both secrets known: " + both + " of " + BITS);
+
+        // Forgery: try messages until every bit of the digest has a known secret
+        for (int tries = 1; ; tries++) {
+            byte[] forged = utf8("Pay Eve 1000 euros, reference " + tries);
+            byte[] digest = sha256(forged);
+            byte[][] s = new byte[BITS][];
+            boolean complete = true;
+            for (int i = 0; i < BITS && complete; i++) {
+                s[i] = seen[i][bit(digest, i)];
+                complete = s[i] != null;
+            }
+            if (complete) {
+                System.out.println("Forgery after " + tries + " tries, verifies: "
+                        + verify(pub, forged, s));
+                break;
+            }
+        }
+    }
+
+    /** Reveals, for each bit of the digest, the secret of that bit value. */
+    static byte[][] sign(byte[][][] secret, byte[] message) throws Exception {
+        byte[] digest = sha256(message);
+        byte[][] sig = new byte[BITS][];
+        for (int i = 0; i < BITS; i++) {
+            sig[i] = secret[i][bit(digest, i)];
+        }
+        return sig;
+    }
+
+    /** Hashes each revealed secret and compares it with the public key. */
+    static boolean verify(byte[][][] pub, byte[] message, byte[][] sig)
+            throws Exception {
+        byte[] digest = sha256(message);
+        boolean ok = true;
+        for (int i = 0; i < BITS; i++) {
+            ok &= MessageDigest.isEqual(sha256(sig[i]), pub[i][bit(digest, i)]);
+        }
+        return ok;
+    }
+
+    static int bit(byte[] digest, int i) {
+        return (digest[i / 8] >> (7 - i % 8)) & 1;
+    }
+
+    static byte[] sha256(byte[] data) throws NoSuchAlgorithmException {
+        return MessageDigest.getInstance("SHA-256").digest(data);
+    }
+
+    static byte[] utf8(String s) {
+        return s.getBytes(StandardCharsets.UTF_8);
+    }
+}
+\end{minted}
+
+Listing~\ref{lst:ch4-pq-lamport-output} shows the output. The signature verifies, and it does not verify for another message. After eight signatures with the same key, both secrets are known for 253 of the 256 bits. A new message can then be signed whenever its digest has the already revealed value at the other three bits, which happens for one message in eight; here the second message tried was enough. The numbers do not change from run to run, because they depend only on the digests of the messages, not on the random keys.
+
+\begin{listing}[htbp]
+\caption{Output of the Lamport signature program}
+\label{lst:ch4-pq-lamport-output}
+\begin{minted}[linenos=false]{text}
+Public key: 16384 bytes, signature: 8192 bytes
+Signature verifies:        true
+Same signature, other msg: false
+Bits with both secrets known: 253 of 256
+Forgery after 2 tries, verifies: true
+\end{minted}
+\end{listing}
+
+The standardised schemes keep the idea and fix its two problems:
+
+\begin{itemize}
+    \item \textbf{Smaller one-time keys.} The Winternitz scheme signs several bits at once with a hash chain: the signer hashes a secret a number of times that depends on the bits, and the verifier finishes the chain. This trades key size for hashing time.
+    \item \textbf{Many messages per public key.} A Merkle tree (Appendix~\ref{app:merkle}) joins many one-time public keys under a single root, which becomes the public key. A signature then holds a one-time signature and the path to the root. \gls{lms} and \gls{xmss} work this way; they are \emph{stateful}, because the signer must remember which one-time keys are used. \gls{slhdsa} avoids the state with a large tree of trees and few-time signatures at the bottom, at the cost of larger signatures.
+\end{itemize}
+
+These schemes, and their support in the \gls{jdk} and Bouncy Castle, are covered with the other signatures in Section~\ref{sec:ch7-pq}.
+
 \subsection{Choosing a Function}
 
 Table~\ref{tab:ch4-choose} gives a short guide.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Which function to use}
 \label{tab:ch4-choose}
 \centering
@@ -3108,6 +3332,8 @@ Make several keys from one secret & HKDF with a different \emph{info} for each k
 Get output of any length & SHAKE256, or HKDF expand & Repeating or truncating a digest by hand \\ \hline
 Hash a list of fields & TupleHash, or a length before each field & Writing the fields one after the other \\ \hline
 Prove one item in a large set & A Merkle tree with domain separation (Appendix~\ref{app:merkle}) & \\ \hline
+Stay secure against a quantum computer & Any of the above; 384- or 512-bit digests and 256-bit keys where everything else is category~5 & Digests shorter than 256 bits \\ \hline
+Sign with nothing but a hash function & SLH-DSA, or LMS and XMSS with careful state (Section~\ref{sec:ch7-pq}) & A one-time key used twice \\ \hline
 Store a password & See the password chapter & Any plain digest \\ \hline
 \end{tabular}
 \end{table}
@@ -3134,6 +3360,7 @@ And a few more rules:
     \item An \gls{xof} such as SHAKE256 gives output of any length. KMAC, cSHAKE and TupleHash are derived from it.
     \item The Bouncy Castle calculator interfaces choose a digest or \gls{mac} by its ASN.1 \texttt{AlgorithmIdentifier} and work through an output stream.
     \item A Merkle tree proves one item of a large set with about $\log_2 n$ hashes, as long as leaves and inner nodes are hashed with different prefixes (Appendix~\ref{app:merkle}).
+    \item A quantum computer finds preimages with Grover's algorithm in about $2^{n/2}$ steps, and gains nothing useful for collisions; SHA-2 and SHA-3 stay secure. Hash functions alone can make signatures: a Lamport key signs once, and reusing it lets an attacker forge.
 \end{itemize}
 
 \subsection{Further Reading}
@@ -3154,6 +3381,10 @@ And a few more rules:
     \item \href{https://sha-mbles.github.io/}{SHA-1 is a Shambles: the first chosen-prefix collision}
     \item \href{https://www.rfc-editor.org/rfc/rfc6962}{RFC 6962: Certificate Transparency} and \href{https://www.rfc-editor.org/rfc/rfc9162}{RFC 9162: version 2.0} (Merkle trees in use)
     \item \href{https://keccak.team/keccak.html}{The Keccak Team: the design of Keccak, the sponge behind SHA-3}
+    \item Gilles Brassard, Peter H{\o}yer and Alain Tapp, \href{https://arxiv.org/abs/quant-ph/9705002}{Quantum Algorithm for the Collision Problem} (1997)
+    \item Daniel J. Bernstein, \href{https://cr.yp.to/hash/collisioncost-20090823.pdf}{Cost analysis of hash collisions: Will quantum computers make SHARCS obsolete?} (2009)
+    \item Leslie Lamport, \href{https://lamport.azurewebsites.net/pubs/pubs.html\#dig-sig}{Constructing Digital Signatures from a One Way Function}, SRI International, CSL-98 (1979)
+    \item \gls{nist} \href{https://csrc.nist.gov/pubs/fips/205/final}{FIPS 205: Stateless Hash-Based Digital Signature Standard} and \href{https://csrc.nist.gov/pubs/sp/800/208/final}{SP 800-208: Recommendation for Stateful Hash-Based Signature Schemes}
     \item \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html}{Java 25 API: \texttt{MessageDigest}}, \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Mac.html}{\texttt{Mac}} and \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html}{\texttt{KDF}}
 \end{itemize}
 

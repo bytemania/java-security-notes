@@ -3,6 +3,7 @@
 
 
 \subsection{The Java Provider Architecture}
+\label{sec:ch1-jca}
 
 \subsubsection{Core Concept and Scope}
 The Provider Architecture associated with the \gls{jca} provides the foundation for security services across the \gls{jvm}. In addition to core cryptographic primitives, it underpins:
@@ -24,7 +25,7 @@ The \gls{jca} separates developer-facing \glspl{api} from vendor-specific crypto
 
 Figure~\ref{fig:overview-jca-provider} shows the path of a call from the application to a provider and back.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \centering
 \caption{A provider invoked through the Java Cryptography Architecture.}
 \label{fig:overview-jca-provider}
@@ -72,7 +73,7 @@ When no provider is explicitly named, the \gls{jca} consults the priority table 
 
 Calling \texttt{Security.addProvider(...)} at runtime appends the provider to the \textbf{end} of the precedence list. Consequently, requesting a standard algorithm without specifying a provider name will resolve to the highest-priority built-in provider (such as \texttt{SUN}) rather than Bouncy Castle.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Provider Precedence and Explicit Selection in JCA/JCE}
 \label{lst:ch1-precedence}
 \begin{minted}{java}
@@ -107,7 +108,7 @@ public class PrecedenceAndSelectionDemo {
 
 Running Listing~\ref{lst:ch1-precedence} with the default \gls{jdk} configuration prints the output in Listing~\ref{lst:ch1-precedence-output}.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of the Precedence and Selection Demo}
 \label{lst:ch1-precedence-output}
 \begin{minted}[linenos=false]{text}
@@ -127,7 +128,7 @@ Instance Cipher Provider : BC
 \paragraph{Example Security Properties File}
 The file \texttt{examples/custom.security} puts Bouncy Castle first and keeps the \gls{jdk} providers after it, as shown in Listing~\ref{lst:ch1-security-file}.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Example Security Properties File (custom.security)}
 \label{lst:ch1-security-file}
 \inputminted{properties}{../../examples/custom.security}
@@ -208,6 +209,8 @@ An administrator can set it to \texttt{false} to stop users from changing the se
 \subsubsection{Standard Providers and Inspecting Capabilities}
 The default \gls{jdk} provider suite expanded from 5 providers in Java 1.4 to 12 in Java 1.9+ (adding Elliptic Curve, \gls{xml} signatures, \gls{ldap}, two \gls{sasl} providers, \gls{pcsc} for smart cards, and \gls{pkcs11} for \glspl{hsm}). Because every \texttt{java.security.Provider} extends \texttt{java.util.Properties}, applications can programmatically inspect installed providers, supported \texttt{Service.Algorithm} mappings, and \texttt{Alg.Alias.*} entries.
 
+Listing~\ref{lst:ch1-inspect} lists the capabilities of every installed provider: each service type with its algorithms and aliases. The full output has 790 lines on Java 25 for macOS with the default configuration, so Listing~\ref{lst:ch1-inspect-output} shows only an excerpt. To include Bouncy Castle, run it with \texttt{examples/custom.security}.
+
 \begin{listing}[H]
 \caption{Programmatic Inspection of JCA Providers and Capabilities}
 \label{lst:ch1-inspect}
@@ -254,8 +257,6 @@ public class InspectProvidersDemo {
 \end{minted}
 \end{listing}
 
-Listing~\ref{lst:ch1-inspect} lists the capabilities of every installed provider: each service type with its algorithms and aliases. The full output has 790 lines on Java 25 for macOS with the default configuration, so Listing~\ref{lst:ch1-inspect-output} shows only an excerpt. To include Bouncy Castle, run it with \texttt{examples/custom.security}.
-
 \begin{listing}[H]
 \caption{Excerpt of the Provider Inspection Output}
 \label{lst:ch1-inspect-output}
@@ -280,8 +281,7 @@ Listing~\ref{lst:ch1-inspect} lists the capabilities of every installed provider
 \subsubsection{Writing a Custom Provider}
 A security provider has two parts: one or more \textbf{engine classes} that extend an \gls{spi} class, and a \textbf{\texttt{Provider} subclass} that registers them under a service type and an algorithm name. Listing~\ref{lst:ch1-custom-provider} defines a provider named \texttt{Study} that offers a toy message digest, which XORs all input bytes together. It is \textbf{not secure} and only shows the structure.
 
-\begin{listing}[H]
-\caption{A Custom Security Provider with a Toy Message Digest}
+\captionof{listing}{A Custom Security Provider with a Toy Message Digest}
 \label{lst:ch1-custom-provider}
 \begin{minted}[fontsize=\footnotesize]{java}
 package com.crypto.ch1;
@@ -345,7 +345,6 @@ public class CustomProviderDemo {
     }
 }
 \end{minted}
-\end{listing}
 
 Running Listing~\ref{lst:ch1-custom-provider} prints the output in Listing~\ref{lst:ch1-custom-output}.
 
@@ -365,7 +364,7 @@ The application never refers to \texttt{XorDigest} directly. It asks the \gls{jc
 Originally developed to support encryption on the \gls{j2me} platform, Bouncy Castle evolved into a modular, layered architecture (from version 1.46 onward) that decouples high-level cryptographic protocols from underlying cryptographic providers. This layered structure allows applications to run against the \gls{bc} \gls{jca}/\gls{jce} Provider, Bouncy Castle's low-level lightweight \gls{api}, or third-party \gls{jca}/\gls{jce} providers such as \glspl{hsm}.
  Figure~\ref{fig:bc-api-layout} shows the layout.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \centering
 \caption{The high-level layout of the Bouncy Castle APIs (FIPS and General)}
 \label{fig:bc-api-layout}
@@ -434,8 +433,7 @@ In the general Bouncy Castle distribution, the supporting \glspl{api} are packag
 
 Listing~\ref{lst:ch1-operators} computes the same digest through both kinds of operator.
 
-\begin{listing}[H]
-\caption{Provider-Agnostic Operator Pattern (\texttt{.jcajce} vs. \texttt{.bc})}
+\captionof{listing}{Provider-Agnostic Operator Pattern (\texttt{.jcajce} vs. \texttt{.bc})}
 \label{lst:ch1-operators}
 \begin{minted}{java}
 package com.crypto.ch1;
@@ -477,14 +475,14 @@ public class SupportingApiOperatorDemo {
     }
 }
 \end{minted}
-\end{listing}
 
 \subsection{The Bouncy Castle FIPS Distribution}
+\label{sec:ch1-fips}
 The Bouncy Castle \gls{fips} distributions are built on cryptographic modules certified to \textbf{\gls{fips} 140-3 Level 1}. They enable organizations to develop Java applications for environments requiring \gls{fips}-approved cryptography or formal \gls{fips} compliance, and also serve as a foundation for higher-level certifications such as Common Criteria.
 
 Certificates are issued by the \gls{cmvp} for a specific module version. Table~\ref{tab:ch1-fips-certificates} lists the \gls{fips} 140-3 certificates of the Java module, \gls{bcfja}, as checked in December 2026. Both apply only when the module is operated in approved mode.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{FIPS 140-3 certificates of BC-FJA}
 \label{tab:ch1-fips-certificates}
 \centering
@@ -644,7 +642,7 @@ Every key, \gls{iv} and nonce depends on random data. \emph{Entropy} measures ho
 
 A software provider such as Bouncy Castle cannot create entropy by itself. It relies on the operating system, which collects it from physical events and hardware, and then stretches that seed material with a \gls{drbg}, as Figure~\ref{fig:ch1-entropy} shows. By default, both \texttt{BC} and \texttt{BCFIPS} take their seed material from the \gls{jvm}.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{From physical noise to cryptographic values}
 \label{fig:ch1-entropy}
 \centering
@@ -666,7 +664,7 @@ A \gls{drbg} is deterministic: the same internal state always produces the same 
 
 \texttt{java.util.Random} is not a cryptographic generator. Anyone who knows or guesses its seed gets the same bytes. Listing~\ref{lst:ch1-seed} demonstrates this, and Listing~\ref{lst:ch1-seed-output} shows two identical keys.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{A predictable seed gives a predictable key (do not copy)}
 \label{lst:ch1-seed}
 \begin{minted}{java}
@@ -690,7 +688,7 @@ public class PredictableSeedDemo {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of PredictableSeedDemo}
 \label{lst:ch1-seed-output}
 \begin{minted}[linenos=false]{text}
@@ -703,7 +701,7 @@ Attacker: 83a93e1389fd89b85dba6376fd46e266
 
 Use \texttt{java.security.SecureRandom} for anything security related. It is a service like any other, so the provider precedence list decides which implementation you get. Since Java~9 the \gls{jdk} also offers the \gls{nist} \gls{drbg} mechanisms under the name \texttt{DRBG}. Listing~\ref{lst:ch1-securerandom} shows three ways to obtain an instance.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Three ways to obtain a SecureRandom}
 \label{lst:ch1-securerandom}
 \begin{minted}{java}
@@ -738,7 +736,7 @@ public class SecureRandomDemo {
 
 Listing~\ref{lst:ch1-securerandom-output} was produced with Temurin 25 on macOS. Other platforms choose different algorithms.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of SecureRandomDemo}
 \label{lst:ch1-securerandom-output}
 \begin{minted}[linenos=false]{text}
@@ -753,7 +751,7 @@ The last line shows the configuration: 256 bits of security strength, prediction
 
 \texttt{getInstanceStrong()} returns the first available entry of the security property \texttt{securerandom.strongAlgorithms}. On Linux and macOS the native algorithms differ in the devices they read, as Table~\ref{tab:ch1-native-prng} shows.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Native generators of the SUN provider on Linux and macOS}
 \label{tab:ch1-native-prng}
 \centering
@@ -777,6 +775,296 @@ The last line shows the configuration: 256 bits of security strength, prediction
 
 The Bouncy Castle services \texttt{DEFAULT} and \texttt{NonceAndIV}, building a \gls{drbg} by hand, and what to do when a provider appears to hang are covered in Appendix~\ref{app:troubleshooting}.
 
+\subsection{Post-Quantum Cryptography: Quantum Computers and Cryptography}
+\label{sec:ch1-pq}
+
+Every public-key algorithm in common use today, \gls{rsa}, \gls{dh} and the elliptic curves, rests on one of two problems: factoring large numbers or computing discrete logarithms. A large enough quantum computer solves both. \Gls{pqc} is the name for the classical algorithms, running on ordinary computers, that are designed to resist such a machine. This section gives the background once. Every later chapter has its own post-quantum subsection that applies it to the algorithms of that chapter, for example Section~\ref{sec:ch7-pq} for signatures.
+
+\subsubsection{What a Quantum Computer Breaks}
+
+Two quantum algorithms matter for cryptography:
+
+\begin{itemize}
+    \item \textbf{Shor's algorithm} (1994) finds the period of a function in polynomial time. Factoring and discrete logarithms, in finite fields and on elliptic curves, both reduce to finding a period. A quantum computer that can run it at the right size is called a \gls{crqc}. It would recover an \gls{rsa} private key from the public key, and a \gls{dh} or \gls{ec} private key from the public point. Larger keys do not help: the cost grows only polynomially with the key size.
+    \item \textbf{Grover's algorithm} (1996) searches an unstructured space of $N$ candidates in about $\sqrt{N}$ steps instead of $N$. Against an $n$-bit key, or a preimage of an $n$-bit hash, that is about $2^{n/2}$ quantum steps. This is a real speed-up, but a much weaker one than it looks. The steps run one after the other, and splitting the search across $M$ machines makes it only $\sqrt{M}$ times faster, not $M$ times. \gls{nist} assumes a limit on the length of a quantum computation (the \emph{MAXDEPTH} of its call for proposals, between $2^{40}$ and $2^{96}$ gates), and under that limit a key search on \gls{aes}-128 is still out of reach.
+\end{itemize}
+
+Table~\ref{tab:ch1-pq-impact} summarises the effect on the families of algorithms in these notes.
+
+\begin{table}[H]
+\caption{The effect of a quantum computer on each family of algorithms}
+\label{tab:ch1-pq-impact}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{1.4cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{3.6cm}}
+\hline
+\textbf{Family} & \textbf{Examples} & \textbf{Attack} & \textbf{Effect} & \textbf{Response} \\ \hline\hline
+Key exchange and public-key encryption & RSA, DH, ECDH, X25519 & Shor & Broken & ML-KEM, first in a hybrid with ECDH \\ \hline
+Signatures & RSA, DSA, ECDSA, EdDSA & Shor & Broken & ML-DSA, SLH-DSA, LMS, XMSS \\ \hline
+Block and stream ciphers, MACs & AES, ChaCha20, HMAC & Grover & Key search in about $2^{n/2}$ sequential steps & Keys of 128 bits or more; 256 bits for data that must stay secret for decades \\ \hline
+Hash functions & SHA-2, SHA-3 & Grover & Preimages in about $2^{n/2}$ steps; collisions barely affected & SHA-256 or larger \\ \hline
+Password-based keys & PBKDF2, scrypt, Argon2 & Grover & Guessing somewhat faster & Strong passwords, memory-hard functions \\ \hline
+\end{tabular}
+\end{table}
+
+No quantum computer of that size exists yet, and estimates of when one will exist vary widely. They have, however, come down: an estimate published in 2025 puts the factoring of a 2048-bit \gls{rsa} modulus at fewer than a million noisy qubits, running for less than a week. There are two reasons to act before the machine exists:
+
+\begin{itemize}
+    \item \textbf{Harvest now, decrypt later.} An attacker can record encrypted traffic today and keep it until a \gls{crqc} is available. Data that must stay secret for many years is already at risk, if its key was agreed with \gls{rsa} or \gls{dh}. This is why key establishment is migrated first.
+    \item \textbf{Migration takes years.} Protocols, file formats, hardware and certificate chains all have to change. Michele Mosca put the question as an inequality: if $x$ is how long the data must stay secret, $y$ how long the migration takes, and $z$ how long until a \gls{crqc} exists, then the data is at risk whenever $x + y > z$.
+\end{itemize}
+
+Signatures are less urgent in one way: a forged signature needs the quantum computer at the time of the forgery, so a signature that is checked today cannot be attacked later. They are more urgent in another way: roots of trust, such as \gls{ca} certificates and the keys that sign firmware, live for decades, and they must be replaced before a \gls{crqc} exists.
+
+\subsubsection{The NIST Standards}
+
+\gls{nist} called for post-quantum proposals in December 2016, selected the first four algorithms in July 2022, and published the first three standards in August 2024. Table~\ref{tab:ch1-pq-standards} lists the standards and the work still in progress. The new algorithms rest on problems for which no efficient quantum algorithm is known: finding short vectors in structured lattices, inverting hash functions, and decoding random linear codes.
+
+\begin{table}[htbp]
+\caption{NIST post-quantum standards}
+\label{tab:ch1-pq-standards}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}p{2.3cm}}
+\hline
+\textbf{Standard} & \textbf{Algorithm (submission)} & \textbf{Purpose} & \textbf{Based on} & \textbf{Status} \\ \hline\hline
+FIPS 203 & ML-KEM (CRYSTALS-Kyber) & Key encapsulation & Module lattices & Final, Aug.\ 2024 \\ \hline
+FIPS 204 & ML-DSA (CRYSTALS-Dilithium) & Signatures & Module lattices & Final, Aug.\ 2024 \\ \hline
+FIPS 205 & SLH-DSA (SPHINCS+) & Signatures & Hash functions & Final, Aug.\ 2024 \\ \hline
+SP 800-208 & LMS, HSS, XMSS, XMSS\textsuperscript{MT} & Stateful signatures & Hash functions & Final, Oct.\ 2020 \\ \hline
+FIPS 206 & FN-DSA (Falcon) & Signatures & NTRU lattices & In development \\ \hline
+To be named & HQC & Key encapsulation & Codes & Selected Mar.\ 2025 \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{\gls{mlkem}} replaces \gls{dh} and \gls{rsa} key transport. It is a \gls{kem}: the sender gets a fresh shared secret and a ciphertext that only the holder of the private key can turn back into the same secret. The \gls{kem} interface and the internals of \gls{mlkem} are covered in the chapter on key transport and key agreement.
+    \item \textbf{\gls{mldsa}} is the general-purpose signature. \textbf{\gls{slhdsa}} rests on hash functions alone, which makes it the conservative choice, at the cost of large and slow signatures. Both are covered in Section~\ref{sec:ch7-pq}.
+    \item \textbf{\gls{lms}, \gls{hss} and \gls{xmss}} are also hash-based, with small signatures, but they are \emph{stateful}: the signer must never use a one-time key twice. SP 800-208 limits them to uses where the state can be managed, such as signing firmware in a hardware module.
+    \item \textbf{\gls{fndsa}} has the smallest lattice signatures, but its signing uses floating-point arithmetic that is hard to implement in constant time. \gls{nist} was still developing FIPS 206 when this was written.
+    \item \textbf{\gls{hqc}} was selected in March 2025 as a second \gls{kem} that does not rely on lattices, as a backup in case lattice problems turn out to be weaker than believed.
+\end{itemize}
+
+Instead of a key size, each parameter set has a \textbf{security category}. Each category is defined by an attack on a symmetric primitive that the parameter set must be at least as hard to break as, against both classical and quantum attackers (Table~\ref{tab:ch1-pq-categories}). \gls{nist} IR 8547 states that all approved symmetric primitives with at least 128 bits of classical security meet category~1 or higher.
+
+\begin{table}[htbp]
+\caption{NIST security categories and the parameter sets in each}
+\label{tab:ch1-pq-categories}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.6cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{6.2cm}}
+\hline
+\textbf{Category} & \textbf{At least as hard to break as} & \textbf{Parameter sets} \\ \hline\hline
+1 & Key search on AES-128 & ML-KEM-512, SLH-DSA-*-128s and -128f \\ \hline
+2 & Collision search on SHA-256 & ML-DSA-44 \\ \hline
+3 & Key search on AES-192 & ML-KEM-768, ML-DSA-65, SLH-DSA-*-192s and -192f \\ \hline
+4 & Collision search on SHA3-384 & (none) \\ \hline
+5 & Key search on AES-256 & ML-KEM-1024, ML-DSA-87, SLH-DSA-*-256s and -256f \\ \hline
+\end{tabular}
+\end{table}
+
+The price of the new algorithms is size. Table~\ref{tab:ch1-pq-sizes} compares public keys, ciphertexts and signatures with the classical algorithms they replace. The values are the raw sizes of FIPS 203, 204 and 205; they were also measured with the \gls{jdk} and Bouncy Castle, whose X.509 encodings add 22 bytes to each public key.
+
+\begin{table}[H]
+\caption{Sizes in bytes of post-quantum and classical algorithms}
+\label{tab:ch1-pq-sizes}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{1.6cm}}
+\hline
+\textbf{Algorithm} & \textbf{Public key} & \textbf{Ciphertext or signature} & \textbf{Category} \\ \hline\hline
+X25519 (classical) & 32 & 32 (public key) & -- \\ \hline
+ML-KEM-512 & 800 & 768 & 1 \\ \hline
+ML-KEM-768 & 1,184 & 1,088 & 3 \\ \hline
+ML-KEM-1024 & 1,568 & 1,568 & 5 \\ \hline
+Ed25519 (classical) & 32 & 64 & -- \\ \hline
+RSA-3072 (classical) & 384 & 384 & -- \\ \hline
+ML-DSA-44 & 1,312 & 2,420 & 2 \\ \hline
+ML-DSA-65 & 1,952 & 3,309 & 3 \\ \hline
+ML-DSA-87 & 2,592 & 4,627 & 5 \\ \hline
+SLH-DSA-SHA2-128s & 32 & 7,856 & 1 \\ \hline
+SLH-DSA-SHA2-128f & 32 & 17,088 & 1 \\ \hline
+SLH-DSA-SHA2-256s & 64 & 29,792 & 5 \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{The Transition}
+
+\gls{nist} IR 8547, \emph{Transition to Post-Quantum Cryptography Standards}, became final in October 2026. It sets two dates for the quantum-vulnerable algorithms (\gls{rsa}, \gls{dh}, \gls{ecdh}, \gls{dsa}, \gls{ecdsa} and \gls{eddsa}): they are \textbf{deprecated after 2030} and \textbf{disallowed after 2035}. The years between are meant for legacy and lower-risk systems. For the most sensitive United States federal systems, the deadlines are earlier: post-quantum key establishment by the end of 2030 and post-quantum signatures by the end of 2031. Symmetric algorithms with 128-bit keys or more stay approved; those with only 112 bits of security are disallowed in 2030. Figure~\ref{fig:ch1-pq-timeline} puts the standards, the Java releases and the deadlines on one line.
+
+\begin{figure}[htbp]
+\caption{Post-quantum cryptography from the first quantum algorithms to the NIST deadlines}
+\label{fig:ch1-pq-timeline}
+\centering
+\begin{tikzpicture}[
+  ev/.style={circle,draw,thick,inner sep=0pt,minimum size=2.4mm},
+  std/.style={ev,fill=blue!30},
+  java/.style={ev,fill=orange!50},
+  dead/.style={ev,fill=red!40},
+  hist/.style={ev,fill=gray!30},
+  yr/.style={anchor=east,font=\footnotesize\bfseries},
+  txt/.style={anchor=west,font=\footnotesize},
+]
+\def\rowh{0.52}
+\draw[thick,gray] (0,0.3) -- (0,-14*\rowh-0.3);
+\foreach \i/\y/\kind/\t in {
+  0/1994/hist/{Shor: factoring and discrete logarithms in polynomial time},
+  1/1996/hist/{Grover: square-root speed-up of any search},
+  2/Dec 2016/std/{NIST calls for post-quantum proposals},
+  3/Jul 2022/std/{NIST selects Kyber, Dilithium, Falcon and SPHINCS+},
+  4/Sep 2023/java/{Java 21: \texttt{KEM} API (JEP 452), HSS/LMS verification},
+  5/Aug 2024/std/{FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA)},
+  6/Oct 2024/java/{Bouncy Castle 1.79: ML-KEM, ML-DSA and SLH-DSA},
+  7/Mar 2025/java/{Java 24: ML-KEM (JEP 496) and ML-DSA (JEP 497)},
+  8/Mar 2025/std/{NIST selects HQC as a second KEM},
+  9/Sep 2025/std/{SP 800-227: recommendations for KEMs; Java 25: \texttt{KDF} API},
+  10/Oct 2026/std/{NIST IR 8547 final},
+  11/2030/dead/{Quantum-vulnerable algorithms deprecated after 2030},
+  12/Dec 2030/dead/{Sensitive US federal systems use PQC key establishment},
+  13/Dec 2031/dead/{Sensitive US federal systems use PQC signatures},
+  14/2035/dead/{Quantum-vulnerable algorithms disallowed after 2035}} {
+  \node[\kind] at (0,-\i*\rowh) {};
+  \node[yr] at (-0.25,-\i*\rowh) {\y};
+  \node[txt,text width=10.4cm] at (0.25,-\i*\rowh) {\t};
+}
+\node[hist,label={[font=\footnotesize]right:Quantum algorithms}] at (-1.9,-15.6*\rowh) {};
+\node[std,label={[font=\footnotesize]right:NIST}] at (1.6,-15.6*\rowh) {};
+\node[java,label={[font=\footnotesize]right:Java and Bouncy Castle}] at (3.0,-15.6*\rowh) {};
+\node[dead,label={[font=\footnotesize]right:Deadlines}] at (7.2,-15.6*\rowh) {};
+\end{tikzpicture}
+\end{figure}
+
+Two practices make the transition safer:
+
+\begin{itemize}
+    \item \textbf{Hybrids.} A hybrid combines a classical algorithm with a post-quantum one, so that an attacker must break both. The new algorithms are young, and a hybrid protects against a flaw in them, or in their first implementations, while the classical half keeps today's level of security. For key establishment, the two shared secrets are combined with a key derivation function (\gls{nist} SP 800-227 describes how); TLS~1.3 already uses the hybrid group X25519MLKEM768 (RFC 10024). For signatures, a \emph{composite} key holds both keys and a composite signature both signatures (RFC 10073).
+    \item \textbf{Crypto-agility.} Code that names its algorithms in one place, and does not assume a key or signature size, can change algorithms without a rewrite. The provider architecture of Section~\ref{sec:ch1-jca} already works this way: an algorithm is a name passed to \texttt{getInstance()}. What breaks in practice are the assumptions around it: fixed-size buffers and database columns, size limits in protocols, and certificates that are too large for a device.
+\end{itemize}
+
+\subsubsection{Post-Quantum Algorithms in Java}
+
+Table~\ref{tab:ch1-pq-java} shows which provider offers each algorithm, in \gls{jdk} 25 and in Bouncy Castle 1.87. The \gls{jdk} has the two general-purpose standards, and Bouncy Castle has all of them, together with the hybrids and some algorithms that \gls{nist} has not yet standardised. The \texttt{BCPQC} provider holds the post-quantum algorithms that are not, or not yet, in the main \texttt{BC} provider.
+
+\begin{table}[htbp]
+\caption{Post-quantum algorithms in JDK 25 and Bouncy Castle 1.87}
+\label{tab:ch1-pq-java}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{4.8cm}}
+\hline
+\textbf{Algorithm} & \textbf{JDK (provider, since)} & \textbf{Bouncy Castle} \\ \hline\hline
+\texttt{KEM} API & \texttt{javax.crypto}, Java 21 (JEP 452) & Implements it for its KEMs \\ \hline
+ML-KEM & SunJCE, Java 24 (JEP 496) & BC, since 1.79 \\ \hline
+ML-DSA & SUN, Java 24 (JEP 497) & BC, since 1.79 \\ \hline
+SLH-DSA & -- & BC, since 1.79 \\ \hline
+LMS and HSS & SUN, Java 21, verification only & BC and BCPQC, keys and signing too \\ \hline
+XMSS, XMSS\textsuperscript{MT} & -- & BC and BCPQC \\ \hline
+Falcon (FN-DSA) & -- & BC and BCPQC, before the standard \\ \hline
+HQC & -- & BCPQC, before the standard \\ \hline
+Hybrid ML-KEM & -- & BC, for example \texttt{MLKEM768-ECDH-P256-SHA3-256} \\ \hline
+Composite ML-DSA & -- & BC, for example \texttt{MLDSA44-Ed25519-SHA512} \\ \hline
+\end{tabular}
+\end{table}
+
+Listing~\ref{lst:ch1-pq-services} checks this on the running \gls{jvm}. It adds both Bouncy Castle providers and then asks every provider which services it offers for each post-quantum family, matching the algorithm names with a regular expression.
+
+\begin{listing}[htbp]
+\caption{Listing the post-quantum services of every installed provider}
+\label{lst:ch1-pq-services}
+\begin{minted}{java}
+package com.crypto.ch1;
+
+import java.security.Provider;
+import java.security.Security;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.TreeSet;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.pqc.jcajce.provider.BouncyCastlePQCProvider;
+
+/** Which provider offers which post-quantum algorithm family, and for what. */
+public class PqServices {
+    // family name -> pattern that matches its algorithm names
+    static final Map<String, String> FAMILIES = new LinkedHashMap<>();
+    static {
+        FAMILIES.put("ML-KEM", "ML-KEM(-\\d+)?");
+        FAMILIES.put("ML-DSA", "ML-DSA(-\\d+)?");
+        FAMILIES.put("SLH-DSA", "SLH-DSA(-.*)?");
+        FAMILIES.put("LMS/HSS", "LMS|HSS/LMS");
+        FAMILIES.put("XMSS", "XMSS|XMSSMT");
+        FAMILIES.put("Falcon", "FALCON(-\\d+)?");
+        FAMILIES.put("HQC", "HQC(-\\d+)?");
+        FAMILIES.put("hybrid KEM", "MLKEM\\d+-.*");
+        FAMILIES.put("composite", "MLDSA\\d+-.*");
+    }
+
+    public static void main(String[] args) {
+        Security.addProvider(new BouncyCastleProvider());
+        Security.addProvider(new BouncyCastlePQCProvider());
+
+        System.out.printf("%-8s %-11s %s%n", "Provider", "Family", "Services");
+        for (Provider p : Security.getProviders()) {
+            for (Map.Entry<String, String> f : FAMILIES.entrySet()) {
+                TreeSet<String> types = new TreeSet<>();
+                for (Provider.Service s : p.getServices()) {
+                    if (s.getAlgorithm().matches(f.getValue())) {
+                        types.add(s.getType());
+                    }
+                }
+                if (!types.isEmpty()) {
+                    System.out.printf("%-8s %-11s %s%n",
+                            p.getName(), f.getKey(), String.join(", ", types));
+                }
+            }
+        }
+    }
+}
+\end{minted}
+\end{listing}
+
+Listing~\ref{lst:ch1-pq-services-output} shows the output on Java 25.0.5.1 with Bouncy Castle 1.87. Two details stand out. The \texttt{SUN} provider offers \gls{hss}/\gls{lms} only as \texttt{KeyFactory} and \texttt{Signature}, with no \texttt{KeyPairGenerator}: the \gls{jdk} verifies these signatures but cannot create them. And the hybrid \glspl{kem} and composite signatures appear only in \texttt{BC}.
+
+\begin{listing}[htbp]
+\caption{Output of the post-quantum service listing}
+\label{lst:ch1-pq-services-output}
+\begin{minted}[linenos=false]{text}
+Provider Family      Services
+SUN      ML-DSA      KeyFactory, KeyPairGenerator, Signature
+SUN      LMS/HSS     KeyFactory, Signature
+SunJCE   ML-KEM      KEM, KeyFactory, KeyPairGenerator
+BC       ML-KEM      Cipher, KEM, KeyFactory, KeyGenerator, KeyPairGenerator
+BC       ML-DSA      KeyFactory, KeyPairGenerator, Signature
+BC       SLH-DSA     KeyFactory, KeyPairGenerator, Signature
+BC       LMS/HSS     KeyFactory, KeyPairGenerator, Signature
+BC       XMSS        KeyFactory, KeyPairGenerator, Signature
+BC       Falcon      KeyFactory, KeyPairGenerator, Signature
+BC       hybrid KEM  Cipher, KEM, KeyGenerator, KeyPairGenerator
+BC       composite   KeyPairGenerator, Signature
+BCPQC    LMS/HSS     KeyFactory, KeyPairGenerator, Signature
+BCPQC    XMSS        KeyFactory, KeyPairGenerator, Signature
+BCPQC    Falcon      KeyFactory, KeyPairGenerator, Signature
+BCPQC    HQC         Cipher, KEM, KeyFactory, KeyGenerator, KeyPairGenerator
+\end{minted}
+\end{listing}
+
+For new code, use the \gls{jdk} for \gls{mlkem} and \gls{mldsa} where Java 24 or later is available, and Bouncy Castle for everything else: \gls{slhdsa}, the stateful signatures, the hybrids, and older Java releases. The Bouncy Castle \gls{fips} distribution of Section~\ref{sec:ch1-fips} follows its own certified releases; check its security policy before relying on a post-quantum algorithm in it.
+
+\subsubsection{Post-Quantum Cryptography in These Notes}
+
+Each chapter ends its main text with a post-quantum section for its own topic, before its recommendations:
+
+\begin{itemize}
+    \item how post-quantum keys are encoded in \gls{asn1}, with the seed and expanded forms of the private key (Section~\ref{sec:asn1-pq});
+    \item what Grover's algorithm does to block and stream ciphers, and why 256-bit keys are advised (Section~\ref{sec:ch2-pq});
+    \item hash functions after quantum computers, and a Lamport signature built from SHA-256 alone (Section~\ref{sec:ch4-pq});
+    \item encrypting to an \gls{mlkem} public key with \gls{hkdf} and \gls{aes}-\gls{gcm} (Section~\ref{sec:ch5-pq});
+    \item passwords and secret sharing, where Feldman's commitments fall to Shor's algorithm (Section~\ref{sec:ch6-pq});
+    \item \gls{mldsa}, \gls{slhdsa}, the stateful \gls{lms} and \gls{xmss}, and composite signatures (Section~\ref{sec:ch7-pq});
+    \item common errors with post-quantum algorithms (Section~\ref{sec:app-pq}).
+\end{itemize}
+
+The chapter on key transport and key agreement covers \gls{mlkem} in full, and the later chapters cover post-quantum certificates, \gls{cms} messages and \gls{tls}.
+
 \subsection{Summary}
 
 \begin{itemize}
@@ -785,6 +1073,7 @@ The Bouncy Castle services \texttt{DEFAULT} and \texttt{NonceAndIV}, building a 
     \item Bouncy Castle offers a lightweight \gls{api}, a \gls{jca}/\gls{jce} provider built on it, and supporting \glspl{api} for higher-level protocols.
     \item The \gls{fips} distribution is separate and restricted. Compliance depends on the certified version and on operating it as its security policy requires.
     \item All of this depends on good random numbers: use \texttt{SecureRandom}, and make sure it has real entropy behind it.
+    \item A quantum computer running Shor's algorithm would break \gls{rsa}, \gls{dh} and elliptic curves; Grover's algorithm only weakens symmetric keys and hashes. The replacements are \gls{mlkem}, \gls{mldsa} and \gls{slhdsa} (FIPS 203, 204 and 205), and \gls{nist} IR 8547 deprecates the quantum-vulnerable algorithms after 2030 and disallows them after 2035. Java 24 has \gls{mlkem} and \gls{mldsa}; Bouncy Castle has the rest, and the hybrids.
 \end{itemize}
 
 Installation is covered in Appendix~\ref{app:installation}, and common problems in Appendix~\ref{app:troubleshooting}.
@@ -800,6 +1089,16 @@ Installation is covered in Appendix~\ref{app:installation}, and common problems 
     \item \gls{nist} \href{https://csrc.nist.gov/pubs/sp/800/90/a/r1/final}{SP 800-90A Rev.~1}, \href{https://csrc.nist.gov/pubs/sp/800/90/b/final}{SP 800-90B} and \href{https://csrc.nist.gov/pubs/sp/800/90/c/final}{SP 800-90C}
     \item \href{https://man7.org/linux/man-pages/man7/random.7.html}{Linux manual page \texttt{random(7)}}
     \item \href{https://blog.cloudflare.com/randomness-101-lavarand-in-production/}{Cloudflare: Randomness 101, LavaRand in Production}
+    \item \gls{nist}: \href{https://csrc.nist.gov/projects/post-quantum-cryptography}{Post-Quantum Cryptography project}
+    \item \gls{nist} \href{https://csrc.nist.gov/pubs/fips/203/final}{FIPS 203} (\gls{mlkem}), \href{https://csrc.nist.gov/pubs/fips/204/final}{FIPS 204} (\gls{mldsa}), \href{https://csrc.nist.gov/pubs/fips/205/final}{FIPS 205} (\gls{slhdsa}) and \href{https://csrc.nist.gov/pubs/sp/800/208/final}{SP 800-208} (stateful hash-based signatures)
+    \item \gls{nist} \href{https://csrc.nist.gov/pubs/ir/8547/final}{IR 8547: Transition to Post-Quantum Cryptography Standards}
+    \item \gls{nist} \href{https://csrc.nist.gov/pubs/sp/800/227/final}{SP 800-227: Recommendations for Key-Encapsulation Mechanisms}
+    \item \gls{nist} \href{https://csrc.nist.gov/pubs/ir/8545/final}{IR 8545: Status Report on the Fourth Round of the NIST Post-Quantum Cryptography Standardization Process} (the selection of \gls{hqc})
+    \item \href{https://openjdk.org/jeps/452}{JEP 452: Key Encapsulation Mechanism API}, \href{https://openjdk.org/jeps/496}{JEP 496: Quantum-Resistant Module-Lattice-Based Key Encapsulation Mechanism} and \href{https://openjdk.org/jeps/497}{JEP 497: Quantum-Resistant Module-Lattice-Based Digital Signature Algorithm}
+    \item \href{https://www.rfc-editor.org/rfc/rfc10024}{RFC 10024: Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3} and \href{https://www.rfc-editor.org/rfc/rfc10073}{RFC 10073: Composite Module-Lattice-Based Digital Signature Algorithm (ML-DSA) for Use in X.509 Public Key Infrastructure}
+    \item Craig Gidney, \href{https://arxiv.org/abs/2505.15917}{How to factor 2048 bit RSA integers with less than a million noisy qubits} (2025)
+    \item Global Risk Institute: \href{https://globalriskinstitute.org/publication/2024-quantum-threat-timeline-report/}{Quantum Threat Timeline Report 2024}
+    \item \href{https://openquantumsafe.org/}{Open Quantum Safe}: open-source post-quantum libraries and test tools
 \end{itemize}
 
 \subsubsection{Books}
@@ -817,6 +1116,8 @@ Installation is covered in Appendix~\ref{app:installation}, and common problems 
     \item Cyber Hashira, \href{https://www.youtube.com/watch?v=ai8CuY-sSy0}{\emph{Java Cryptography: Configuring Java Security Providers}} (YouTube).
     \item Computerphile, \href{https://www.youtube.com/watch?v=aEJB8IAMMpA}{\emph{True Random Numbers}} (YouTube).
     \item Tom Scott, \href{https://www.youtube.com/watch?v=1cUUfMeOijg}{\emph{The Lava Lamps That Help Keep The Internet Secure}} (YouTube).
+    \item Cryptography 101, \href{https://www.youtube.com/watch?v=3i0i6TPbaZM}{\emph{Lattice-Based Cryptography [Post-Quantum Cryptography Explained]}} (YouTube).
+    \item SANS Institute, \href{https://www.youtube.com/watch?v=Xv9QHOPpZx8}{\emph{Post-Quantum Cryptography: Why It's Secure}} (YouTube).
 \end{itemize}
 
 \subsubsection{Online Courses}

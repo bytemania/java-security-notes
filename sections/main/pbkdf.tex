@@ -342,7 +342,7 @@ The PBKDF2 time grows in a straight line with the count: doubling it doubles the
 
 A \gls{pbkdf} works on bytes, but a password is a sequence of characters, so the program must turn one into the other. Functions do this in different ways, and an inconsistent choice gives the wrong key without any error. Listing~\ref{lst:ch6-bytes} shows three converters of Bouncy Castle for the word \texttt{p\"ass}, and what happens when the same word is typed in two ways.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Converting a password to bytes}
 \label{lst:ch6-bytes}
 \begin{minted}{java}
@@ -389,7 +389,7 @@ public class PasswordBytes {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch6-bytes}}
 \label{lst:ch6-bytes-output}
 \begin{minted}[linenos=false]{text}
@@ -553,7 +553,7 @@ scrypt, by Colin Percival (2009) and later \gls{rfc}~7914, was the first widely 
 
 The memory needed is about $128 \cdot N \cdot r$ bytes: 16 MiB for $N = 2^{14}$ and $r = 8$, and 128 MiB for $N = 2^{17}$. The function works in three steps (Figure~\ref{fig:ch6-scrypt}).
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{scrypt: PBKDF2, then ROMix on every block, then PBKDF2 again; below, what ROMix does with one block}
 \label{fig:ch6-scrypt}
 \centering
@@ -657,7 +657,7 @@ Its parameters are the memory $m$ in KiB, the number of passes $t$ over that mem
 
 \paragraph{The memory matrix.} The memory of $m$ KiB is a matrix of 1 KiB blocks, with $p$ rows (the lanes) and $q$ columns, and the columns are grouped in four \emph{slices}. Each block is computed from two others: the block just before it in the same lane, and a \emph{reference block} chosen from a part of the matrix that is allowed at that moment (Figure~\ref{fig:ch6-argon2-matrix}). The lanes can be computed in parallel, because inside one slice a lane may only refer to blocks of its own lane, and the lanes are synchronised at the end of every slice.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{Argon2: the memory matrix in the first pass, with $p = 4$ lanes and four slices, and how one block is computed}
 \label{fig:ch6-argon2-matrix}
 \centering
@@ -694,7 +694,7 @@ The reference block is picked by two numbers $J_1$ and $J_2$, that select the la
 
 \paragraph{The compression function $G$.} Each new block is made by a function $G$ that works on two 1\,024-byte blocks (Figure~\ref{fig:ch6-argon2-g}, left). The two inputs are XORed into $R$. $R$ is viewed as a matrix of 16-byte words and mixed with a permutation $P$, based on the round function of BLAKE2b with added multiplications, first applied to every row and then to every column, giving $Z$. The result is $R \oplus Z$.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{Left: the compression function $G$. Right: which memory access is used in each part of the computation}
 \label{fig:ch6-argon2-g}
 \centering
@@ -797,7 +797,7 @@ public class MemoryHard {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch6-memory}}
 \label{lst:ch6-memory-output}
 \begin{minted}[linenos=false]{text}
@@ -887,7 +887,7 @@ public class PasswordStore {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch6-store}}
 \label{lst:ch6-store-output}
 \begin{minted}[linenos=false]{text}
@@ -905,7 +905,7 @@ The salt in the output differs on every run, which is why the same password give
 
 Bouncy Castle contains more derivation functions, most of them for compatibility with other software. They are listed in Table~\ref{tab:ch6-compare} with the functions of this chapter.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Password-based and related key derivation functions compared}
 \label{tab:ch6-compare}
 \centering
@@ -933,6 +933,7 @@ The last row is a reminder of the border between two kinds of functions. \gls{hk
     \item \textbf{New system, any choice:} Argon2id. Pick the memory the server can spare for the number of parallel logins, then raise $t$ until one derivation takes the time you can accept.
     \item \textbf{\gls{fips} 140 is required, or only the \gls{jdk} may be used:} PBKDF2-HMAC-SHA-256 or SHA-512 with a high count, measured on the target.
     \item \textbf{Existing data in a format that fixes the function:} use that function, but raise its cost if the format stores it.
+    \item \textbf{Data that must stay secret for decades:} the same functions, with a 256-bit derived key; a quantum computer adds little to password guessing (Section~\ref{sec:ch6-pq}).
     \item \textbf{Whatever you choose:} a random salt of at least 16 bytes, a stored cost, a password that is read as UTF-8 after normalisation, and a derivation that is not asked for more output than the hash size.
 \end{itemize}
 
@@ -948,7 +949,7 @@ Some keys are too valuable for one person to hold, and too valuable to lose. The
 
 If all holders must be present, splitting is easy. Make $n - 1$ random shares of the same length as the key, and let the last share be the key \gls{xor}ed with all of them. \gls{xor}ing all $n$ shares gives the key back. Because $n - 1$ of the shares are pure random bytes and the last is the key hidden by that randomness, any $n - 1$ shares look like random data. Figure~\ref{fig:ch6-xor} shows the idea for three shares, and Listing~\ref{lst:ch6-xor} implements it.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{XOR splitting with three shares: two random shares hide the key in the third, and only all three together give it back}
 \label{fig:ch6-xor}
 \centering
@@ -981,7 +982,7 @@ If all holders must be present, splitting is easy. Make $n - 1$ random shares of
 \end{tikzpicture}
 \end{figure}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Splitting a key into three shares with XOR}
 \label{lst:ch6-xor}
 \begin{minted}{java}
@@ -1024,7 +1025,7 @@ public class XorSplit {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch6-xor}}
 \label{lst:ch6-xor-output}
 \begin{minted}[linenos=false]{text}
@@ -1050,7 +1051,7 @@ A $t$-of-$n$ scheme gives the key to a \emph{group}, not to a person and not to 
 
 Table~\ref{tab:ch6-threshold} compares the ways of keeping a key for five people, and Figure~\ref{fig:ch6-threshold} shows a 3-of-5 split in the three situations that matter: the normal recovery, the loss of shares and the theft of shares.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Five people and one key: how many shares are needed to use it, can be lost and must be stolen}
 \label{tab:ch6-threshold}
 \centering
@@ -1109,7 +1110,7 @@ Shamir, 3 of 5 & any 3 & 2 & 3 \\ \hline
 
 The scheme that is used for threshold sharing was published by Adi Shamir in 1979 (``How to Share a Secret''). It rests on a fact from geometry that goes back to Lagrange: \emph{$t$ points determine a polynomial of degree $t - 1$}. Two points determine a line, three points a parabola, and so on. A single point is on infinitely many lines (Figure~\ref{fig:ch6-lines}).
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{Left: one share fits a line with any intercept. Right: two shares fix the line and its intercept, the secret}
 \label{fig:ch6-lines}
 \centering
@@ -1175,7 +1176,7 @@ Holders 2, 4 and 5 come together. Their weights, using $3^{-1} = 6$ and $6^{-1} 
 \end{align*}
 Then $S = 11 \cdot 9 + 16 \cdot 12 + 14 \cdot 14 = 99 + 192 + 196 = 487 = 28 \cdot 17 + 11$, so $S = 11$. Figure~\ref{fig:ch6-field} shows the polynomial: over a prime field it is not a smooth curve but 17 points, one for each $x$. The secret is the point at $x = 0$.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The polynomial $f(x) = 11 + 3x + 7x^2 \bmod 17$: the secret is the point at $x = 0$, the three shares are marked}
 \label{fig:ch6-field}
 \centering
@@ -1287,7 +1288,7 @@ public class Shamir {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch6-shamir}}
 \label{lst:ch6-shamir-output}
 \begin{minted}[linenos=false]{text}
@@ -1378,7 +1379,7 @@ public class BcShamir {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch6-bcshamir}}
 \label{lst:ch6-bcshamir-output}
 \begin{minted}[linenos=false]{text}
@@ -1404,6 +1405,134 @@ Any three shares give the key, and two do not. The last line shows why the check
     \item \textbf{Do not write your own for production.} Listing~\ref{lst:ch6-shamir} is for learning. \texttt{BigInteger} does not run in constant time, and shares are copied around in memory. Use a reviewed library, such as the Bouncy Castle classes of Listing~\ref{lst:ch6-bcshamir}, or a protocol that keeps the key split even while it is used.
 \end{itemize}
 
+\subsection{Post-Quantum Passwords and Secret Sharing}
+\label{sec:ch6-pq}
+
+Neither half of this chapter rests on factoring or discrete logarithms, so Shor's algorithm has nothing to break (Section~\ref{sec:ch1-pq}). Password guessing is a search, which Grover's algorithm can speed up in theory. Secret sharing is protected by a proof that holds against any attacker, quantum or not. The risks are in what surrounds them.
+
+\subsubsection{Password Guessing with a Quantum Computer}
+
+Guessing a password from $N$ candidates is a search, and Grover's algorithm needs about $\sqrt{N}$ evaluations instead of $N$. Each evaluation must run the whole \gls{pbkdf} as a quantum circuit, and two properties of a good \gls{pbkdf} work against the attacker:
+
+\begin{itemize}
+    \item \textbf{Iterations are sequential.} Under a limit on the length of a quantum computation, the speed-up shrinks to the number of Grover iterations that fit within the limit (Section~\ref{sec:ch2-pq}). One guess of PBKDF2 with 600\,000 iterations is 600\,000 \gls{hmac} calls, about 1.2 million SHA-256 compressions, in sequence, so far fewer guesses fit in the limit than keys of \gls{aes}, and the speed-up becomes small.
+    \item \textbf{Memory becomes qubits.} A quantum circuit must hold the memory of a memory-hard function as qubits. One guess of Argon2id with 64~MiB needs $2^{29}$ bits, about 537 million qubits, more than any planned machine by orders of magnitude.
+\end{itemize}
+
+Weak passwords fall today, to ordinary hardware, long before a quantum computer matters. The defences of this chapter stay the same: passwords with enough entropy (Table~\ref{tab:ch6-entropy}), a salt, and a slow, memory-hard function. The one change is the key size. A \gls{pbkdf} cannot make a key stronger than its password, but the key length should not be the limit: derive 256-bit keys for data that must stay secret for decades, as recommended for ciphers in Section~\ref{sec:ch2-pq}.
+
+\subsubsection{Secret Sharing with a Quantum Computer}
+
+XOR splitting and Shamir's scheme are \emph{information-theoretically} secure: fewer than $t$ shares fit every possible secret equally well, so no amount of computing, classical or quantum, can extract the secret from them. They are among the few tools in cryptography whose security against a quantum computer is proven rather than believed. The parts around them need the same care as any other system:
+
+\begin{itemize}
+    \item \textbf{Delivering and storing shares.} A share sent to its holder over TLS with \gls{ecdh}, or stored encrypted under an \gls{rsa} key, is exposed to harvest now, decrypt later. Encrypt each share to its holder with \gls{mlkem} (Section~\ref{sec:ch5-pq}), or with a key derived from the holder's password, as 256-bit keys.
+    \item \textbf{The check value.} A SHA-256 hash of the key stays secure (Section~\ref{sec:ch4-pq}).
+    \item \textbf{Verifiable secret sharing.} Feldman's scheme publishes commitments $C_j = g^{a_j} \bmod p$ to the coefficients of the polynomial, so that each holder can check a share $f(i)$ by testing $g^{f(i)} = \prod_j C_j^{\,i^j}$. The first commitment is $C_0 = g^{a_0}$, and $a_0$ is the secret. Its protection is the discrete logarithm problem, which Shor's algorithm solves: a quantum attacker recovers the secret from the public commitments alone, without a single share. Pedersen's scheme hides the secret with a second random polynomial, so its commitments reveal nothing even to an unlimited attacker; a quantum computer only lets a dishonest dealer cheat the checks.
+\end{itemize}
+
+Listing~\ref{lst:ch6-pq-feldman} shows the problem with Feldman's commitments in a group small enough to search. It shares a secret 3-of-5, publishes the commitments, checks every share against them, and then finds the discrete logarithm of $C_0$ by trying every exponent. In a real group of 256 bits or more, this search is impossible on a classical computer, but Shor's algorithm would take its place.
+
+\needspace{6\baselineskip}
+\captionof{listing}{Feldman's commitments reveal the secret to anyone who can compute discrete logarithms}
+\label{lst:ch6-pq-feldman}
+\begin{minted}{java}
+package com.crypto.ch6;
+
+import java.math.BigInteger;
+import java.security.SecureRandom;
+
+/** Feldman's verifiable sharing: shares hide the secret, commitments do not. */
+public class FeldmanCommitments {
+    static final SecureRandom RANDOM = new SecureRandom();
+
+    public static void main(String[] args) {
+        // A toy group of about 20 bits: p = 2q + 1 with q prime, g = 4 has order q
+        BigInteger q = BigInteger.ONE.shiftLeft(20);
+        while (!q.isProbablePrime(64) || !safe(q).isProbablePrime(64)) {
+            q = q.add(BigInteger.ONE);
+        }
+        BigInteger p = safe(q);
+        BigInteger g = BigInteger.valueOf(4);
+
+        // Shamir 3-of-5 over the integers mod q: f(x) = a0 + a1 x + a2 x^2, secret a0
+        int t = 3;
+        int n = 5;
+        BigInteger[] a = new BigInteger[t];
+        BigInteger[] commitment = new BigInteger[t];
+        for (int j = 0; j < t; j++) {
+            a[j] = new BigInteger(q.bitLength() + 64, RANDOM).mod(q);
+            commitment[j] = g.modPow(a[j], p);     // Feldman: publish C_j = g^(a_j)
+        }
+
+        // Each holder checks g^(f(i)) against the product of C_j^(i^j)
+        int valid = 0;
+        for (int i = 1; i <= n; i++) {
+            BigInteger share = f(a, i, q);
+            BigInteger expected = BigInteger.ONE;
+            for (int j = 0; j < t; j++) {
+                BigInteger power = BigInteger.valueOf(i).pow(j);
+                expected = expected.multiply(commitment[j].modPow(power, p)).mod(p);
+            }
+            valid += g.modPow(share, p).equals(expected) ? 1 : 0;
+        }
+        System.out.println("group order q: " + q.bitLength() + " bits");
+        System.out.println("shares that verify: " + valid + " of " + n);
+
+        // Shor's algorithm finds the discrete log of C_0; a search stands in here
+        BigInteger x = BigInteger.ZERO;
+        BigInteger y = BigInteger.ONE;
+        while (!y.equals(commitment[0])) {
+            x = x.add(BigInteger.ONE);
+            y = y.multiply(g).mod(p);
+        }
+        System.out.println("secret from C_0 alone, no shares: " + x.equals(a[0]));
+    }
+
+    static BigInteger f(BigInteger[] a, int x, BigInteger q) {
+        BigInteger result = BigInteger.ZERO;
+        for (int j = a.length - 1; j >= 0; j--) {          // Horner's rule
+            result = result.multiply(BigInteger.valueOf(x)).add(a[j]).mod(q);
+        }
+        return result;
+    }
+
+    static BigInteger safe(BigInteger q) {
+        return q.shiftLeft(1).add(BigInteger.ONE);
+    }
+}
+\end{minted}
+
+The output (Listing~\ref{lst:ch6-pq-feldman-output}) is the same on every run, although the secret and the coefficients are random: all five shares verify, and the discrete logarithm of $C_0$ is the secret.
+
+\begin{listing}[H]
+\caption{Output of the Feldman commitment program}
+\label{lst:ch6-pq-feldman-output}
+\begin{minted}[linenos=false]{text}
+group order q: 21 bits
+shares that verify: 5 of 5
+secret from C_0 alone, no shares: true
+\end{minted}
+\end{listing}
+
+Table~\ref{tab:ch6-pq} summarises the effect of a quantum computer on the tools of this chapter.
+
+\begin{table}[H]
+\caption{Passwords and secret sharing with a quantum computer}
+\label{tab:ch6-pq}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.1cm}>{\raggedright\arraybackslash}p{4.9cm}>{\raggedright\arraybackslash}p{5.4cm}}
+\hline
+\textbf{Tool} & \textbf{Effect of a quantum computer} & \textbf{What to do} \\ \hline\hline
+PBKDF2 & Grover, limited by the long sequential computation of each guess & High iteration count, as today; 256-bit keys \\ \hline
+scrypt, Argon2id & Grover, limited further by the memory each guess needs as qubits & First choice, as today; 256-bit keys \\ \hline
+Weak passwords & Already broken by classical hardware & More entropy; a quantum computer adds little \\ \hline
+XOR and Shamir sharing & None: secure against any attacker & Protect delivery and storage of shares with ML-KEM or 256-bit keys \\ \hline
+Feldman verifiable sharing & The secret follows from the public commitment $C_0$ (Shor) & Pedersen commitments, which hide the secret against any attacker \\ \hline
+\end{tabular}
+\end{table}
+
 \subsection{Summary}
 
 \begin{itemize}
@@ -1415,6 +1544,7 @@ Any three shares give the key, and two do not. The last line shows why the check
     \item Password hashes for login and encryption keys must not be the same value. Compare hashes in constant time and keep the parameters so that they can be raised later.
     \item Key splitting divides a key into shares. XOR sharing needs all shares. Shamir's scheme works with any $t$ of $n$ shares: the key is the value at zero of a random polynomial of degree $t - 1$ over a prime field, recovered by Lagrange interpolation, and fewer than $t$ shares reveal nothing. So up to $n - t$ shares can be lost and up to $t - 1$ stolen, and no single holder can use the key alone.
     \item Shares carry no check of their own, the dealer is trusted, and a recovered key is again a single point of failure. Add a check value and protect each share.
+    \item A quantum computer adds little to password guessing, because each guess runs a slow, memory-hard function; derive 256-bit keys. XOR and Shamir sharing are secure against any attacker, but Feldman's verifiable sharing is not: its public commitments reveal the secret to anyone who can compute discrete logarithms.
 \end{itemize}
 
 \subsection{Further Reading}
@@ -1430,6 +1560,7 @@ Documentation, specifications and articles:
     \item \href{https://pages.nist.gov/800-63-4/sp800-63b.html}{NIST SP 800-63B: Digital Identity Guidelines, Authentication and Authenticator Management} (how verifiers should store and check passwords)
     \item \href{https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html}{OWASP Password Storage Cheat Sheet}: current minimum settings for Argon2id, scrypt, bcrypt and PBKDF2
     \item \href{https://www.rfc-editor.org/rfc/rfc6070}{RFC 6070: PBKDF2 test vectors} (for HMAC-SHA-1) and \href{https://www.rfc-editor.org/rfc/rfc5869}{RFC 5869: HKDF}, for the step after the password
+    \item Paul Feldman, \href{https://doi.org/10.1109/SFCS.1987.4}{A practical scheme for non-interactive verifiable secret sharing}, FOCS 1987, and Torben Pryds Pedersen, \href{https://doi.org/10.1007/3-540-46766-1_9}{Non-Interactive and Information-Theoretic Secure Verifiable Secret Sharing}, CRYPTO '91
     \item Adi Shamir, \emph{How to Share a Secret}, Communications of the ACM 22(11), 1979, \href{https://web.mit.edu/6.857/OldStuff/Fall03/ref/Shamir-HowToShareASecret.pdf}{a copy at MIT} and the \href{https://dl.acm.org/doi/10.1145/359168.359176}{ACM page}
     \item \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/PBEKeySpec.html}{Java 25 API: \texttt{PBEKeySpec}} and \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/SecretKeyFactory.html}{\texttt{SecretKeyFactory}}
     \item \href{https://www.bouncycastle.org/documentation/documentation-java/}{Bouncy Castle Java documentation}: the \texttt{SCrypt}, \texttt{Argon2BytesGenerator} and \texttt{OpenBSDBCrypt} classes

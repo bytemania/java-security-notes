@@ -209,7 +209,7 @@ Every \gls{aead} algorithm comes with the same short list of rules. The later se
 
 Figure~\ref{fig:ch5-gcm} shows the whole mode for two blocks of \gls{aad} and two blocks of plaintext.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{GCM encryption with two blocks of AAD and two blocks of plaintext}
 \label{fig:ch5-gcm}
 \centering
@@ -410,7 +410,7 @@ public class GcmByHand {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch5-gcm-hand}}
 \label{lst:ch5-gcm-hand-output}
 \begin{minted}[linenos=false]{text}
@@ -426,7 +426,7 @@ The ciphertext \texttt{0388dace\ldots} and the tag \texttt{ab6e47d4\ldots} are t
 
 The \gls{jdk} provides \gls{gcm} as \texttt{AES/GCM/NoPadding}. The parameters are passed in a \texttt{GCMParameterSpec}, which holds the tag length in \emph{bits} and the nonce. The \gls{aad} is passed with \texttt{updateAAD()} \emph{before} any plaintext. The output of \texttt{doFinal()} is the ciphertext with the tag appended (Figure~\ref{fig:ch5-gcm-out}); on decryption, the cipher expects the same layout and splits it itself.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The output of \texttt{doFinal()} for a 12-byte plaintext}
 \label{fig:ch5-gcm-out}
 \centering
@@ -763,7 +763,7 @@ The remainder is \texttt{c1}, so $\texttt{57} \cdot \texttt{83} = \texttt{c1}$ i
 
 Listing~\ref{lst:ch5-gf-multiply} runs the shift-and-add loop and prints each step.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Multiplication in GF($2^8$) step by step}
 \label{lst:ch5-gf-multiply}
 \begin{minted}{java}
@@ -805,7 +805,7 @@ public class GfMultiply {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch5-gf-multiply}}
 \label{lst:ch5-gf-multiply-output}
 \begin{minted}[linenos=false]{text}
@@ -992,7 +992,7 @@ public class ForbiddenAttack {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch5-forbidden}}
 \label{lst:ch5-forbidden-output}
 \begin{minted}[linenos=false]{text}
@@ -1086,7 +1086,7 @@ Poly1305 is, like GHASH, a polynomial evaluated at a secret point, but in a diff
 
 The next three figures show the steps. Figure~\ref{fig:ch5-poly-key} splits the key and clamps $r$: the mask is applied byte by byte with a bitwise \texttt{AND}, and the red bytes are the ones that lose bits (\texttt{0f} clears the top four bits of a byte, \texttt{fc} the bottom two).
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The Poly1305 key: $r$ is clamped with a mask, $s$ is kept as it is}
 \label{fig:ch5-poly-key}
 \centering
@@ -1220,7 +1220,7 @@ public class Poly1305ByHand {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch5-poly-hand}}
 \label{lst:ch5-poly-hand-output}
 \begin{minted}[linenos=false]{text}
@@ -1307,7 +1307,7 @@ A 96-bit random nonce is too short to pick at random for very many messages: as 
 
 Poly1305 has the same shape as GHASH (Section~\ref{sec:ch5-gf}): a polynomial in a secret value $r$ masked by a value $s$, but it computes in the integers modulo the prime $2^{130} - 5$. Table~\ref{tab:ch5-gf-compare} sets the two side by side.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{GHASH and Poly1305 compared}
 \label{tab:ch5-gf-compare}
 \centering
@@ -1362,7 +1362,7 @@ The catch is that plain \gls{cbcmac} is secure only when all messages have the \
     \item Encrypt in counter mode with counter blocks $A_1, A_2, \ldots$ made from the nonce. The tag is $T$ \gls{xor} $E_K(A_0)$, cut to the chosen length (4 to 16 bytes).
 \end{enumerate}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{CCM: pass 1 computes the CBC-MAC $T$, pass 2 encrypts in counter mode and hides $T$ in the tag}
 \label{fig:ch5-ccm}
 \centering
@@ -1416,7 +1416,7 @@ N &= \text{OMAC}^0_K(\text{nonce}), \qquad H = \text{OMAC}^1_K(\text{AAD}), \\
 C &= \text{CTR}_K(N,\, P), \qquad\qquad \text{tag} = N \oplus H \oplus \text{OMAC}^2_K(C).
 \end{align*}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{EAX: three CMAC calls, one counter-mode encryption and one XOR}
 \label{fig:ch5-eax}
 \centering
@@ -1454,7 +1454,7 @@ Figure~\ref{fig:ch5-eax} has one lane for each input. In the top lane the first 
 
 Figure~\ref{fig:ch5-eax-detail} opens the three \gls{cmac} boxes and the counter mode of Figure~\ref{fig:ch5-eax}, for a message of two blocks and an \gls{aad} of two blocks.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{EAX in detail, block by block, with two plaintext blocks and two AAD blocks}
 \label{fig:ch5-eax-detail}
 \centering
@@ -1576,7 +1576,7 @@ The tag is computed from the \gls{xor} of all plaintext blocks (the checksum), w
     \item Use the tag, with its top bit set, as the first counter block, and encrypt the plaintext in counter mode.
 \end{enumerate}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{GCM-SIV: the tag is computed from the plaintext first and then used as the counter}
 \label{fig:ch5-siv}
 \centering
@@ -1602,7 +1602,7 @@ The tag is computed from the \gls{xor} of all plaintext blocks (the checksum), w
 
 Figure~\ref{fig:ch5-siv-detail} shows the four steps in detail, for a message of two blocks and an \gls{aad} of one block.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{GCM-SIV in detail: derive the keys, authenticate the plaintext, then use the tag as the counter}
 \label{fig:ch5-siv-detail}
 \centering
@@ -1729,7 +1729,7 @@ public class OtherModes {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch5-other-modes}}
 \label{lst:ch5-other-modes-output}
 \begin{minted}[linenos=false]{text}
@@ -1823,7 +1823,7 @@ The \gls{aes} Key Wrap algorithm (\gls{rfc}~3394, called KW in \gls{nist} SP~800
 \end{itemize}
 That is $6n = 12$ calls to \gls{aes} for a 128-bit key. After the last step the wrapped key is simply $A \,\|\, R_1 \,\|\, R_2$, which is 192 bits, one 64-bit block longer than the input.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{AES Key Wrap: one step, and the order of the steps for $n = 2$}
 \label{fig:ch5-kw}
 \centering
@@ -1854,7 +1854,7 @@ That is $6n = 12$ calls to \gls{aes} for a 128-bit key. After the last step the 
 
 \paragraph{A complete run.}\raggedright Table~\ref{tab:ch5-kw-trace} lists all twelve steps for the 128-bit key \texttt{00112233445566778899aabbccddeeff}, wrapped with the \gls{kek} \texttt{000102030405060708090a0b0c0d0e0f} (test vector 4.1 of \gls{rfc}~3394). The values come from a short program that follows the algorithm above and prints $A$, $R_1$ and $R_2$ after every step. The last row is the wrapped key given in the \gls{rfc}. Watch how $R_1$ changes only in the odd steps and $R_2$ only in the even steps, while $A$ changes in every step and carries the effect of one register into the next.\par
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{AES Key Wrap of a 128-bit key: the registers after every step}
 \label{tab:ch5-kw-trace}
 \centering
@@ -1975,7 +1975,7 @@ public class KeyWrapByHand {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch5-kw-hand}}
 \label{lst:ch5-kw-hand-output}
 \begin{minted}[linenos=false]{text}
@@ -2000,7 +2000,7 @@ KW needs a multiple of 8 bytes, and at least 16. Keys of other sizes, such as a 
 
 On unwrapping, the receiver checks the first four bytes of $A$, that the length fits the number of blocks, and that the padding bytes are zero.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{KWP for a 20-byte key: the initial value records the length}
 \label{fig:ch5-kwp}
 \centering
@@ -2021,7 +2021,7 @@ On unwrapping, the receiver checks the first four bytes of $A$, that the length 
 
 Table~\ref{tab:ch5-wrap-names} lists the names under which the SunJCE provider of \gls{jdk}~25 offers the algorithms. Bouncy Castle has \texttt{AESWrap} and \texttt{AESWrapPad} as well.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Key wrap algorithm names in the JDK}
 \label{tab:ch5-wrap-names}
 \centering
@@ -2107,7 +2107,7 @@ The 32-byte key becomes 40 bytes, the KWP result is the value printed in \gls{rf
 
 \texttt{javax.crypto.SealedObject} encrypts an entire Java object. It is an old API, and for new code it is not the first choice: it depends on Java serialization, which is discouraged for new designs. It is covered because it is part of the \gls{jdk} and still appears in existing code, and the last part of this section shows the modern alternative. Its constructor takes any \texttt{Serializable} object and an initialised \texttt{Cipher}. It serializes the object to bytes, encrypts them, and keeps three things: the encrypted bytes, the name of the algorithm, and the encoded parameters of the cipher, such as the nonce (Figure~\ref{fig:ch5-sealed}). A \texttt{SealedObject} is itself \texttt{Serializable}, so it can be written to a file or a socket like any other object.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{What a \texttt{SealedObject} contains}
 \label{fig:ch5-sealed}
 \centering
@@ -2199,7 +2199,7 @@ public class SealedObjectExample {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch5-sealed}}
 \label{lst:ch5-sealed-output}
 \begin{minted}[linenos=false]{text}
@@ -2305,7 +2305,7 @@ public class SealedAlternative {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch5-sealed-alt}}
 \label{lst:ch5-sealed-alt-output}
 \begin{minted}[linenos=false]{text}
@@ -2324,7 +2324,208 @@ The stored value is 43 bytes: 12 for the nonce, 15 for the data and 16 for the t
     \item The nonce handling is visible: every call to \texttt{seal} draws a new random 12-byte nonce, which is safe for a moderate number of messages per key (see the limits of \gls{gcm} above).
 \end{itemize}
 
+\subsection{Post-Quantum Authenticated Encryption}
+\label{sec:ch5-pq}
+
+Everything in this chapter is symmetric, and so it is affected by a quantum computer only through Grover's search (Section~\ref{sec:ch2-pq}). With 256-bit keys, \gls{aes}-\gls{gcm}, ChaCha20-Poly1305 and AES-KW need no change. Two details are worth stating:
+
+\begin{itemize}
+    \item \textbf{Tags.} Forging a tag is not a search that Grover can speed up: every guess must be sent to the receiver, who checks it with a key the attacker never holds. A 128-bit tag still gives a chance of $2^{-128}$ per attempt. The nonce rules of \gls{gcm} and ChaCha20-Poly1305 do not change either.
+    \item \textbf{Superposition attacks.} The attacks on \gls{gcm} that use Simon's algorithm (Section~\ref{sec:ch2-pq}) need the attacker to query the device that holds the key with quantum inputs. Real devices receive classical bytes, so these attacks do not apply.
+\end{itemize}
+
+What does change is how the key arrives. An \gls{aead} key is usually agreed with \gls{ecdh} or sent with \gls{rsa}, and a quantum computer that breaks those reveals the key and every message encrypted with it, even when the encryption itself is perfect. The same holds for a \gls{kek}: AES-KW with a 256-bit \gls{kek} is safe, but only if the \gls{kek} was not itself delivered with \gls{rsa} or \gls{ecdh}.
+
+\subsubsection{Encrypting to an ML-KEM Public Key}
+
+A \gls{kem} replaces public-key encryption with a simpler task: it makes a fresh random secret and an \emph{encapsulation} of it, which only the holder of the private key can turn back into the same secret. To encrypt a message, combine it with the tools of this chapter, a pattern called KEM-DEM (key encapsulation, then data encapsulation), shown in Figure~\ref{fig:ch5-pq-kemdem}:
+
+\begin{enumerate}
+    \item \textbf{Encapsulate.} The sender runs \gls{mlkem} with the recipient's public key and gets a 32-byte secret $K$ and an encapsulation $c$ of 1,088 bytes (\gls{mlkem}-768).
+    \item \textbf{Derive.} HKDF turns $K$ into an \gls{aes}-256 key. The \emph{info} string names the purpose and the algorithms, so that the same secret could never serve as a key for something else (Section~\ref{sec:ch4-hkdf}).
+    \item \textbf{Encrypt.} \gls{aes}-\gls{gcm} encrypts the message with that key. Because every message has its own $K$, every key is used once, and a fixed nonce is safe.
+    \item \textbf{Open.} The recipient decapsulates $c$ with the private key, derives the same key, and decrypts.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\caption{KEM-DEM encryption with ML-KEM, HKDF and AES-GCM: sealing with the recipient's public key (top) and opening with the private key (bottom)}
+\label{fig:ch5-pq-kemdem}
+\centering
+\begin{tikzpicture}[>={Latex[length=2mm]},font=\small]
+% ---------------- Panel 1: Seal ----------------
+\draw[dashed,rounded corners=6pt] (-1.3,2.25) rectangle (12.8,-1.95);
+\node[font=\small\bfseries,anchor=west] at (-1.1,1.95) {Seal (sender)};
+\node[dkey] (pk) at (0,0) {Recipient's\\public key};
+\node[dfn] (enc) at (2.9,0) {ML-KEM\\Encaps};
+\node[dfn] (kdf1) at (5.8,0) {HKDF-\\SHA256};
+\node[dfn] (gcm1) at (8.7,0) {AES-GCM\\encrypt};
+\node[dout] (ct1) at (11.5,0) {ciphertext\\and tag};
+\node[dgray] (info1) at (5.8,1.35) {info};
+\node[ddata] (pt) at (8.7,1.35) {plaintext, AAD};
+\node[dout] (c1) at (2.9,-1.35) {encapsulation $c$};
+\draw[->] (pk) -- (enc);
+\draw[->] (enc) -- node[above,font=\scriptsize] {$K$} (kdf1);
+\draw[->] (kdf1) -- node[above,font=\scriptsize] {key} (gcm1);
+\draw[->] (gcm1) -- (ct1);
+\draw[->] (info1) -- (kdf1);
+\draw[->] (pt) -- (gcm1);
+\draw[->] (enc) -- (c1);
+\node[font=\scriptsize,anchor=west,align=left] at (4.6,-1.35) {sent: $c$ (1,088 bytes), ciphertext and 16-byte tag};
+% ---------------- Panel 2: Open ----------------
+\begin{scope}[yshift=-4.6cm]
+\draw[dashed,rounded corners=6pt] (-1.3,2.25) rectangle (12.8,-1.95);
+\node[font=\small\bfseries,anchor=west] at (-1.1,1.95) {Open (recipient)};
+\node[dkey] (sk) at (0,0) {Recipient's\\private key};
+\node[dfn] (dec) at (2.9,0) {ML-KEM\\Decaps};
+\node[dfn] (kdf2) at (5.8,0) {HKDF-\\SHA256};
+\node[dfn] (gcm2) at (8.7,0) {AES-GCM\\decrypt};
+\node[ddata] (pt2) at (11.5,0) {plaintext\\or error};
+\node[dout] (c2) at (2.9,1.35) {encapsulation $c$};
+\node[dgray] (info2) at (5.8,1.35) {info};
+\node[dout] (ct2) at (8.7,1.35) {ciphertext, tag, AAD};
+\draw[->] (sk) -- (dec);
+\draw[->] (c2) -- (dec);
+\draw[->] (dec) -- node[above,font=\scriptsize] {$K$} (kdf2);
+\draw[->] (kdf2) -- node[above,font=\scriptsize] {key} (gcm2);
+\draw[->] (gcm2) -- (pt2);
+\draw[->] (info2) -- (kdf2);
+\draw[->] (ct2) -- (gcm2);
+\node[font=\scriptsize,align=center] at (2.9,-1.3) {a changed $c$ gives a different $K$,\\with no error};
+\node[font=\scriptsize,align=center] at (8.7,-1.3) {the tag check fails,\\so nothing is released};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\gls{mlkem} never reports an error when it decapsulates. If the encapsulation was changed, or belongs to another key, FIPS 203 returns a pseudorandom secret derived from a hidden value in the private key, a technique called \emph{implicit rejection}. An attacker who sends modified encapsulations therefore learns nothing from the decapsulation itself. The consequence for the programmer is that the \gls{kem} does not authenticate anything: the \gls{aead} tag is what detects a changed encapsulation, a wrong key or a changed message.
+
+Listing~\ref{lst:ch5-pq-seal} implements the pattern with the \gls{jdk}: the \texttt{KEM} class (Java~21) with \gls{mlkem} (Java~24), and HKDF from the \texttt{KDF} class (Java~25). It also lets Bouncy Castle encapsulate to the same \gls{jdk} public key, through the same \texttt{KEM} interface, and then tries two attacks.
+
+\needspace{6\baselineskip}
+\captionof{listing}{Encrypting to an ML-KEM public key with HKDF and AES-GCM}
+\label{lst:ch5-pq-seal}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.Security;
+import javax.crypto.Cipher;
+import javax.crypto.KDF;
+import javax.crypto.KEM;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.HKDFParameterSpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** Encrypts a message to an ML-KEM public key: KEM, then HKDF, then AES-GCM. */
+public class MlKemSeal {
+    static final byte[] INFO = utf8("ch5 ML-KEM-768 HKDF-SHA256 AES-256-GCM v1");
+    // Every message gets a fresh key from the KEM, so a fixed nonce is safe
+    static final byte[] NONCE = new byte[12];
+
+    record Sealed(byte[] encapsulation, byte[] ciphertext) {}
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        KeyPair bob = KeyPairGenerator.getInstance("ML-KEM-768").generateKeyPair();
+        byte[] aad = utf8("to=bob");
+
+        Sealed sealed = seal(bob.getPublic(), utf8("Meet at noon"), aad, "SunJCE");
+        System.out.printf("encapsulation %d bytes, ciphertext %d bytes%n",
+                sealed.encapsulation().length, sealed.ciphertext().length);
+        System.out.println("opened: " + text(open(bob.getPrivate(), sealed, aad)));
+
+        // Bouncy Castle encapsulates to the JDK key; the JDK decapsulates
+        Sealed fromBc = seal(bob.getPublic(), utf8("Hello from BC"), aad, "BC");
+        System.out.println("opened: " + text(open(bob.getPrivate(), fromBc, aad)));
+
+        // A changed encapsulation is not rejected by ML-KEM: it gives another secret
+        byte[] bad = sealed.encapsulation().clone();
+        bad[0] ^= 1;
+        tryOpen("changed encapsulation", bob.getPrivate(),
+                new Sealed(bad, sealed.ciphertext()), aad);
+        KeyPair eve = KeyPairGenerator.getInstance("ML-KEM-768").generateKeyPair();
+        tryOpen("wrong private key", eve.getPrivate(), sealed, aad);
+    }
+
+    static Sealed seal(PublicKey recipient, byte[] plaintext, byte[] aad,
+            String provider) throws GeneralSecurityException {
+        KEM.Encapsulated enc = KEM.getInstance("ML-KEM", provider)
+                .newEncapsulator(recipient).encapsulate();
+        Cipher gcm = Cipher.getInstance("AES/GCM/NoPadding");
+        gcm.init(Cipher.ENCRYPT_MODE, deriveKey(enc.key()),
+                new GCMParameterSpec(128, NONCE));
+        gcm.updateAAD(aad);
+        return new Sealed(enc.encapsulation(), gcm.doFinal(plaintext));
+    }
+
+    static byte[] open(PrivateKey key, Sealed sealed, byte[] aad)
+            throws GeneralSecurityException {
+        SecretKey shared = KEM.getInstance("ML-KEM").newDecapsulator(key)
+                .decapsulate(sealed.encapsulation());
+        Cipher gcm = Cipher.getInstance("AES/GCM/NoPadding");
+        gcm.init(Cipher.DECRYPT_MODE, deriveKey(shared),
+                new GCMParameterSpec(128, NONCE));
+        gcm.updateAAD(aad);
+        return gcm.doFinal(sealed.ciphertext());
+    }
+
+    /** HKDF-SHA256 turns the 32-byte KEM secret into an AES-256 key for this use. */
+    static SecretKey deriveKey(SecretKey shared) throws GeneralSecurityException {
+        KDF hkdf = KDF.getInstance("HKDF-SHA256");
+        return hkdf.deriveKey("AES",
+                HKDFParameterSpec.ofExtract().addIKM(shared).thenExpand(INFO, 32));
+    }
+
+    static void tryOpen(String label, PrivateKey key, Sealed sealed, byte[] aad) {
+        try {
+            open(key, sealed, aad);
+            System.out.println(label + ": opened");
+        } catch (GeneralSecurityException e) {
+            System.out.println(label + ": " + e.getClass().getSimpleName());
+        }
+    }
+
+    static byte[] utf8(String s) {
+        return s.getBytes(StandardCharsets.UTF_8);
+    }
+
+    static String text(byte[] b) {
+        return new String(b, StandardCharsets.UTF_8);
+    }
+}
+\end{minted}
+
+Listing~\ref{lst:ch5-pq-seal-output} shows the output with Java 25.0.5.1 and Bouncy Castle 1.87. The 12-byte message becomes 28 bytes, plus the 1,088-byte encapsulation, and the \gls{jdk} opens what either provider sealed. The changed encapsulation gives a different key, so \gls{gcm} rejects the message, as it does for the wrong private key.
+
+\begin{listing}[htbp]
+\caption{Output of the ML-KEM sealing program}
+\label{lst:ch5-pq-seal-output}
+\begin{minted}[linenos=false]{text}
+encapsulation 1088 bytes, ciphertext 28 bytes
+opened: Meet at noon
+opened: Hello from BC
+changed encapsulation: AEADBadTagException
+wrong private key: AEADBadTagException
+\end{minted}
+\end{listing}
+
+\gls{hpke} (\gls{rfc}~9180) has the same structure, with a standard key schedule; its post-quantum and hybrid \glspl{kem} are still an Internet-Draft (draft-ietf-hpke-pq). \gls{nist} SP 800-227 sets the rules for using a \gls{kem}, including hybrids with \gls{ecdh}. The internals of \gls{mlkem} are covered in the chapter on key transport and key agreement.
+
 \subsection{Choosing a Tool}
+
+Whatever the mode, the same rules apply:
+
+\begin{itemize}
+    \item \textbf{Never repeat a nonce under the same key.} Use a counter where you can, a random nonce only when the number of messages per key stays well inside the limits of Section~\ref{sec:ch5-gcm-rules}, and change keys before those limits.
+    \item \textbf{Bind the context.} Put everything that gives the ciphertext its meaning, such as the record identifier, the version and the recipient, into the \gls{aad}, so that a valid ciphertext cannot be moved to another place.
+    \item \textbf{Use nothing before the tag is checked.} Treat any decryption failure the same way, without saying why, and do not release partial output.
+    \item \textbf{Plan for long-lived secrets.} Use 256-bit keys, and deliver them with \gls{mlkem} or a hybrid when they travel over a public-key exchange (Section~\ref{sec:ch5-pq}).
+\end{itemize}
 
 Table~\ref{tab:ch5-choose} matches common needs to the tools of this chapter.
 
@@ -2332,7 +2533,8 @@ Table~\ref{tab:ch5-choose} matches common needs to the tools of this chapter.
 \caption{Choosing an authenticated encryption tool}
 \label{tab:ch5-choose}
 \centering
-\begin{tabular}{p{5.4cm}p{8.6cm}}
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{5.4cm}>{\raggedright\arraybackslash}p{8.6cm}}
 \hline
 \textbf{Need} & \textbf{Choice} \\ \hline\hline
 Encrypt messages or records, \gls{aes} hardware & \gls{aes}-\gls{gcm}, 12-byte nonce from a counter or \texttt{SecureRandom}, 128-bit tag \\ \hline
@@ -2343,6 +2545,8 @@ A protocol or device requires it & \gls{ccm} (Wi-Fi, Bluetooth, IoT), as specifi
 Large files & \gls{gcm} in chunks, each with its own nonce and its position in the \gls{aad} \\ \hline
 Store or send a symmetric key & AES-KW (\texttt{AES/KW/NoPadding}) under a \gls{kek} \\ \hline
 Store a key of any length & AES-KWP (\texttt{AES/KWP/NoPadding}) \\ \hline
+Encrypt to someone's public key, safe against a quantum computer & \gls{mlkem}-768, HKDF and \gls{aes}-256-\gls{gcm} (KEM-DEM), or \gls{hpke} once its post-quantum suites are final \\ \hline
+Keep data secret for decades & 256-bit keys for the \gls{aead} cipher and any \gls{kek}, delivered with \gls{mlkem} or a hybrid \\ \hline
 Store a Java object & Encode it (record with \gls{json} or Protocol Buffers), then \gls{aes}-\gls{gcm} with type and version as \gls{aad} \\ \hline
 Existing code that already uses Java serialization, short-lived and Java only & \texttt{SealedObject} with \gls{aes}-\gls{gcm} and an \texttt{ObjectInputFilter} \\ \hline
 \end{tabular}
@@ -2359,6 +2563,7 @@ Existing code that already uses Java serialization, short-lived and Java only & 
     \item The \gls{jdk} releases \gls{gcm} plaintext only after the tag is checked; Bouncy Castle releases it earlier. Do not use output before decryption has finished.
     \item \gls{ccm}, EAX and \gls{ocb} are alternatives with other trade-offs. \gls{gcm}-\gls{siv} survives a repeated nonce, at the cost of two passes.
     \item Key wrapping (KW, KWP) is deterministic authenticated encryption for keys, with a fixed or length-carrying initial value as its integrity check. Use \texttt{WRAP\_MODE} and \texttt{UNWRAP\_MODE}.
+    \item Authenticated encryption needs no change for a quantum computer beyond 256-bit keys; the risk is the key exchange. KEM-DEM encrypts to a public key with \gls{mlkem}, HKDF and \gls{aes}-\gls{gcm}. \gls{mlkem} never reports a decapsulation error, so the \gls{aead} tag is what detects tampering.
     \item \texttt{SealedObject} stores an encrypted serialized object with its algorithm and parameters. Use an \gls{aead} cipher and an \texttt{ObjectInputFilter}. For new code prefer to encode the data yourself and encrypt it with \gls{gcm}, with the type and version as \gls{aad}.
 \end{itemize}
 
@@ -2379,6 +2584,9 @@ Existing code that already uses Java serialization, short-lived and Java only & 
     \item \href{https://eprint.iacr.org/2016/475}{Böck, Zauner, Devlin, Somorovsky and Jovanovic: Nonce-Disrespecting Adversaries: Practical Forgery Attacks on GCM in TLS}
     \item \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Cipher.html}{Java 25 API: \texttt{Cipher}}, \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/GCMParameterSpec.html}{\texttt{GCMParameterSpec}}, \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/SealedObject.html}{\texttt{SealedObject}} and \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ObjectInputFilter.html}{\texttt{ObjectInputFilter}}
     \item \href{https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html}{Java Security Standard Algorithm Names}
+    \item \gls{nist} \href{https://csrc.nist.gov/pubs/fips/203/final}{FIPS 203: Module-Lattice-Based Key-Encapsulation Mechanism Standard} and \href{https://csrc.nist.gov/pubs/sp/800/227/final}{SP 800-227: Recommendations for Key-Encapsulation Mechanisms}
+    \item \href{https://www.rfc-editor.org/rfc/rfc9180.html}{RFC 9180: Hybrid Public Key Encryption} and the Internet-Draft \href{https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/}{Post-Quantum and Post-Quantum/Traditional Hybrid Algorithms for HPKE}
+    \item \href{https://openjdk.org/jeps/452}{JEP 452: Key Encapsulation Mechanism API} and \href{https://openjdk.org/jeps/510}{JEP 510: Key Derivation Function API}
 \end{itemize}
 
 \subsubsection{Books}

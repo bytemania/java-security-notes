@@ -60,6 +60,7 @@ A \emph{symmetric} cipher uses the same secret key to encrypt and to decrypt, as
 \end{figure}
 
 \subsection{The Basics}
+\label{sec:ch2-basics}
 
 \subsubsection{Security Strength}
 
@@ -262,7 +263,7 @@ Think of a block cipher as a code book that is generated on demand. The key sele
 
 Encryption repeats a \emph{round} of four steps. The key is expanded into one \emph{round key} per round, plus one used before the first. \gls{aes}-128 has 10 rounds, \gls{aes}-192 has 12 and \gls{aes}-256 has 14. Figure~\ref{fig:ch2-aes-rounds} shows the whole structure.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{Structure of AES-128 encryption}
 \label{fig:ch2-aes-rounds}
 \centering
@@ -308,7 +309,7 @@ Encryption repeats a \emph{round} of four steps. The key is expanded into one \e
 \end{tikzpicture}
 \end{figure}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{MixColumns: one column multiplied by a fixed matrix}
 \label{fig:ch2-mixcolumns}
 \centering
@@ -483,7 +484,7 @@ public class AesRoundTrace {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of AesRoundTrace}
 \label{lst:ch2-aes-trace-output}
 \begin{minted}[linenos=false]{text}
@@ -512,7 +513,7 @@ Triple-DES is the older \gls{des} cipher run three times, so understanding it me
 
 \paragraph{The overall structure.} The block goes through a fixed initial permutation, is split into two 32-bit halves, passes through 16 rounds, and ends with the inverse permutation (Figure~\ref{fig:ch2-des-structure}). The two permutations only reorder bits and add no security.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{Structure of DES encryption}
 \label{fig:ch2-des-structure}
 \centering
@@ -567,7 +568,7 @@ A round can always be undone, because $L_i = R_{i+1} \oplus F(L_{i+1}, K_i)$. No
 
 \paragraph{The round function.} $F$ takes the 32-bit right half and a 48-bit round key (Figure~\ref{fig:ch2-des-f}). The half is expanded to 48 bits by repeating some of them, combined with the key using \gls{xor}, reduced back to 32 bits by eight S-boxes, and permuted.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The DES round function F}
 \label{fig:ch2-des-f}
 \centering
@@ -612,7 +613,7 @@ The S-boxes are the only non-linear step. Each takes 6 bits and gives 4: the two
 
 \paragraph{The key schedule.} The 16 round keys come from the one key (Figure~\ref{fig:ch2-des-keys}). A first selection drops the parity bits, the remaining 56 bits are split into two halves, and each round rotates both halves by one or two positions before selecting 48 bits.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The DES key schedule}
 \label{fig:ch2-des-keys}
 \centering
@@ -859,7 +860,7 @@ public class DesByHand {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of DesByHand}
 \label{lst:ch2-des-output}
 \begin{minted}[linenos=false]{text}
@@ -889,7 +890,7 @@ A block cipher alone handles exactly one block. A mode of operation extends it t
 
 \gls{ecb} is the code book used directly: each block is encrypted on its own (Figure~\ref{fig:ch2-ecb}).
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{ECB encryption: blocks are independent}
 \label{fig:ch2-ecb}
 \centering
@@ -906,7 +907,7 @@ A block cipher alone handles exactly one block. A mode of operation extends it t
 
 The input of Listing~\ref{lst:ch2-ecb} holds the same 16 bytes twice.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{AES in ECB mode}
 \label{lst:ch2-ecb}
 \begin{minted}{java}
@@ -933,7 +934,7 @@ public class EcbExample {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of EcbExample: identical blocks stay identical}
 \label{lst:ch2-ecb-output}
 \begin{minted}[linenos=false,fontsize=\footnotesize]{text}
@@ -945,7 +946,7 @@ decrypted : a0a1a2a3a4a5a6a7a0a1a2a3a4a5a6a7a0a1a2a3a4a5a6a7a0a1a2a3a4a5a6a7
 
 As Listing~\ref{lst:ch2-ecb-output} shows, patterns in the plaintext survive. On a picture the effect is unmistakable: every area of flat colour encrypts to the same repeated block, so the shape remains visible (Figure~\ref{fig:ch2-picture-ecb}). \textbf{Do not use ECB for messages.} \gls{nist} has announced a revision of SP~800-38A whose main goal is to restrict the approval of this mode.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{A picture encrypted with AES in ECB mode}
 \label{fig:ch2-picture-ecb}
 \centering
@@ -1000,7 +1001,7 @@ As Listing~\ref{lst:ch2-ecb-output} shows, patterns in the plaintext survive. On
 
 Listing~\ref{lst:ch2-cbc} encrypts the same two identical blocks. The ciphertext blocks now differ (Listing~\ref{lst:ch2-cbc-output}).
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{AES in CBC mode}
 \label{lst:ch2-cbc}
 \begin{minted}{java}
@@ -1028,7 +1029,7 @@ public class CbcExample {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of CbcExample}
 \label{lst:ch2-cbc-output}
 \begin{minted}[linenos=false,fontsize=\footnotesize]{text}
@@ -1047,7 +1048,7 @@ decrypted : a0a1a2a3a4a5a6a7a0a1a2a3a4a5a6a7a0a1a2a3a4a5a6a7a0a1a2a3a4a5a6a7
 
 \paragraph{Generating the IV.} The \gls{iv} in Listing~\ref{lst:ch2-cbc} is fixed so that the output can be reproduced. In real code it must be new and unpredictable for every message. It is not secret, and is normally stored in front of the ciphertext. You can fill it from a \texttt{SecureRandom}, or let the cipher create it and read it back with \texttt{getIV()} or \texttt{getParameters()}, as in Listing~\ref{lst:ch2-cbc-iv}.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Letting the cipher generate the IV}
 \label{lst:ch2-cbc-iv}
 \begin{minted}{java}
@@ -1079,7 +1080,7 @@ public class CbcGeneratedIv {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of CbcGeneratedIv (differs on every execution)}
 \label{lst:ch2-cbc-iv-output}
 \begin{minted}[linenos=false,fontsize=\footnotesize]{text}
@@ -1130,7 +1131,7 @@ Table~\ref{tab:ch2-padding} describes the schemes of the Bouncy Castle provider.
 \end{tabularx}
 \end{table}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Revealing the padding bytes}
 \label{lst:ch2-padding}
 \begin{minted}{java}
@@ -1162,7 +1163,7 @@ public class PaddingExample {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of PaddingExample (random bytes vary)}
 \label{lst:ch2-padding-output}
 \begin{minted}[linenos=false]{text}
@@ -1177,7 +1178,7 @@ ZeroByte          a0a1a2a3a4a5a6a7a8a9aa0000000000
 
 In Listing~\ref{lst:ch2-padding-output} the last message byte, \texttt{aa}, ends in a 0 bit, so \texttt{TBC} pads with ones. \texttt{PKCS5} was defined for 8-byte blocks and \texttt{PKCS7} generalised it; Bouncy Castle accepts both names. Listing~\ref{lst:ch2-cbc-padding} uses it with a 25-byte message, which becomes 32 bytes (Listing~\ref{lst:ch2-cbc-padding-output}).
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{CBC with padding, using update and doFinal}
 \label{lst:ch2-cbc-padding}
 \begin{minted}{java}
@@ -1209,7 +1210,7 @@ public class CbcPaddingExample {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of CbcPaddingExample}
 \label{lst:ch2-cbc-padding-output}
 \begin{minted}[linenos=false]{text}
@@ -1227,7 +1228,7 @@ Note two details. \texttt{update} returns how many bytes it wrote, which is wher
 
 \gls{cts} avoids padding: the ciphertext is exactly as long as the plaintext, provided there is more than one block. The short last block borrows (``steals'') the missing bytes from the previous ciphertext block. Figure~\ref{fig:ch2-cts} shows the variant called CS3, requested with \texttt{CTSPadding} or \texttt{CS3Padding}.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{CBC with cipher text stealing (CS3), 25-byte message}
 \label{fig:ch2-cts}
 \centering
@@ -1280,7 +1281,7 @@ public class CtsExample {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of CtsExample}
 \label{lst:ch2-cts-output}
 \begin{minted}[linenos=false]{text}
@@ -1303,7 +1304,7 @@ C = P \oplus S \quad\Longrightarrow\quad C \oplus S = P \oplus S \oplus S = P
 
 In every streaming mode the block cipher is used as a generator of random-looking bytes, the \emph{key stream} $S$ (Figure~\ref{fig:ch2-keystream}). The message itself never goes through the block cipher. It is only combined with $S$ by \gls{xor}, byte by byte. The modes differ in just one respect: how they produce $S$. Each starts from a value that is not secret but must be fresh, called an \gls{iv} or a \emph{nonce}.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{A streaming mode: the block cipher makes the key stream, XOR applies it}
 \label{fig:ch2-keystream}
 \centering
@@ -1335,7 +1336,7 @@ An \gls{iv} is the same idea under another name, and the two words are often use
 
 Because the message is combined with the key stream one byte at a time, it may have any length. The key stream is produced in 16-byte pieces, and the last piece is used only as far as it is needed (Figure~\ref{fig:ch2-partial}). The ciphertext is exactly as long as the plaintext, so there is no padding.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{A 25-byte message: the grey part of the last key stream block is not used}
 \label{fig:ch2-partial}
 \centering
@@ -1399,7 +1400,7 @@ The counter width limits the message length: a counter of $n$ bits allows $2^{n}
 
 \paragraph{When the counter runs out.} A message may be as long as the counter allows, and no longer. Table~\ref{tab:ch2-ctr-limit} shows the limits. Bouncy Castle does not let the counter wrap around to zero, which would repeat the key stream, and throws an \texttt{IllegalStateException} instead. In a test with a 15-byte nonce, which leaves a 1-byte counter, 256 blocks (4096 bytes) encrypted normally, and 257 blocks failed with ``Counter in CTR/SIC mode out of range''.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{How much one nonce can encrypt in CTR mode}
 \label{tab:ch2-ctr-limit}
 \centering
@@ -1439,7 +1440,7 @@ Decryption is the same loop, since only the \emph{encryption} function $E_K$ is 
 
 Listing~\ref{lst:ch2-trace-ctr} shows the actual values for the 25-byte test message. The two counter blocks differ only in the last bit, yet their key streams, \texttt{2009bbdb...} and \texttt{0c4196cf...}, have nothing in common: \gls{aes} makes any change in the input spread through the whole output. The first ciphertext byte is \texttt{a0} \gls{xor} \texttt{20} $=$ \texttt{80}. In the second block only 9 of the 16 key stream bytes are used.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Trace of CTR (part of the output of StreamingByHand)}
 \label{lst:ch2-trace-ctr}
 \begin{minted}[linenos=false]{text}
@@ -1472,7 +1473,7 @@ CTR
 
 \gls{cfb} mode builds the key stream from the previous \emph{ciphertext}: encrypt the \gls{iv}, \gls{xor} the result with the first block to get $C_1$, then encrypt $C_1$ itself to get the key stream for the second block, and so on (Figure~\ref{fig:ch2-cfb}).
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{CFB encryption: ciphertext is fed back}
 \label{fig:ch2-cfb}
 \centering
@@ -1495,7 +1496,7 @@ CTR
 
 Plain \texttt{CFB} processes a full block at a time. \texttt{CFB8} processes one byte: the cipher encrypts a 16-byte \emph{shift register}, one byte of the result is used, and the new ciphertext byte is shifted into the register (Figure~\ref{fig:ch2-cfb8}). That is one block encryption per byte, so about 16 times slower with \gls{aes}.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{CFB8: the shift register advances one byte per step}
 \label{fig:ch2-cfb8}
 \centering
@@ -1526,7 +1527,7 @@ C_0 = IV \qquad S_i = E_K(C_{i-1}) \qquad C_i = P_i \oplus S_i
 \]
 Notice that the plaintext influences all later key stream blocks, since $C_i$ depends on $P_i$ and $C_i$ is the input of the next encryption. Compare Listing~\ref{lst:ch2-trace-cfb} with the \gls{ctr} trace: the input of the second block is now the first \emph{ciphertext} block, \texttt{b5f972cb...}. The key stream is always just $E_K$ of the input, and nothing else is added to it. That is why the two key stream blocks differ: block 1 is $E_K(IV)$ and block 2 is $E_K(C_1)$, two different inputs. The earlier values, the \gls{iv}, the plaintext and the first key stream, matter only because they were used to calculate $C_1$.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Trace of CFB (part of the output of StreamingByHand)}
 \label{lst:ch2-trace-cfb}
 \begin{minted}[linenos=false]{text}
@@ -1551,7 +1552,7 @@ P_i = C_i \oplus E_K(C_{i-1})
 \]
 Every ciphertext block is already known, so all the encryptions $E_K(C_{i-1})$ can be done at the same time. Decryption can therefore run in parallel, while encryption cannot: $S_2$ needs $C_1$, which needs $S_1$ first.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{CFB decryption: every key stream block comes from received ciphertext}
 \label{fig:ch2-cfb-dec}
 \centering
@@ -1587,7 +1588,7 @@ Listing~\ref{lst:ch2-trace-cfb8} shows the first three steps. In step 2 the regi
 
 Only one byte of the \emph{register} is new in each step, but the \emph{key stream} changes completely. The registers of steps 1 and 2 hold 15 of the same 16 byte values, each moved one place to the left, which makes them two different blocks for \gls{aes}. Its output is therefore unrelated: the key streams \texttt{1558d068...} and \texttt{1efa240c...} look completely unrelated (the one byte that happens to match, \texttt{a5} in the fifth position, is pure chance, as expected once in 256 times per position). This is the avalanche property of a block cipher, and without it anyone who knew some plaintext could predict the following key stream.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Trace of CFB8 (part of the output of StreamingByHand)}
 \label{lst:ch2-trace-cfb8}
 \begin{minted}[linenos=false]{text}
@@ -1614,7 +1615,7 @@ The price is speed, about 16 times slower than \gls{cfb}. The benefit is that \t
 
 \gls{ofb} mode feeds back the cipher's own output, so the key stream depends only on the key and the \gls{iv}, never on the data (Figure~\ref{fig:ch2-ofb}). Bit errors do not spread. However, the stream could in principle enter a short cycle and repeat. \gls{ctr} offers the same advantages without that risk, so keep \gls{ofb} for compatibility only.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{OFB mode: the cipher output is fed back}
 \label{fig:ch2-ofb}
 \centering
@@ -1647,7 +1648,7 @@ S_0 = IV \qquad S_i = E_K(S_{i-1}) \qquad C_i = P_i \oplus S_i
 \]
 In Listing~\ref{lst:ch2-trace-ofb} the first block is identical to \gls{cfb}, because both start by encrypting the \gls{iv}. The second block differs: the input is now the first key stream block, \texttt{1558d068...}, and not the first ciphertext block.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Trace of OFB (part of the output of StreamingByHand)}
 \label{lst:ch2-trace-ofb}
 \begin{minted}[linenos=false]{text}
@@ -1674,7 +1675,7 @@ The chain has a subtle weakness. $E_K$ is a permutation, so repeatedly applying 
 
 Table~\ref{tab:ch2-stream-compare} puts the differences side by side. The column ``feeds $E_K$'' is the whole difference between the modes: everything else follows from it.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{The streaming modes compared}
 \label{tab:ch2-stream-compare}
 \centering
@@ -1695,7 +1696,7 @@ For a new design, prefer \gls{ctr}, or better an authenticated mode built on it,
 
 Listing~\ref{lst:ch2-streaming} runs all of them on the 25-byte message. Every ciphertext in Listing~\ref{lst:ch2-streaming-output} is 25 bytes long.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{CTR, CFB, CFB8 and OFB}
 \label{lst:ch2-streaming}
 \begin{minted}{java}
@@ -1730,7 +1731,7 @@ public class StreamingModes {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of StreamingModes}
 \label{lst:ch2-streaming-output}
 \begin{minted}[linenos=false]{text}
@@ -1744,7 +1745,7 @@ OFB       : b5f972cb01f25650d9e193e25bf9d8629fe894beff78f80d87
 
 \gls{cfb} and \gls{ofb} agree on the first block, because both start by encrypting the \gls{iv}, and differ afterwards. Figure~\ref{fig:ch2-picture-ctr} applies \gls{ctr} to the picture.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The picture encrypted with AES in CTR mode}
 \label{fig:ch2-picture-ctr}
 \centering
@@ -1810,7 +1811,7 @@ public class ModesByHand {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of ModesByHand}
 \label{lst:ch2-by-hand-output}
 \begin{minted}[linenos=false]{text}
@@ -1951,7 +1952,7 @@ public class StreamingByHand {
 
 A stream cipher is designed from the start to produce a key stream (Figure~\ref{fig:ch2-stream}). It takes a key and usually a nonce, and has no modes or padding.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{A stream cipher in encryption mode}
 \label{fig:ch2-stream}
 \centering
@@ -1979,7 +1980,7 @@ A stream cipher is designed from the start to produce a key stream (Figure~\ref{
     \item \gls{xor} the key stream with the next 64 bytes of the message, add 1 to the counter, and repeat.
 \end{enumerate}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{ChaCha20 in four steps}
 \label{fig:ch2-chacha-flow}
 \centering
@@ -2001,7 +2002,7 @@ A stream cipher is designed from the start to produce a key stream (Figure~\ref{
 
 \paragraph{The same idea in detail.} Figure~\ref{fig:ch2-chacha-detail} shows what happens to one 64-byte block, from the inputs to the ciphertext. It follows the usual diagram of the cipher: the inputs are copied into the sixteen words of the block, the scrambling turns them into a key stream, and an \gls{xor} with the message gives the ciphertext. Compared with the four steps above, it adds the colours of the words and the copy of the start block that is added back at the end.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{ChaCha20 in detail: from key, counter and nonce to ciphertext}
 \label{fig:ch2-chacha-detail}
 \centering
@@ -2056,7 +2057,7 @@ Reading the figure from the top:
 
 \paragraph{Step 1: the starting block.} The 64 bytes are treated as sixteen 32-bit words in a $4\times4$ grid (Figure~\ref{fig:ch2-chacha-state}). Four words hold a fixed text, the same for everyone, which spells ``expand 32-byte k'' and contains no secret. Eight words are the 256-bit key. One word is the block counter, which changes for every 64 bytes so that each block gets a different key stream. The last three words are the 96-bit nonce, which is different for every message.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The ChaCha20 state}
 \label{fig:ch2-chacha-state}
 \centering
@@ -2092,7 +2093,7 @@ Each vertical line is one word, $a$, $b$, $c$ or $d$, and time runs downwards. E
 
 The routine has eight steps. The words $a$ and $c$ are only added to, while $b$ and $d$ are \gls{xor}ed and rotated. After each step one word has changed, so the four lines depend on each other more and more as the picture goes down. The routine is applied to four groups of words at the same time, so one round is four parallel copies of this picture side by side.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{The quarter round as a flow of the four words $a$, $b$, $c$ and $d$}
 \label{fig:ch2-quarter-flow}
 \centering
@@ -2156,7 +2157,7 @@ After all 12 operations the words are $\texttt{ea2a92f4}$, $\texttt{cb1cf8ce}$, 
 
 \paragraph{Step 4: use the key stream.} The key stream is combined by \gls{xor} with the next 64 bytes of the message. The counter is then increased by one, and the whole process repeats for the next 64 bytes. As with \gls{ctr} mode, the nonce must never repeat under the same key, and decryption is the same operation.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{Column rounds and diagonal rounds; same colour, same quarter round}
 \label{fig:ch2-chacha-rounds}
 \centering
@@ -2176,8 +2177,7 @@ After all 12 operations the words are $\texttt{ea2a92f4}$, $\texttt{cb1cf8ce}$, 
 
 Listing~\ref{lst:ch2-quarter} implements the quarter round and checks it against the test values in RFC~8439 (Listing~\ref{lst:ch2-quarter-output}).
 
-\begin{listing}[H]
-\caption{The quarter round in Java}
+\captionof{listing}{The quarter round in Java}
 \label{lst:ch2-quarter}
 \begin{minted}{java}
 package com.crypto.ch3;
@@ -2198,7 +2198,6 @@ public class ChaChaQuarterRound {
     }
 }
 \end{minted}
-\end{listing}
 
 \begin{listing}[H]
 \caption{Output of ChaChaQuarterRound}
@@ -2212,8 +2211,7 @@ a=ea2a92f4 b=cb1cf8ce c=4581472e d=5881c4bb
 
 Bouncy Castle calls this variant \texttt{ChaCha7539}, after the RFC that first specified it. Since Java~11 the \gls{jdk} offers it as \texttt{ChaCha20}, with the initial counter given in \texttt{ChaCha20ParameterSpec}. Listing~\ref{lst:ch2-chacha} uses both and obtains the same bytes (Listing~\ref{lst:ch2-chacha-output}).
 
-\begin{listing}[H]
-\caption{ChaCha20 with Bouncy Castle and with the JDK}
+\captionof{listing}{ChaCha20 with Bouncy Castle and with the JDK}
 \label{lst:ch2-chacha}
 \begin{minted}{java}
 package com.crypto.ch3;
@@ -2248,7 +2246,6 @@ public class ChaChaExample {
     }
 }
 \end{minted}
-\end{listing}
 
 \begin{listing}[H]
 \caption{Output of ChaChaExample}
@@ -2300,7 +2297,7 @@ C_1 \oplus C_2 = (P_1 \oplus S) \oplus (P_2 \oplus S) = P_1 \oplus P_2
 \]
 Figure~\ref{fig:ch2-reuse} shows the result for two pictures. No key was needed to produce the right-hand image.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{Two pictures encrypted in CTR mode with the same nonce, then combined}
 \label{fig:ch2-reuse}
 \centering
@@ -2318,7 +2315,7 @@ Figure~\ref{fig:ch2-reuse} shows the result for two pictures. No key was needed 
 
 The same happens with text. An attacker who knows or guesses one message recovers the other, as in Listing~\ref{lst:ch2-nonce-reuse}, whose output is in Listing~\ref{lst:ch2-nonce-reuse-output}.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Recovering a message after nonce reuse (do not copy)}
 \label{lst:ch2-nonce-reuse}
 \begin{minted}{java}
@@ -2357,7 +2354,7 @@ public class NonceReuse {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of NonceReuse}
 \label{lst:ch2-nonce-reuse-output}
 \begin{minted}[linenos=false]{text}
@@ -2508,7 +2505,7 @@ public class ImageEncryption {
 
 What happens if one ciphertext bit is damaged or changed? Listing~\ref{lst:ch2-errors} flips the lowest bit of the first byte of the second block and compares the decrypted result with the original. In Listing~\ref{lst:ch2-errors-output}, \texttt{.} is an unchanged byte, \texttt{1} a byte with exactly that bit flipped, and \texttt{X} a garbled byte.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Flipping one ciphertext bit}
 \label{lst:ch2-errors}
 \begin{minted}{java}
@@ -2600,7 +2597,7 @@ Ciphertext travels over networks an attacker may control, so $C_{i-1}$ is the at
 
 An \emph{oracle} is any behaviour of the receiver that answers a question for the attacker. Here the question is ``was the padding valid?''. Figure~\ref{fig:ch2-oracle-flow} shows a typical receiver: it decrypts, checks the padding, and only then checks the content or a \gls{mac}. There are two ways to fail, and if the outside world can tell them apart, that is an oracle.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{A receiver with two distinguishable failures}
 \label{fig:ch2-oracle-flow}
 \centering
@@ -2655,7 +2652,7 @@ Every block of the message can be treated in the same way, as $C_{i-1}$ for the 
 
 The root cause is the order of operations. Many protocols, including \gls{tls} up to version 1.2 with \gls{cbc}, calculate a \gls{mac} over the plaintext and then pad and encrypt it. The receiver must decrypt and remove the padding before it can check the \gls{mac}, so it handles attacker-modified data before it can tell that it was modified. Table~\ref{tab:ch2-orders} compares the three orders.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Order of encryption and authentication}
 \label{tab:ch2-orders}
 \centering
@@ -2778,7 +2775,7 @@ public class PaddingFailures {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of PaddingFailures}
 \label{lst:ch2-padding-failures-output}
 \begin{minted}[linenos=false]{text}
@@ -2861,7 +2858,7 @@ Disable \gls{ssl}~3.0 & Removes the vulnerable protocol. RFC~7568 forbids its us
 
 For \gls{ssl}~3.0 the \gls{jdk} already protects you: it is listed in \texttt{jdk.tls.disabledAlgorithms} in the \texttt{java.security} file, so it is never negotiated. Listing~\ref{lst:ch2-tls-policy} prints the current policy, and Listing~\ref{lst:ch2-tls-policy-output} shows the result on Java~25. The \gls{jdk} still names \gls{ssl}~3.0 among the protocols it supports in principle, but it neither offers nor accepts it.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Printing the TLS policy of the running JDK}
 \label{lst:ch2-tls-policy}
 \begin{minted}{java}
@@ -2958,7 +2955,7 @@ This also means encryption fits into code that already exists. A cipher stream c
 
 Listing~\ref{lst:ch2-io} uses the Bouncy Castle versions from \texttt{org.bouncycastle.jcajce.io}; the ones in \texttt{javax.crypto} work the same way here. Listing~\ref{lst:ch2-io-output} shows that the padding is added and removed automatically.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Encrypting through streams}
 \label{lst:ch2-io}
 \begin{minted}{java}
@@ -3004,7 +3001,7 @@ public class CipherStreamExample {
 \end{minted}
 \end{listing}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of CipherStreamExample}
 \label{lst:ch2-io-output}
 \begin{minted}[linenos=false]{text}
@@ -3018,7 +3015,7 @@ decrypted : a0a1a2a3a4a5a6a7a0a1a2a3a4a5a6a7a0a1a2a3a4a5a6a7a0
 
 \gls{aead} modes such as \gls{gcm} add a \emph{tag} that reveals any modification. A stream class must not hide that failure. Older releases of \texttt{javax.crypto.CipherInputStream} could swallow it, which is why the Bouncy Castle classes are often recommended. Listing~\ref{lst:ch2-tamper} checks both, and on Java~25 both report the problem (Listing~\ref{lst:ch2-tamper-output}).
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Reading a modified GCM message through both stream classes}
 \label{lst:ch2-tamper}
 \begin{minted}{java}
@@ -3071,9 +3068,137 @@ bouncycastle: InvalidCipherTextIOException
 
 If you support older Java versions, test this on them. In every case, treat the data as untrusted until the stream has been read to the end without an error.
 
-\subsection{Choosing a Cipher and Mode}
+\subsection{Post-Quantum Security of Block and Stream Ciphers}
+\label{sec:ch2-pq}
+
+Symmetric ciphers are the part of cryptography that a quantum computer harms least. Shor's algorithm, which breaks \gls{rsa} and elliptic curves (Section~\ref{sec:ch1-pq}), needs a hidden algebraic structure such as a period; a good block cipher has none. What remains is Grover's algorithm, a generic search that works against any cipher.
+
+\subsubsection{Grover's Search against a Key}
+
+To find an $n$-bit key from a known plaintext and ciphertext, a classical attacker tries keys until one matches: $N = 2^n$ trials in the worst case. Grover's algorithm finds it in about $\frac{\pi}{4}\sqrt{N} = \frac{\pi}{4}\,2^{n/2}$ iterations, each of which runs the cipher as a quantum circuit. Read naively, this halves the key length: \gls{aes}-128 would offer only 64 bits of security.
+
+The naive reading ignores time. Grover's iterations must run one after the other, and the algorithm cannot be split efficiently. Suppose a computation may last at most $D$ iterations. To search $N$ keys, the attacker divides them among $S$ machines, each searching $N/S$ keys in $\sqrt{N/S}$ iterations. Every machine must finish within the limit, so
+\[
+  \sqrt{N/S} \le D \quad\Longrightarrow\quad S \ge \frac{N}{D^2},
+  \qquad \text{total work} = S \cdot D = \frac{N}{D}.
+\]
+Under a time limit, the quantum attacker saves only a factor of $D$ over the classical $N$, not a square root. \gls{nist} built this into the definition of its security categories: its 2016 call for proposals assumes a limit \emph{MAXDEPTH} between $2^{40}$ and $2^{96}$ quantum gates in sequence, and estimates the cost of a key search on \gls{aes}-128 at $2^{170}/\mathrm{MAXDEPTH}$ quantum gates, against $2^{143}$ gates for a classical search. Table~\ref{tab:ch2-pq-cost} and Figure~\ref{fig:ch2-pq-grover} give the values for all three key sizes.
 
 \begin{table}[H]
+\caption{Estimated cost of an AES key search, in gates (NIST call for proposals, 2016)}
+\label{tab:ch2-pq-cost}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.6cm}>{\raggedright\arraybackslash}p{1.5cm}>{\raggedright\arraybackslash}p{1.6cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{1.3cm}>{\raggedright\arraybackslash}p{1.3cm}>{\raggedright\arraybackslash}p{1.3cm}}
+\hline
+\textbf{Cipher} & \textbf{Category} & \textbf{Classical} & \textbf{Quantum} & \multicolumn{3}{l}{\textbf{Quantum, MAXDEPTH} $=$} \\
+ & & & & $\mathbf{2^{40}}$ & $\mathbf{2^{64}}$ & $\mathbf{2^{96}}$ \\ \hline\hline
+AES-128 & 1 & $2^{143}$ & $2^{170}/\mathrm{MAXDEPTH}$ & $2^{130}$ & $2^{106}$ & $2^{74}$ \\ \hline
+AES-192 & 3 & $2^{207}$ & $2^{233}/\mathrm{MAXDEPTH}$ & $2^{193}$ & $2^{169}$ & $2^{137}$ \\ \hline
+AES-256 & 5 & $2^{272}$ & $2^{298}/\mathrm{MAXDEPTH}$ & $2^{258}$ & $2^{234}$ & $2^{202}$ \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\caption{Cost of an AES key search: classical (dashed) and quantum under a depth limit (solid)}
+\label{fig:ch2-pq-grover}
+\centering
+\begin{tikzpicture}[x=0.16cm,y=0.024cm]
+% axes: x = log2 MAXDEPTH from 40 to 96, y = log2 gates from 60 to 290
+\draw[->] (40,60) -- (99,60);
+\node[font=\footnotesize] at (68,30) {$\log_2 \mathrm{MAXDEPTH}$};
+\draw[->] (40,60) -- (40,295) node[above,font=\footnotesize] {$\log_2$ gates};
+\foreach \x in {40,64,96} {
+  \draw (\x,60) -- (\x,55) node[below,font=\scriptsize] {\x};
+  \draw[gray!30] (\x,62) -- (\x,285);
+}
+\foreach \y in {64,128,192,256} {
+  \draw (40,\y) -- (39,\y) node[left,font=\scriptsize] {\y};
+  \draw[gray!30] (41,\y) -- (96,\y);
+}
+% AES-128
+\draw[thick,blue!70] (40,130) -- (96,74) node[right,font=\scriptsize] {AES-128, quantum};
+\draw[thick,dashed,blue!70] (40,143) -- (96,143);
+\node[above right,font=\scriptsize,blue!70!black,inner sep=1pt] at (41,143) {AES-128, classical};
+% AES-192
+\draw[thick,orange!90!black] (40,193) -- (96,137) node[right,font=\scriptsize] {AES-192, quantum};
+\draw[thick,dashed,orange!90!black] (40,207) -- (96,207);
+\node[above right,font=\scriptsize,orange!70!black,inner sep=1pt] at (41,207) {AES-192, classical};
+% AES-256
+\draw[thick,red!70] (40,258) -- (96,202) node[right,font=\scriptsize] {AES-256, quantum};
+\draw[thick,dashed,red!70] (40,272) -- (96,272);
+\node[above right,font=\scriptsize,red!70!black,inner sep=1pt] at (41,272) {AES-256, classical};
+\end{tikzpicture}
+\end{figure}
+
+Even with the most generous limit, a quantum key search on \gls{aes}-128 costs about $2^{74}$ gates, and with a limit of $2^{40}$, which is about a year of sequential gates on the quantum hardware that \gls{nist} envisaged, it costs $2^{130}$. This is why \gls{aes}-128 defines category~1, and why \gls{nist} IR 8547 states that approved symmetric algorithms with keys of 128 bits or more meet category~1 or higher. Grover does not affect the block size either: the birthday limits of a 128-bit block (Section~\ref{sec:ch2-basics}) are classical and stay as they are.
+
+There is one more kind of quantum attack. Some modes and \glspl{mac}, among them \gls{cbc}-\gls{mac} and \gls{gcm}'s authentication, can be broken in polynomial time by Simon's algorithm, a cousin of Shor's, if the attacker can send queries \emph{in superposition} to the device that holds the key. Real systems receive classical messages over a network, so these attacks do not apply to them. They show, however, that a quantum computer can do more than speed up a search.
+
+\subsubsection{Key Sizes in Practice}
+
+The first thing to check is which key size a program actually uses. Since Java 19, the \gls{jdk}'s \gls{aes} \texttt{KeyGenerator} makes 256-bit keys by default (JDK-8267319); Bouncy Castle 1.87 makes 192-bit keys. Listing~\ref{lst:ch2-pq-keysizes} shows both, and sets the size explicitly.
+
+\begin{listing}[H]
+\caption{Default and explicit AES key sizes in the JDK and Bouncy Castle}
+\label{lst:ch2-pq-keysizes}
+\begin{minted}{java}
+package com.crypto.ch2;
+
+import java.security.Security;
+import javax.crypto.KeyGenerator;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** Default and explicit AES key sizes in the JDK and in Bouncy Castle. */
+public class AesKeySizes {
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+
+        for (String provider : new String[] {"SunJCE", "BC"}) {
+            KeyGenerator byDefault = KeyGenerator.getInstance("AES", provider);
+            System.out.printf("%-6s default:  AES-%d%n", provider, bits(byDefault));
+
+            // Name the size: the default depends on the provider and its version
+            KeyGenerator explicit = KeyGenerator.getInstance("AES", provider);
+            explicit.init(256);
+            System.out.printf("%-6s explicit: AES-%d%n", provider, bits(explicit));
+        }
+    }
+
+    static int bits(KeyGenerator generator) {
+        return generator.generateKey().getEncoded().length * 8;
+    }
+}
+\end{minted}
+\end{listing}
+
+Listing~\ref{lst:ch2-pq-keysizes-output} shows the output with Java 25.0.5.1 and Bouncy Castle 1.87. A program that relies on the default gets a different key size depending on which provider is installed first.
+
+\begin{listing}[H]
+\caption{Output of the AES key size program}
+\label{lst:ch2-pq-keysizes-output}
+\begin{minted}[linenos=false]{text}
+SunJCE default:  AES-256
+SunJCE explicit: AES-256
+BC     default:  AES-192
+BC     explicit: AES-256
+\end{minted}
+\end{listing}
+
+The rest of the practical advice follows from Table~\ref{tab:ch2-pq-cost}:
+
+\begin{itemize}
+    \item \textbf{\gls{aes}-128 is not broken by a quantum computer.} It meets category~1, the same level as \gls{mlkem}-512.
+    \item \textbf{Name the key size.} Do not rely on the default of a provider.
+    \item \textbf{Prefer 256-bit keys for data that must stay secret for decades.} \gls{aes}-256 and ChaCha20, whose key is always 256 bits, leave a wide margin against any improvement in quantum attacks, at a cost of about 40\% more rounds for \gls{aes} (14 instead of 10) and none for ChaCha20.
+    \item \textbf{Match the key size to the key exchange.} A symmetric key is only as safe as the way it was delivered. An \gls{aes}-256 key agreed with \gls{ecdh} falls to Shor's algorithm, and with it everything it encrypted. This is the real post-quantum risk for symmetric encryption, and \gls{mlkem} solves it; it is covered with key agreement in a later chapter.
+\end{itemize}
+
+There are no post-quantum replacements for \gls{aes} or ChaCha20, and none are planned: the replacements in FIPS 203 to 205 concern public-key algorithms. The post-quantum standards rely on symmetric primitives themselves; \gls{mlkem} and \gls{mldsa} are built from SHA-3 and SHAKE, and \gls{slhdsa} from SHA-2 or SHAKE (Section~\ref{sec:digests}).
+
+\subsection{Choosing a Cipher and Mode}
+
+\begin{table}[htbp]
 \caption{Comparison of the modes}
 \label{tab:ch2-modes}
 \centering
@@ -3092,22 +3217,22 @@ GCM & no & unique nonce & yes & Preferred: encrypts and authenticates \\ \hline
 
 For new designs, choose an authenticated cipher: \gls{aes} in \gls{gcm} mode, or ChaCha20-Poly1305. Both are covered with authentication in Section~\ref{sec:authenc}. The modes in Table~\ref{tab:ch2-modes} that only encrypt remain important to understand, because authenticated modes are built on them and older systems still use them. NIST IR~8459 reviews the weaknesses of the SP~800-38 modes.
 
-Table~\ref{tab:ch2-cipher-compare} compares the ciphers themselves. The last column says whether the cipher is considered secure today when it is used correctly.
+Table~\ref{tab:ch2-cipher-compare} compares the ciphers themselves. The column \emph{Secure today} says whether the cipher is considered secure when it is used correctly, and the last column what a quantum computer changes (Section~\ref{sec:ch2-pq}). For data that must stay secret for decades, choose \gls{aes}-256 or ChaCha20, and set the key size explicitly.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Comparison of the ciphers}
 \label{tab:ch2-cipher-compare}
 \centering
 \footnotesize
-\begin{tabular}{>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{1.9cm}}
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{3.7cm}>{\raggedright\arraybackslash}p{1.7cm}>{\raggedright\arraybackslash}p{2.1cm}}
 \hline
-\textbf{Cipher} & \textbf{Pros} & \textbf{Cons} & \textbf{Secure today} \\ \hline\hline
-DES & Simple and historic; defines the Feistel design & 56-bit key that can be searched in hours; small 64-bit block & No \\ \hline
-Triple-DES & Reuses \gls{des}; compatible with old systems & Slow; 64-bit block limits the data per key; strength of at most 112 bits; retired by \gls{nist} & No, only to decrypt old data \\ \hline
-AES & Standard; fast, especially with hardware support; 128-bit block; 128, 192 or 256-bit keys & Needs a mode of operation; does not authenticate by itself & Yes \\ \hline
-ChaCha20 & Fast in software without special hardware; no lookup tables, so constant time; popular on phones & Does not authenticate by itself; the nonce must never repeat under one key & Yes \\ \hline
-AES-GCM & Encrypts and authenticates in one step; can run in parallel; hardware support & Repeating a nonce under one key is a disaster; limits on the data per key & Yes, preferred \\ \hline
-ChaCha20-Poly1305 & Encrypts and authenticates; fast without hardware support & Repeating a nonce under one key is a disaster & Yes, preferred \\ \hline
+\textbf{Cipher} & \textbf{Pros} & \textbf{Cons} & \textbf{Secure today} & \textbf{With a quantum computer} \\ \hline\hline
+DES & Simple and historic; defines the Feistel design & 56-bit key that can be searched in hours; small 64-bit block & No & No \\ \hline
+Triple-DES & Reuses \gls{des}; compatible with old systems & Slow; 64-bit block limits the data per key; strength of at most 112 bits; retired by \gls{nist} & No, only to decrypt old data & No \\ \hline
+AES & Standard; fast, especially with hardware support; 128-bit block; 128, 192 or 256-bit keys & Needs a mode of operation; does not authenticate by itself & Yes & Yes; AES-256 for long-term data \\ \hline
+ChaCha20 & Fast in software without special hardware; no lookup tables, so constant time; popular on phones & Does not authenticate by itself; the nonce must never repeat under one key & Yes & Yes, 256-bit key \\ \hline
+AES-GCM & Encrypts and authenticates in one step; can run in parallel; hardware support & Repeating a nonce under one key is a disaster; limits on the data per key & Yes, preferred & Yes; AES-256 for long-term data \\ \hline
+ChaCha20-Poly1305 & Encrypts and authenticates; fast without hardware support & Repeating a nonce under one key is a disaster & Yes, preferred & Yes, 256-bit key \\ \hline
 \end{tabular}
 \end{table}
 
@@ -3121,6 +3246,7 @@ ChaCha20-Poly1305 & Encrypts and authenticates; fast without hardware support & 
     \item \gls{cbc} chains blocks and needs padding or \gls{cts}; \gls{ctr}, \gls{cfb} and \gls{ofb} produce key streams and need none.
     \item Never reuse a nonce with the same key.
     \item Encryption without authentication does not detect tampering.
+    \item A quantum computer only weakens symmetric ciphers: Grover's search, limited by the length of a quantum computation, leaves \gls{aes}-128 at \gls{nist} category~1. Use \gls{aes}-256 or ChaCha20 for long-term secrets, set the key size explicitly, and protect the key exchange with \gls{mlkem}.
     \item A receiver that reveals whether padding was valid is a padding oracle and lets an attacker decrypt \gls{cbc} data without the key. POODLE was one, in \gls{ssl}~3.0. Authenticate first, report one generic error, or use an \gls{aead} mode.
 \end{itemize}
 
@@ -3142,6 +3268,9 @@ ChaCha20-Poly1305 & Encrypts and authenticates; fast without hardware support & 
     \item \href{https://www.openssl.org/~bodo/ssl-poodle.pdf}{This POODLE Bites: Exploiting the SSL 3.0 Fallback (security advisory)}
     \item \href{https://www.isg.rhul.ac.uk/tls/Lucky13.html}{Lucky Thirteen: breaking the TLS and DTLS record protocols}
     \item \href{https://sweet32.info}{Sweet32: birthday attacks on 64-bit block ciphers}
+    \item \gls{nist}: \href{https://csrc.nist.gov/CSRC/media/Projects/Post-Quantum-Cryptography/documents/call-for-proposals-final-dec-2016.pdf}{Submission Requirements and Evaluation Criteria for the Post-Quantum Cryptography Standardization Process} (2016; MAXDEPTH and the cost of \gls{aes} key search)
+    \item Marc Kaplan, Ga\"etan Leurent, Anthony Leverrier and Mar\'ia Naya-Plasencia, \href{https://arxiv.org/abs/1602.05973}{Breaking Symmetric Cryptosystems using Quantum Period Finding} (2016)
+    \item \href{https://bugs.openjdk.org/browse/JDK-8267319}{JDK-8267319: Use Larger Default Key Sizes and Algorithms Based on CNSA 1.0}
     \item \href{https://www.moserware.com/2009/09/stick-figure-guide-to-advanced.html}{A Stick Figure Guide to AES}
     \item \href{https://en.wikipedia.org/wiki/Block_cipher_mode_of_operation}{Wikipedia: Block cipher mode of operation}
 \end{itemize}

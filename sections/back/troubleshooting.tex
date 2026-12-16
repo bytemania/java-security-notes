@@ -18,6 +18,8 @@ This appendix covers common problems with the Bouncy Castle providers. Cases wit
 \texttt{InvalidKeyException: Illegal key size} & Restricted cryptography policy \\ \hline
 \texttt{NoClassDefFoundError: org/bouncycastle/...} & A companion \gls{jar} is missing \\ \hline
 Unexpected version or missing algorithm & Several Bouncy Castle versions on the class path \\ \hline
+\texttt{NoSuchAlgorithmException} for \texttt{ML-DSA}, \texttt{ML-KEM}, \texttt{Dilithium} or \texttt{Kyber} & Java older than 24, or a pre-standard algorithm name (Section~\ref{sec:app-pq}) \\ \hline
+\texttt{InvalidKeyException: private key exhausted} & A stateful \gls{lms} or \gls{xmss} key has used all its one-time keys \\ \hline
 Program appears to hang & Waiting for entropy \\ \hline
 \end{tabularx}
 \end{table}
@@ -42,7 +44,7 @@ For a static installation, check that the \texttt{java.security} file being edit
 
 The \gls{jce} can refuse a provider whose \gls{jar} it cannot verify, as in Listing~\ref{lst:app-signature}.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Provider rejected by the JCE (not reproduced here)}
 \label{lst:app-signature}
 \begin{minted}[linenos=false]{text}
@@ -141,7 +143,7 @@ An entropy pool must only produce seed material for other \glspl{drbg}; using it
 
 A \gls{drbg} can also be built by hand to control its type, nonce, personalisation string and entropy source. Listing~\ref{lst:app-random} shows both approaches with the general \gls{api}. The last argument of \texttt{buildHash} turns on prediction resistance, which is what you normally want for keys.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Obtaining a SecureRandom}
 \label{lst:app-random}
 \begin{minted}{java}
@@ -155,6 +157,37 @@ SP800SecureRandom byHand =
 \end{minted}
 \end{listing}
 
+\subsection{Post-Quantum Algorithms}
+\label{sec:app-pq}
+
+Post-quantum algorithms are new in both the \gls{jdk} and Bouncy Castle, and most of their problems come from versions, names and sizes. Table~\ref{tab:ch1-pq-java} shows which provider offers each algorithm.
+
+\textbf{The algorithm is missing.} \gls{mlkem} and \gls{mldsa} are in the \gls{jdk} from Java 24; Java 21 to 23 have only the \texttt{KEM} class and \gls{hss}/\gls{lms} verification. On an older \gls{jdk}, the request fails as in Listing~\ref{lst:app-pq-old-jdk}. Move to Java 24 or later (25 is the current long-term release), or use the \texttt{BC} provider, which has had both since version 1.79. \gls{slhdsa}, composite signatures, \gls{xmss} and the stateful signing keys are only in Bouncy Castle.
+
+\begin{listing}[H]
+\caption{Asking for ML-DSA on Java 21.0.2}
+\label{lst:app-pq-old-jdk}
+\begin{minted}[linenos=false]{text}
+java.security.NoSuchAlgorithmException: ML-DSA-65 KeyPairGenerator not available
+    at java.base/java.security.KeyPairGenerator.getInstance(KeyPairGenerator.java:237)
+    at NoMlDsa.main(NoMlDsa.java:5)
+\end{minted}
+\end{listing}
+
+\textbf{The old names no longer work.} Before version 1.79, Bouncy Castle offered the competition versions of the algorithms in the \texttt{BCPQC} provider, as \texttt{Kyber}, \texttt{Dilithium} and \texttt{SPHINCSPlus}. In 1.87 these names raise \texttt{NoSuchAlgorithmException}. Use the names of the standards, \texttt{ML-KEM}, \texttt{ML-DSA} and \texttt{SLH-DSA}. Keys and signatures made with the competition versions do not work with the standards, because the algorithms changed before they were published, so they have to be made again.
+
+\textbf{The parameter set does not match.} A \texttt{Signature} for \texttt{ML-DSA-65} refuses an \gls{mldsa}-44 key with \texttt{InvalidKeyException: Unsupported parameter set name: ML-DSA-44}. Ask for \texttt{ML-DSA}, which accepts all three sets, when the key decides.
+
+\textbf{The JDK takes no context string.} \gls{fips}~204 lets the signer add a context string of up to 255 bytes, which composite signatures need (Section~\ref{sec:ch7-pq-composite}). In Java 25 the \gls{jdk} signer always uses an empty context, and \texttt{setParameter} fails with \texttt{InvalidAlgorithmParameterException: The ML-DSA algorithm does not take any parameters}. Use the \texttt{BC} provider with \texttt{ContextParameterSpec} when a protocol defines a context.
+
+\textbf{Private keys come in several forms.} The \gls{pkcs}~\#8 encoding of an \gls{mldsa} or \gls{mlkem} private key may hold the seed, the expanded key or both (Section~\ref{sec:asn1-pq}). The \gls{jdk} writes the seed, 54 bytes for \gls{mldsa}-65, and Bouncy Castle 1.87 writes both, 4098 bytes; Java 25 reads either. A tool that expects only one form may reject a key from another library, so check the form when keys move between systems.
+
+\textbf{The sizes break assumptions.} An \gls{mldsa}-65 signature is 3309 bytes and an \gls{slhdsa} signature can be 7856 bytes or more, where code written for \gls{ecdsa} expects about 72. Check fixed-size buffers, database columns, length fields and limits on headers or certificates. In \gls{tls}, the hybrid X25519MLKEM768 key share adds 1216 bytes to the ClientHello, which then no longer fits in one packet, and some older middleboxes fail on such handshakes.
+
+\textbf{A stateful key is used up or reused.} An \gls{lms} or \gls{xmss} key signs only as many times as its tree has leaves, and then fails with \texttt{InvalidKeyException: private key exhausted}. A restored copy of the key does not fail at all: it signs again with leaves that were already used, which can let an attacker forge (Section~\ref{sec:ch7-pq-stateful}). Keep such keys in a hardware module, never in backups.
+
 \subsection{A Note on Security Strength}
 
 Weak parameters raise no error, so check them as part of troubleshooting. Strength is measured in bits: roughly, $n$ bits means an attack needs about $2^{n}$ operations. Use at least 112 bits, and 128 or more for data that must stay secure for more than six years. For current requirements, see \gls{nist} SP~800-57.
+
+Post-quantum algorithms are rated in \gls{nist} security categories 1 to 5 instead of bits (Table~\ref{tab:ch1-pq-categories}). Category~1 is as hard to break as a key search on \gls{aes}-128, category~3 as on \gls{aes}-192 and category~5 as on \gls{aes}-256; categories 2 and 4 match collisions of SHA-256 and SHA-384. The bit strengths of \gls{rsa}, \gls{dsa} and elliptic-curve keys hold only against classical computers: a large quantum computer breaks them whatever their size (Section~\ref{sec:ch1-pq}).

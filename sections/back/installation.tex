@@ -94,7 +94,7 @@ Use the first free number: 14 on the \gls{jdk} used here, which already defines 
 
 Listing~\ref{lst:app-runtime} shows both runtime methods. The first registers the provider for the whole \gls{jvm}; the second uses it for one service only.
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Installing the provider from code}
 \label{lst:app-runtime}
 \begin{minted}{java}
@@ -202,6 +202,29 @@ security.provider.1=org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider C:
 security.provider.2=org.bouncycastle.jsse.provider.BouncyCastleJsseProvider fips:BCFIPS
 \end{minted}
 \end{listing}
+
+\subsection{Post-Quantum Providers}
+\label{sec:app-install-pq}
+
+The post-quantum algorithms need no separate download. The \gls{jdk} has \gls{mldsa} and the \gls{hss}/\gls{lms} verifier in the \texttt{SUN} provider and \gls{mlkem} in \texttt{SunJCE} (Java 24 and later). The \texttt{bcprov} \gls{jar} holds two providers:
+
+\begin{itemize}
+    \item \texttt{BC} has the standards (\gls{mlkem}, \gls{mldsa}, \gls{slhdsa}, \gls{lms}, \gls{xmss}), the composite signatures and \glspl{kem}, and some candidates such as Falcon.
+    \item \texttt{BCPQC} (\texttt{org.bouncycastle.pqc.jcajce.provider.BouncyCastlePQCProvider}) adds algorithms that are not standardised yet, such as \gls{hqc}, and candidates of the \gls{nist} process for additional signatures, such as MAYO, UOV and SQIsign.
+\end{itemize}
+
+Install \texttt{BCPQC} only when you need one of its algorithms, and after \texttt{BC}, as in Listing~\ref{lst:app-static-pq}. Because the \gls{jdk} providers come first, \texttt{KeyPairGenerator.getInstance("ML-DSA-65")} still returns the \texttt{SUN} implementation; name the provider to get Bouncy Castle's. With these entries and Java 25, \texttt{XMSS} resolved to \texttt{BC}, \texttt{HQC-128} to \texttt{BCPQC} and \texttt{ML-DSA-65} to \texttt{SUN}.
+
+\begin{listing}[H]
+\caption{Static entries for the BC and BCPQC providers}
+\label{lst:app-static-pq}
+\begin{minted}{properties}
+security.provider.14=org.bouncycastle.jce.provider.BouncyCastleProvider
+security.provider.15=org.bouncycastle.pqc.jcajce.provider.BouncyCastlePQCProvider
+\end{minted}
+\end{listing}
+
+The \gls{fips} provider follows its own certificate: check the algorithm list of the certified version you rely on before you plan on post-quantum algorithms in \texttt{BCFIPS}. This was not checked here.
 
 \subsection{Further Reading}
 
