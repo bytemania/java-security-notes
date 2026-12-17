@@ -1326,7 +1326,7 @@ Nonce reused & $H$ found: any captured message under the key can be altered & $r
 \subsection{Other Authenticated Modes}
 \label{sec:ch5-other}
 
-\gls{gcm} and ChaCha20-Poly1305 cover most needs. The other modes exist because they make different trade-offs, and some of them are mandatory in particular protocols. All four are in Bouncy Castle, and none is in the \gls{jdk}.
+\gls{gcm} and ChaCha20-Poly1305 cover most needs. The other modes exist because they make different trade-offs, and some of them are mandatory in particular protocols. The four modes built on \gls{aes} and Ascon-AEAD128 are in Bouncy Castle, and none is in the \gls{jdk}; AES-\gls{siv} and AEGIS, at the end, are in neither.
 
 \subsubsection{CCM: Counter with CBC-MAC}
 
@@ -1745,6 +1745,682 @@ GCM-SIV  same text twice gives the same output: true; C1 xor C2 = P1 xor P2 in 0
 
 Every mode turns 12 bytes into 28: the ciphertext and a 16-byte tag. The last two lines show the difference under a repeated nonce. Both modes are deterministic for the same input, but \gls{gcm} leaks the \gls{xor} of the two plaintexts in all 16 bytes, while in \gls{gcm}-\gls{siv} the \gls{xor} of the ciphertexts is unrelated to the plaintexts (0 of 16 bytes match).
 
+\subsubsection{Ascon-AEAD128: Lightweight Authenticated Encryption}
+\label{sec:ch5-ascon}
+
+The modes so far are built on \gls{aes}, which is fast on processors with \gls{aes} instructions, but slow and hard to protect against side channels on the smallest devices: sensors, smart cards and small embedded controllers. For them \gls{nist} ran a competition for lightweight cryptography, chose the Ascon family in February 2023, and published it as SP~800-232 in August 2025. Ascon had already been the first choice for lightweight use in the CAESAR competition for authenticated encryption in 2019.
+
+Ascon is not built on a block cipher. It uses a fixed permutation, with no key, of a 320-bit state, in a \emph{duplex} construction, a relative of the sponge of SHA-3 (Figure~\ref{fig:ch4-sponge}). The state is five 64-bit words, $S_0$ to $S_4$. The first 128 bits, $S_0$ and $S_1$, are the \emph{rate}, where data goes in and comes out; the other 192 bits are the \emph{capacity}, which an attacker never sees. Each round of the permutation Ascon-p has three layers, drawn as blocks at the bottom of Figure~\ref{fig:ch5-ascon}:
+
+\begin{itemize}
+    \item $p_C$ \gls{xor}s a round constant $c_r$ into the low byte of $S_2$. The constant is different in each round (\texttt{0xf0}, \texttt{0xe1}, \ldots, \texttt{0x4b}), so that no two rounds are the same function;
+    \item $p_S$ applies a 5-bit S-box to each of the 64 columns, taking one bit from each word. On a 64-bit processor this is a handful of AND, \gls{xor} and NOT operations on whole words, with no table lookups, so it runs in constant time;
+    \item $p_L$ mixes the bits within each word: every word is \gls{xor}ed with two rotations of itself, $S_i \leftarrow S_i \oplus (S_i \ggg r_i) \oplus (S_i \ggg r'_i)$, with the rotation amounts $(19,28)$, $(61,39)$, $(1,6)$, $(10,17)$ and $(7,41)$ for $S_0$ to $S_4$.
+\end{itemize}
+
+Figure~\ref{fig:ch5-ascon-round} follows the first round on real values: the initial state for the key and nonce of Listing~\ref{lst:ch5-ascon}, as computed by a small program that implements the round exactly as in the by-hand code of that listing. The constant changes a single digit. The S-box changes 67 of the 80 hexadecimal digits, but it works only inside columns, so each digit of its output depends only on the digits at the same position in the five words; for example, column 0, the lowest bit, holds $1,0,0,0,0$ in $S_0$ to $S_4$ and comes out as $1,1,1,1,0$. The linear layer then spreads every bit across its word, and changes 61 of the 80 digits again. In a test that flipped each of the 320 input bits in random states, every output bit had changed after 4 rounds, and Ascon-p[12] runs three times as many.
+
+Ascon-AEAD128 uses a 128-bit key $K$, a 128-bit nonce $N$ and a 128-bit tag. The permutation runs with 12 rounds at the start and at the end, and with 8 rounds between data blocks:
+
+\begin{enumerate}
+    \item \textbf{Initialise.} Load a fixed 64-bit value $IV$, the key and the nonce into the state, apply Ascon-p[12], and \gls{xor} the key into the last 128 bits.
+    \item \textbf{Absorb the \gls{aad}.} \gls{xor} each 16-byte block into the rate and apply Ascon-p[8]. The last block is padded with a 1 bit and zeros. Then flip the last bit of the state, so that associated data can never be taken for plaintext. With no \gls{aad}, only the bit is flipped.
+    \item \textbf{Encrypt.} \gls{xor} each plaintext block into the rate. The new rate is the ciphertext block, and Ascon-p[8] runs before the next block. The last block is padded and not followed by the permutation.
+    \item \textbf{Finalise.} \gls{xor} the key into the state just after the rate, apply Ascon-p[12], and output the last 128 bits \gls{xor} the key as the tag.
+\end{enumerate}
+
+Decryption runs the same steps, but puts each ciphertext block into the rate, and returns the plaintext only if the tag matches. Because the key is \gls{xor}ed in again after the first permutation and before the last, an attacker who learns the internal state while data is being processed can neither run the permutation backwards to the key nor compute the tag of another message.
+
+\begin{figure}[htbp]
+\caption{Ascon-AEAD128: encryption as a duplex over a 320-bit state, with one block of associated data and two of plaintext (top), and the three layers of one round of the permutation Ascon-p (bottom)}
+\label{fig:ch5-ascon}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+  perm/.style={draw,thick,fill=blue!15,rounded corners=2pt,minimum width=0.62cm,minimum height=2.0cm,inner sep=1pt},
+  xo/.style={dxor,minimum size=4mm},
+]
+% ---------------- Panel 1: Encrypt ----------------
+\draw[dashed,rounded corners=6pt] (-0.4,2.3) rectangle (14.1,-2.25);
+\node[font=\small\bfseries] at (6.85,1.95) {Encrypt};
+\node[font=\scriptsize,anchor=east] at (13.9,1.95) {rate 128 bits (top), capacity 192 bits (bottom)};
+% lanes: rate y=0.35, capacity y=-0.85
+\node[dkey,minimum height=2.0cm,minimum width=1.0cm,align=center] (init) at (0.3,-0.25) {$IV$\\$K$\\$N$};
+\node[perm] (p1) at (1.55,-0.25) {$p^{12}$};
+\node[xo] (k1) at (2.55,-0.85) {};
+\node[xo] (a0) at (3.35,0.35) {};
+\node[perm] (p2) at (4.3,-0.25) {$p^{8}$};
+\node[xo] (d1) at (5.25,-0.85) {};
+\node[xo] (x0) at (6.1,0.35) {};
+\node[perm] (p3) at (7.2,-0.25) {$p^{8}$};
+\node[xo] (x1) at (8.25,0.35) {};
+\node[xo] (k2) at (9.3,-0.85) {};
+\node[perm] (p4) at (10.35,-0.25) {$p^{12}$};
+\node[xo] (k3) at (11.4,-0.85) {};
+\node[dout] (tag) at (12.9,-0.85) {tag $T$};
+% rate lane
+\draw[ar] (init.east |- 0,0.35) -- (p1.west |- 0,0.35);
+\draw[ar] (p1.east |- 0,0.35) -- (a0);
+\draw[ar] (a0) -- (p2.west |- 0,0.35);
+\draw[ar] (p2.east |- 0,0.35) -- (x0);
+\draw[ar] (x0) -- (p3.west |- 0,0.35);
+\draw[ar] (p3.east |- 0,0.35) -- (x1);
+\draw[ar] (x1) -- (p4.west |- 0,0.35);
+% capacity lane
+\draw[ar] (init.east |- 0,-0.85) -- (p1.west |- 0,-0.85);
+\draw[ar] (p1.east |- 0,-0.85) -- (k1);
+\draw[ar] (k1) -- (p2.west |- 0,-0.85);
+\draw[ar] (p2.east |- 0,-0.85) -- (d1);
+\draw[ar] (d1) -- (p3.west |- 0,-0.85);
+\draw[ar] (p3.east |- 0,-0.85) -- (k2);
+\draw[ar] (k2) -- (p4.west |- 0,-0.85);
+\draw[ar] (p4.east |- 0,-0.85) -- (k3);
+\draw[ar] (k3) -- (tag);
+% inputs and outputs
+\node[ddata,minimum width=0.8cm] (ad) at (3.35,1.35) {$A_0$};
+\node[ddata,minimum width=0.8cm] (pp0) at (5.75,1.35) {$P_0$};
+\node[dout,minimum width=0.8cm] (cc0) at (6.65,1.35) {$C_0$};
+\node[ddata,minimum width=0.8cm] (pp1) at (7.9,1.35) {$P_1$};
+\node[dout,minimum width=0.8cm] (cc1) at (8.8,1.35) {$C_1$};
+\draw[ar] (ad) -- (a0);
+\draw[ar] (pp0.south) -- (x0);
+\draw[ar] (x0) -- (cc0.south);
+\draw[ar] (pp1.south) -- (x1);
+\draw[ar] (x1) -- (cc1.south);
+\node[below=1pt of k1] {$K$};
+\node[below=1pt of d1] {$1$};
+\node[below=1pt of k2] {$K$};
+\node[below=1pt of k3] {$K$};
+\node[anchor=north,align=center] at (3.35,-1.45) {associated data};
+\node[anchor=north,align=center] at (7.2,-1.45) {plaintext, last block padded};
+\node[anchor=north,align=center] at (10.35,-1.45) {finalization};
+% ---------------- Panel 2: one round, layer by layer ----------------
+\begin{scope}[yshift=-5.0cm]
+\draw[dashed,rounded corners=6pt] (-0.4,2.3) rectangle (14.1,-2.05);
+\node[font=\small\bfseries] at (6.85,1.95) {One round of Ascon-p, layer by layer};
+% (a) pC
+\node[font=\scriptsize\bfseries,anchor=west] at (0.05,1.5) {$p_C$: add a constant};
+\foreach \i in {0,...,4} {
+  \node[anchor=east] at (0.3,1.1-\i*0.38) {$S_\i$};
+  \foreach \j in {0,...,15} { \draw[fill=gray!10] (0.35+\j*0.18,0.95-\i*0.38) rectangle (0.53+\j*0.18,1.25-\i*0.38); }
+}
+\draw[fill=orange!50] (2.87,0.19) rectangle (3.05,0.49);
+\draw[fill=orange!50] (3.05,0.19) rectangle (3.23,0.49);
+\draw[ar] (3.8,0.34) node[right] {$c_r$} -- (3.28,0.34);
+\node[align=center] at (1.79,-1.0) {only the low byte of $S_2$;\\a new $c_r$ in every round};
+% (b) pS
+\node[font=\scriptsize\bfseries,anchor=west] at (4.75,1.5) {$p_S$: S-box on each column};
+\foreach \i in {0,...,4} {
+  \node[anchor=east] at (5.0,1.1-\i*0.38) {$S_\i$};
+  \draw[fill=gray!10] (5.05,0.95-\i*0.38) rectangle (8.3,1.25-\i*0.38);
+  \draw[fill=orange!70] (7.4,0.95-\i*0.38) rectangle (7.5,1.25-\i*0.38);
+}
+\node[draw,thick,fill=blue!15,rounded corners=2pt,minimum width=1.1cm] (sb) at (7.45,-0.95) {SBOX};
+\draw[ar] (7.45,-0.57) -- (sb.north);
+\node[align=right,anchor=east] at (6.75,-0.95) {1 bit from each word:\\5 bits in, 5 bits out};
+\node[align=center] at (6.65,-1.65) {the same S-box for all 64 columns};
+% (c) pL
+\node[font=\scriptsize\bfseries,anchor=west] at (9.45,1.5) {$p_L$: mix each word};
+\node[anchor=east] at (10.25,1.1) {$S_0$};
+\draw[fill=gray!15] (10.3,0.95) rectangle (12.128,1.25);
+\draw[fill=green!35] (12.128,0.95) rectangle (12.585,1.25);
+\draw[fill=blue!30] (12.585,0.95) rectangle (13.55,1.25);
+\node[anchor=east] at (10.25,0.6) {$\ggg 19$};
+\draw[fill=blue!30] (10.3,0.45) rectangle (11.265,0.75);
+\draw[fill=gray!15] (11.265,0.45) rectangle (13.093,0.75);
+\draw[fill=green!35] (13.093,0.45) rectangle (13.55,0.75);
+\node[anchor=east] at (10.25,0.1) {$\ggg 28$};
+\draw[fill=green!35] (10.3,-0.05) rectangle (10.757,0.25);
+\draw[fill=blue!30] (10.757,-0.05) rectangle (11.722,0.25);
+\draw[fill=gray!15] (11.722,-0.05) rectangle (13.55,0.25);
+\node[dxor,minimum size=4mm] (lx) at (11.925,-0.55) {};
+\draw (13.55,1.1) -- (13.8,1.1) (13.55,0.6) -- (13.8,0.6) (13.55,0.1) -- (13.8,0.1);
+\draw[ar] (13.8,1.1) -- (13.8,-0.55) -- (lx.east);
+\draw[fill=orange!30] (10.3,-1.25) rectangle (13.55,-0.95);
+\node[anchor=east] at (10.25,-1.1) {new $S_0$};
+\draw[ar] (lx) -- (11.925,-0.95);
+\node[align=center] at (11.925,-1.65) {the same for $S_1$ to $S_4$,\\with other rotation amounts};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\begin{figure}[htbp]
+\caption{The first round of Ascon-p, on the initial state for the key and nonce of Listing~\ref{lst:ch5-ascon} (computed by a small program); each box is one hexadecimal digit, 4 bits, with the most significant digit on the left, and orange boxes changed in that layer}
+\label{fig:ch5-ascon-round}
+\centering
+\begin{tikzpicture}[every node/.append style={font=\scriptsize},ar/.style={-{Latex[length=1.6mm]}}]
+\draw[dashed,rounded corners=6pt] (-0.4,0.9) rectangle (13.7,-2.15);
+\node[font=\small\bfseries] at (6.65,0.6) {Adding the constant, $p_C$};
+\node[font=\scriptsize\bfseries,anchor=south west] at (0.50,-0.03) {input: $IV$, $K$, $N$};
+\node[anchor=east] at (0.50,-0.220) {$S_0$};
+\draw[fill=white] (0.550,-0.390) rectangle (0.890,-0.050); \node[font=\ttfamily\scriptsize] at (0.720,-0.220) {0};
+\draw[fill=white] (0.890,-0.390) rectangle (1.230,-0.050); \node[font=\ttfamily\scriptsize] at (1.060,-0.220) {0};
+\draw[fill=white] (1.230,-0.390) rectangle (1.570,-0.050); \node[font=\ttfamily\scriptsize] at (1.400,-0.220) {0};
+\draw[fill=white] (1.570,-0.390) rectangle (1.910,-0.050); \node[font=\ttfamily\scriptsize] at (1.740,-0.220) {0};
+\draw[fill=white] (1.910,-0.390) rectangle (2.250,-0.050); \node[font=\ttfamily\scriptsize] at (2.080,-0.220) {1};
+\draw[fill=white] (2.250,-0.390) rectangle (2.590,-0.050); \node[font=\ttfamily\scriptsize] at (2.420,-0.220) {0};
+\draw[fill=white] (2.590,-0.390) rectangle (2.930,-0.050); \node[font=\ttfamily\scriptsize] at (2.760,-0.220) {0};
+\draw[fill=white] (2.930,-0.390) rectangle (3.270,-0.050); \node[font=\ttfamily\scriptsize] at (3.100,-0.220) {0};
+\draw[fill=white] (3.270,-0.390) rectangle (3.610,-0.050); \node[font=\ttfamily\scriptsize] at (3.440,-0.220) {8};
+\draw[fill=white] (3.610,-0.390) rectangle (3.950,-0.050); \node[font=\ttfamily\scriptsize] at (3.780,-0.220) {0};
+\draw[fill=white] (3.950,-0.390) rectangle (4.290,-0.050); \node[font=\ttfamily\scriptsize] at (4.120,-0.220) {8};
+\draw[fill=white] (4.290,-0.390) rectangle (4.630,-0.050); \node[font=\ttfamily\scriptsize] at (4.460,-0.220) {c};
+\draw[fill=white] (4.630,-0.390) rectangle (4.970,-0.050); \node[font=\ttfamily\scriptsize] at (4.800,-0.220) {0};
+\draw[fill=white] (4.970,-0.390) rectangle (5.310,-0.050); \node[font=\ttfamily\scriptsize] at (5.140,-0.220) {0};
+\draw[fill=white] (5.310,-0.390) rectangle (5.650,-0.050); \node[font=\ttfamily\scriptsize] at (5.480,-0.220) {0};
+\draw[fill=white] (5.650,-0.390) rectangle (5.990,-0.050); \node[font=\ttfamily\scriptsize] at (5.820,-0.220) {1};
+\node[anchor=east] at (0.50,-0.560) {$S_1$};
+\draw[fill=white] (0.550,-0.730) rectangle (0.890,-0.390); \node[font=\ttfamily\scriptsize] at (0.720,-0.560) {0};
+\draw[fill=white] (0.890,-0.730) rectangle (1.230,-0.390); \node[font=\ttfamily\scriptsize] at (1.060,-0.560) {7};
+\draw[fill=white] (1.230,-0.730) rectangle (1.570,-0.390); \node[font=\ttfamily\scriptsize] at (1.400,-0.560) {0};
+\draw[fill=white] (1.570,-0.730) rectangle (1.910,-0.390); \node[font=\ttfamily\scriptsize] at (1.740,-0.560) {6};
+\draw[fill=white] (1.910,-0.730) rectangle (2.250,-0.390); \node[font=\ttfamily\scriptsize] at (2.080,-0.560) {0};
+\draw[fill=white] (2.250,-0.730) rectangle (2.590,-0.390); \node[font=\ttfamily\scriptsize] at (2.420,-0.560) {5};
+\draw[fill=white] (2.590,-0.730) rectangle (2.930,-0.390); \node[font=\ttfamily\scriptsize] at (2.760,-0.560) {0};
+\draw[fill=white] (2.930,-0.730) rectangle (3.270,-0.390); \node[font=\ttfamily\scriptsize] at (3.100,-0.560) {4};
+\draw[fill=white] (3.270,-0.730) rectangle (3.610,-0.390); \node[font=\ttfamily\scriptsize] at (3.440,-0.560) {0};
+\draw[fill=white] (3.610,-0.730) rectangle (3.950,-0.390); \node[font=\ttfamily\scriptsize] at (3.780,-0.560) {3};
+\draw[fill=white] (3.950,-0.730) rectangle (4.290,-0.390); \node[font=\ttfamily\scriptsize] at (4.120,-0.560) {0};
+\draw[fill=white] (4.290,-0.730) rectangle (4.630,-0.390); \node[font=\ttfamily\scriptsize] at (4.460,-0.560) {2};
+\draw[fill=white] (4.630,-0.730) rectangle (4.970,-0.390); \node[font=\ttfamily\scriptsize] at (4.800,-0.560) {0};
+\draw[fill=white] (4.970,-0.730) rectangle (5.310,-0.390); \node[font=\ttfamily\scriptsize] at (5.140,-0.560) {1};
+\draw[fill=white] (5.310,-0.730) rectangle (5.650,-0.390); \node[font=\ttfamily\scriptsize] at (5.480,-0.560) {0};
+\draw[fill=white] (5.650,-0.730) rectangle (5.990,-0.390); \node[font=\ttfamily\scriptsize] at (5.820,-0.560) {0};
+\node[anchor=east] at (0.50,-0.900) {$S_2$};
+\draw[fill=white] (0.550,-1.070) rectangle (0.890,-0.730); \node[font=\ttfamily\scriptsize] at (0.720,-0.900) {0};
+\draw[fill=white] (0.890,-1.070) rectangle (1.230,-0.730); \node[font=\ttfamily\scriptsize] at (1.060,-0.900) {f};
+\draw[fill=white] (1.230,-1.070) rectangle (1.570,-0.730); \node[font=\ttfamily\scriptsize] at (1.400,-0.900) {0};
+\draw[fill=white] (1.570,-1.070) rectangle (1.910,-0.730); \node[font=\ttfamily\scriptsize] at (1.740,-0.900) {e};
+\draw[fill=white] (1.910,-1.070) rectangle (2.250,-0.730); \node[font=\ttfamily\scriptsize] at (2.080,-0.900) {0};
+\draw[fill=white] (2.250,-1.070) rectangle (2.590,-0.730); \node[font=\ttfamily\scriptsize] at (2.420,-0.900) {d};
+\draw[fill=white] (2.590,-1.070) rectangle (2.930,-0.730); \node[font=\ttfamily\scriptsize] at (2.760,-0.900) {0};
+\draw[fill=white] (2.930,-1.070) rectangle (3.270,-0.730); \node[font=\ttfamily\scriptsize] at (3.100,-0.900) {c};
+\draw[fill=white] (3.270,-1.070) rectangle (3.610,-0.730); \node[font=\ttfamily\scriptsize] at (3.440,-0.900) {0};
+\draw[fill=white] (3.610,-1.070) rectangle (3.950,-0.730); \node[font=\ttfamily\scriptsize] at (3.780,-0.900) {b};
+\draw[fill=white] (3.950,-1.070) rectangle (4.290,-0.730); \node[font=\ttfamily\scriptsize] at (4.120,-0.900) {0};
+\draw[fill=white] (4.290,-1.070) rectangle (4.630,-0.730); \node[font=\ttfamily\scriptsize] at (4.460,-0.900) {a};
+\draw[fill=white] (4.630,-1.070) rectangle (4.970,-0.730); \node[font=\ttfamily\scriptsize] at (4.800,-0.900) {0};
+\draw[fill=white] (4.970,-1.070) rectangle (5.310,-0.730); \node[font=\ttfamily\scriptsize] at (5.140,-0.900) {9};
+\draw[fill=white] (5.310,-1.070) rectangle (5.650,-0.730); \node[font=\ttfamily\scriptsize] at (5.480,-0.900) {0};
+\draw[fill=white] (5.650,-1.070) rectangle (5.990,-0.730); \node[font=\ttfamily\scriptsize] at (5.820,-0.900) {8};
+\node[anchor=east] at (0.50,-1.240) {$S_3$};
+\draw[fill=white] (0.550,-1.410) rectangle (0.890,-1.070); \node[font=\ttfamily\scriptsize] at (0.720,-1.240) {1};
+\draw[fill=white] (0.890,-1.410) rectangle (1.230,-1.070); \node[font=\ttfamily\scriptsize] at (1.060,-1.240) {7};
+\draw[fill=white] (1.230,-1.410) rectangle (1.570,-1.070); \node[font=\ttfamily\scriptsize] at (1.400,-1.240) {1};
+\draw[fill=white] (1.570,-1.410) rectangle (1.910,-1.070); \node[font=\ttfamily\scriptsize] at (1.740,-1.240) {6};
+\draw[fill=white] (1.910,-1.410) rectangle (2.250,-1.070); \node[font=\ttfamily\scriptsize] at (2.080,-1.240) {1};
+\draw[fill=white] (2.250,-1.410) rectangle (2.590,-1.070); \node[font=\ttfamily\scriptsize] at (2.420,-1.240) {5};
+\draw[fill=white] (2.590,-1.410) rectangle (2.930,-1.070); \node[font=\ttfamily\scriptsize] at (2.760,-1.240) {1};
+\draw[fill=white] (2.930,-1.410) rectangle (3.270,-1.070); \node[font=\ttfamily\scriptsize] at (3.100,-1.240) {4};
+\draw[fill=white] (3.270,-1.410) rectangle (3.610,-1.070); \node[font=\ttfamily\scriptsize] at (3.440,-1.240) {1};
+\draw[fill=white] (3.610,-1.410) rectangle (3.950,-1.070); \node[font=\ttfamily\scriptsize] at (3.780,-1.240) {3};
+\draw[fill=white] (3.950,-1.410) rectangle (4.290,-1.070); \node[font=\ttfamily\scriptsize] at (4.120,-1.240) {1};
+\draw[fill=white] (4.290,-1.410) rectangle (4.630,-1.070); \node[font=\ttfamily\scriptsize] at (4.460,-1.240) {2};
+\draw[fill=white] (4.630,-1.410) rectangle (4.970,-1.070); \node[font=\ttfamily\scriptsize] at (4.800,-1.240) {1};
+\draw[fill=white] (4.970,-1.410) rectangle (5.310,-1.070); \node[font=\ttfamily\scriptsize] at (5.140,-1.240) {1};
+\draw[fill=white] (5.310,-1.410) rectangle (5.650,-1.070); \node[font=\ttfamily\scriptsize] at (5.480,-1.240) {1};
+\draw[fill=white] (5.650,-1.410) rectangle (5.990,-1.070); \node[font=\ttfamily\scriptsize] at (5.820,-1.240) {0};
+\node[anchor=east] at (0.50,-1.580) {$S_4$};
+\draw[fill=white] (0.550,-1.750) rectangle (0.890,-1.410); \node[font=\ttfamily\scriptsize] at (0.720,-1.580) {1};
+\draw[fill=white] (0.890,-1.750) rectangle (1.230,-1.410); \node[font=\ttfamily\scriptsize] at (1.060,-1.580) {f};
+\draw[fill=white] (1.230,-1.750) rectangle (1.570,-1.410); \node[font=\ttfamily\scriptsize] at (1.400,-1.580) {1};
+\draw[fill=white] (1.570,-1.750) rectangle (1.910,-1.410); \node[font=\ttfamily\scriptsize] at (1.740,-1.580) {e};
+\draw[fill=white] (1.910,-1.750) rectangle (2.250,-1.410); \node[font=\ttfamily\scriptsize] at (2.080,-1.580) {1};
+\draw[fill=white] (2.250,-1.750) rectangle (2.590,-1.410); \node[font=\ttfamily\scriptsize] at (2.420,-1.580) {d};
+\draw[fill=white] (2.590,-1.750) rectangle (2.930,-1.410); \node[font=\ttfamily\scriptsize] at (2.760,-1.580) {1};
+\draw[fill=white] (2.930,-1.750) rectangle (3.270,-1.410); \node[font=\ttfamily\scriptsize] at (3.100,-1.580) {c};
+\draw[fill=white] (3.270,-1.750) rectangle (3.610,-1.410); \node[font=\ttfamily\scriptsize] at (3.440,-1.580) {1};
+\draw[fill=white] (3.610,-1.750) rectangle (3.950,-1.410); \node[font=\ttfamily\scriptsize] at (3.780,-1.580) {b};
+\draw[fill=white] (3.950,-1.750) rectangle (4.290,-1.410); \node[font=\ttfamily\scriptsize] at (4.120,-1.580) {1};
+\draw[fill=white] (4.290,-1.750) rectangle (4.630,-1.410); \node[font=\ttfamily\scriptsize] at (4.460,-1.580) {a};
+\draw[fill=white] (4.630,-1.750) rectangle (4.970,-1.410); \node[font=\ttfamily\scriptsize] at (4.800,-1.580) {1};
+\draw[fill=white] (4.970,-1.750) rectangle (5.310,-1.410); \node[font=\ttfamily\scriptsize] at (5.140,-1.580) {9};
+\draw[fill=white] (5.310,-1.750) rectangle (5.650,-1.410); \node[font=\ttfamily\scriptsize] at (5.480,-1.580) {1};
+\draw[fill=white] (5.650,-1.750) rectangle (5.990,-1.410); \node[font=\ttfamily\scriptsize] at (5.820,-1.580) {8};
+\node[font=\scriptsize\bfseries,anchor=south west] at (7.80,-0.03) {after $p_C$};
+\node[anchor=east] at (7.80,-0.220) {$S_0$};
+\draw[fill=white] (7.850,-0.390) rectangle (8.190,-0.050); \node[font=\ttfamily\scriptsize] at (8.020,-0.220) {0};
+\draw[fill=white] (8.190,-0.390) rectangle (8.530,-0.050); \node[font=\ttfamily\scriptsize] at (8.360,-0.220) {0};
+\draw[fill=white] (8.530,-0.390) rectangle (8.870,-0.050); \node[font=\ttfamily\scriptsize] at (8.700,-0.220) {0};
+\draw[fill=white] (8.870,-0.390) rectangle (9.210,-0.050); \node[font=\ttfamily\scriptsize] at (9.040,-0.220) {0};
+\draw[fill=white] (9.210,-0.390) rectangle (9.550,-0.050); \node[font=\ttfamily\scriptsize] at (9.380,-0.220) {1};
+\draw[fill=white] (9.550,-0.390) rectangle (9.890,-0.050); \node[font=\ttfamily\scriptsize] at (9.720,-0.220) {0};
+\draw[fill=white] (9.890,-0.390) rectangle (10.230,-0.050); \node[font=\ttfamily\scriptsize] at (10.060,-0.220) {0};
+\draw[fill=white] (10.230,-0.390) rectangle (10.570,-0.050); \node[font=\ttfamily\scriptsize] at (10.400,-0.220) {0};
+\draw[fill=white] (10.570,-0.390) rectangle (10.910,-0.050); \node[font=\ttfamily\scriptsize] at (10.740,-0.220) {8};
+\draw[fill=white] (10.910,-0.390) rectangle (11.250,-0.050); \node[font=\ttfamily\scriptsize] at (11.080,-0.220) {0};
+\draw[fill=white] (11.250,-0.390) rectangle (11.590,-0.050); \node[font=\ttfamily\scriptsize] at (11.420,-0.220) {8};
+\draw[fill=white] (11.590,-0.390) rectangle (11.930,-0.050); \node[font=\ttfamily\scriptsize] at (11.760,-0.220) {c};
+\draw[fill=white] (11.930,-0.390) rectangle (12.270,-0.050); \node[font=\ttfamily\scriptsize] at (12.100,-0.220) {0};
+\draw[fill=white] (12.270,-0.390) rectangle (12.610,-0.050); \node[font=\ttfamily\scriptsize] at (12.440,-0.220) {0};
+\draw[fill=white] (12.610,-0.390) rectangle (12.950,-0.050); \node[font=\ttfamily\scriptsize] at (12.780,-0.220) {0};
+\draw[fill=white] (12.950,-0.390) rectangle (13.290,-0.050); \node[font=\ttfamily\scriptsize] at (13.120,-0.220) {1};
+\node[anchor=east] at (7.80,-0.560) {$S_1$};
+\draw[fill=white] (7.850,-0.730) rectangle (8.190,-0.390); \node[font=\ttfamily\scriptsize] at (8.020,-0.560) {0};
+\draw[fill=white] (8.190,-0.730) rectangle (8.530,-0.390); \node[font=\ttfamily\scriptsize] at (8.360,-0.560) {7};
+\draw[fill=white] (8.530,-0.730) rectangle (8.870,-0.390); \node[font=\ttfamily\scriptsize] at (8.700,-0.560) {0};
+\draw[fill=white] (8.870,-0.730) rectangle (9.210,-0.390); \node[font=\ttfamily\scriptsize] at (9.040,-0.560) {6};
+\draw[fill=white] (9.210,-0.730) rectangle (9.550,-0.390); \node[font=\ttfamily\scriptsize] at (9.380,-0.560) {0};
+\draw[fill=white] (9.550,-0.730) rectangle (9.890,-0.390); \node[font=\ttfamily\scriptsize] at (9.720,-0.560) {5};
+\draw[fill=white] (9.890,-0.730) rectangle (10.230,-0.390); \node[font=\ttfamily\scriptsize] at (10.060,-0.560) {0};
+\draw[fill=white] (10.230,-0.730) rectangle (10.570,-0.390); \node[font=\ttfamily\scriptsize] at (10.400,-0.560) {4};
+\draw[fill=white] (10.570,-0.730) rectangle (10.910,-0.390); \node[font=\ttfamily\scriptsize] at (10.740,-0.560) {0};
+\draw[fill=white] (10.910,-0.730) rectangle (11.250,-0.390); \node[font=\ttfamily\scriptsize] at (11.080,-0.560) {3};
+\draw[fill=white] (11.250,-0.730) rectangle (11.590,-0.390); \node[font=\ttfamily\scriptsize] at (11.420,-0.560) {0};
+\draw[fill=white] (11.590,-0.730) rectangle (11.930,-0.390); \node[font=\ttfamily\scriptsize] at (11.760,-0.560) {2};
+\draw[fill=white] (11.930,-0.730) rectangle (12.270,-0.390); \node[font=\ttfamily\scriptsize] at (12.100,-0.560) {0};
+\draw[fill=white] (12.270,-0.730) rectangle (12.610,-0.390); \node[font=\ttfamily\scriptsize] at (12.440,-0.560) {1};
+\draw[fill=white] (12.610,-0.730) rectangle (12.950,-0.390); \node[font=\ttfamily\scriptsize] at (12.780,-0.560) {0};
+\draw[fill=white] (12.950,-0.730) rectangle (13.290,-0.390); \node[font=\ttfamily\scriptsize] at (13.120,-0.560) {0};
+\node[anchor=east] at (7.80,-0.900) {$S_2$};
+\draw[fill=white] (7.850,-1.070) rectangle (8.190,-0.730); \node[font=\ttfamily\scriptsize] at (8.020,-0.900) {0};
+\draw[fill=white] (8.190,-1.070) rectangle (8.530,-0.730); \node[font=\ttfamily\scriptsize] at (8.360,-0.900) {f};
+\draw[fill=white] (8.530,-1.070) rectangle (8.870,-0.730); \node[font=\ttfamily\scriptsize] at (8.700,-0.900) {0};
+\draw[fill=white] (8.870,-1.070) rectangle (9.210,-0.730); \node[font=\ttfamily\scriptsize] at (9.040,-0.900) {e};
+\draw[fill=white] (9.210,-1.070) rectangle (9.550,-0.730); \node[font=\ttfamily\scriptsize] at (9.380,-0.900) {0};
+\draw[fill=white] (9.550,-1.070) rectangle (9.890,-0.730); \node[font=\ttfamily\scriptsize] at (9.720,-0.900) {d};
+\draw[fill=white] (9.890,-1.070) rectangle (10.230,-0.730); \node[font=\ttfamily\scriptsize] at (10.060,-0.900) {0};
+\draw[fill=white] (10.230,-1.070) rectangle (10.570,-0.730); \node[font=\ttfamily\scriptsize] at (10.400,-0.900) {c};
+\draw[fill=white] (10.570,-1.070) rectangle (10.910,-0.730); \node[font=\ttfamily\scriptsize] at (10.740,-0.900) {0};
+\draw[fill=white] (10.910,-1.070) rectangle (11.250,-0.730); \node[font=\ttfamily\scriptsize] at (11.080,-0.900) {b};
+\draw[fill=white] (11.250,-1.070) rectangle (11.590,-0.730); \node[font=\ttfamily\scriptsize] at (11.420,-0.900) {0};
+\draw[fill=white] (11.590,-1.070) rectangle (11.930,-0.730); \node[font=\ttfamily\scriptsize] at (11.760,-0.900) {a};
+\draw[fill=white] (11.930,-1.070) rectangle (12.270,-0.730); \node[font=\ttfamily\scriptsize] at (12.100,-0.900) {0};
+\draw[fill=white] (12.270,-1.070) rectangle (12.610,-0.730); \node[font=\ttfamily\scriptsize] at (12.440,-0.900) {9};
+\draw[fill=orange!45] (12.610,-1.070) rectangle (12.950,-0.730); \node[font=\ttfamily\scriptsize] at (12.780,-0.900) {f};
+\draw[fill=white] (12.950,-1.070) rectangle (13.290,-0.730); \node[font=\ttfamily\scriptsize] at (13.120,-0.900) {8};
+\node[anchor=east] at (7.80,-1.240) {$S_3$};
+\draw[fill=white] (7.850,-1.410) rectangle (8.190,-1.070); \node[font=\ttfamily\scriptsize] at (8.020,-1.240) {1};
+\draw[fill=white] (8.190,-1.410) rectangle (8.530,-1.070); \node[font=\ttfamily\scriptsize] at (8.360,-1.240) {7};
+\draw[fill=white] (8.530,-1.410) rectangle (8.870,-1.070); \node[font=\ttfamily\scriptsize] at (8.700,-1.240) {1};
+\draw[fill=white] (8.870,-1.410) rectangle (9.210,-1.070); \node[font=\ttfamily\scriptsize] at (9.040,-1.240) {6};
+\draw[fill=white] (9.210,-1.410) rectangle (9.550,-1.070); \node[font=\ttfamily\scriptsize] at (9.380,-1.240) {1};
+\draw[fill=white] (9.550,-1.410) rectangle (9.890,-1.070); \node[font=\ttfamily\scriptsize] at (9.720,-1.240) {5};
+\draw[fill=white] (9.890,-1.410) rectangle (10.230,-1.070); \node[font=\ttfamily\scriptsize] at (10.060,-1.240) {1};
+\draw[fill=white] (10.230,-1.410) rectangle (10.570,-1.070); \node[font=\ttfamily\scriptsize] at (10.400,-1.240) {4};
+\draw[fill=white] (10.570,-1.410) rectangle (10.910,-1.070); \node[font=\ttfamily\scriptsize] at (10.740,-1.240) {1};
+\draw[fill=white] (10.910,-1.410) rectangle (11.250,-1.070); \node[font=\ttfamily\scriptsize] at (11.080,-1.240) {3};
+\draw[fill=white] (11.250,-1.410) rectangle (11.590,-1.070); \node[font=\ttfamily\scriptsize] at (11.420,-1.240) {1};
+\draw[fill=white] (11.590,-1.410) rectangle (11.930,-1.070); \node[font=\ttfamily\scriptsize] at (11.760,-1.240) {2};
+\draw[fill=white] (11.930,-1.410) rectangle (12.270,-1.070); \node[font=\ttfamily\scriptsize] at (12.100,-1.240) {1};
+\draw[fill=white] (12.270,-1.410) rectangle (12.610,-1.070); \node[font=\ttfamily\scriptsize] at (12.440,-1.240) {1};
+\draw[fill=white] (12.610,-1.410) rectangle (12.950,-1.070); \node[font=\ttfamily\scriptsize] at (12.780,-1.240) {1};
+\draw[fill=white] (12.950,-1.410) rectangle (13.290,-1.070); \node[font=\ttfamily\scriptsize] at (13.120,-1.240) {0};
+\node[anchor=east] at (7.80,-1.580) {$S_4$};
+\draw[fill=white] (7.850,-1.750) rectangle (8.190,-1.410); \node[font=\ttfamily\scriptsize] at (8.020,-1.580) {1};
+\draw[fill=white] (8.190,-1.750) rectangle (8.530,-1.410); \node[font=\ttfamily\scriptsize] at (8.360,-1.580) {f};
+\draw[fill=white] (8.530,-1.750) rectangle (8.870,-1.410); \node[font=\ttfamily\scriptsize] at (8.700,-1.580) {1};
+\draw[fill=white] (8.870,-1.750) rectangle (9.210,-1.410); \node[font=\ttfamily\scriptsize] at (9.040,-1.580) {e};
+\draw[fill=white] (9.210,-1.750) rectangle (9.550,-1.410); \node[font=\ttfamily\scriptsize] at (9.380,-1.580) {1};
+\draw[fill=white] (9.550,-1.750) rectangle (9.890,-1.410); \node[font=\ttfamily\scriptsize] at (9.720,-1.580) {d};
+\draw[fill=white] (9.890,-1.750) rectangle (10.230,-1.410); \node[font=\ttfamily\scriptsize] at (10.060,-1.580) {1};
+\draw[fill=white] (10.230,-1.750) rectangle (10.570,-1.410); \node[font=\ttfamily\scriptsize] at (10.400,-1.580) {c};
+\draw[fill=white] (10.570,-1.750) rectangle (10.910,-1.410); \node[font=\ttfamily\scriptsize] at (10.740,-1.580) {1};
+\draw[fill=white] (10.910,-1.750) rectangle (11.250,-1.410); \node[font=\ttfamily\scriptsize] at (11.080,-1.580) {b};
+\draw[fill=white] (11.250,-1.750) rectangle (11.590,-1.410); \node[font=\ttfamily\scriptsize] at (11.420,-1.580) {1};
+\draw[fill=white] (11.590,-1.750) rectangle (11.930,-1.410); \node[font=\ttfamily\scriptsize] at (11.760,-1.580) {a};
+\draw[fill=white] (11.930,-1.750) rectangle (12.270,-1.410); \node[font=\ttfamily\scriptsize] at (12.100,-1.580) {1};
+\draw[fill=white] (12.270,-1.750) rectangle (12.610,-1.410); \node[font=\ttfamily\scriptsize] at (12.440,-1.580) {9};
+\draw[fill=white] (12.610,-1.750) rectangle (12.950,-1.410); \node[font=\ttfamily\scriptsize] at (12.780,-1.580) {1};
+\draw[fill=white] (12.950,-1.750) rectangle (13.290,-1.410); \node[font=\ttfamily\scriptsize] at (13.120,-1.580) {8};
+\draw[ar] (6.2,-0.9) -- node[above] {$\oplus\ \texttt{0xf0}$} node[below] {into $S_2$} (7.3,-0.9);
+\begin{scope}[yshift=-3.3cm]
+\draw[dashed,rounded corners=6pt] (-0.4,0.9) rectangle (13.7,-2.15);
+\node[font=\small\bfseries] at (6.65,0.6) {Substitution, $p_S$, then linear layer, $p_L$};
+\node[font=\scriptsize\bfseries,anchor=south west] at (0.50,-0.03) {after $p_S$ (on the state after $p_C$)};
+\node[anchor=east] at (0.50,-0.220) {$S_0$};
+\draw[fill=orange!45] (0.550,-0.390) rectangle (0.890,-0.050); \node[font=\ttfamily\scriptsize] at (0.720,-0.220) {1};
+\draw[fill=orange!45] (0.890,-0.390) rectangle (1.230,-0.050); \node[font=\ttfamily\scriptsize] at (1.060,-0.220) {f};
+\draw[fill=orange!45] (1.230,-0.390) rectangle (1.570,-0.050); \node[font=\ttfamily\scriptsize] at (1.400,-0.220) {1};
+\draw[fill=orange!45] (1.570,-0.390) rectangle (1.910,-0.050); \node[font=\ttfamily\scriptsize] at (1.740,-0.220) {e};
+\draw[fill=orange!45] (1.910,-0.390) rectangle (2.250,-0.050); \node[font=\ttfamily\scriptsize] at (2.080,-0.220) {0};
+\draw[fill=orange!45] (2.250,-0.390) rectangle (2.590,-0.050); \node[font=\ttfamily\scriptsize] at (2.420,-0.220) {d};
+\draw[fill=orange!45] (2.590,-0.390) rectangle (2.930,-0.050); \node[font=\ttfamily\scriptsize] at (2.760,-0.220) {1};
+\draw[fill=orange!45] (2.930,-0.390) rectangle (3.270,-0.050); \node[font=\ttfamily\scriptsize] at (3.100,-0.220) {c};
+\draw[fill=orange!45] (3.270,-0.390) rectangle (3.610,-0.050); \node[font=\ttfamily\scriptsize] at (3.440,-0.220) {9};
+\draw[fill=orange!45] (3.610,-0.390) rectangle (3.950,-0.050); \node[font=\ttfamily\scriptsize] at (3.780,-0.220) {b};
+\draw[fill=orange!45] (3.950,-0.390) rectangle (4.290,-0.050); \node[font=\ttfamily\scriptsize] at (4.120,-0.220) {9};
+\draw[fill=orange!45] (4.290,-0.390) rectangle (4.630,-0.050); \node[font=\ttfamily\scriptsize] at (4.460,-0.220) {6};
+\draw[fill=orange!45] (4.630,-0.390) rectangle (4.970,-0.050); \node[font=\ttfamily\scriptsize] at (4.800,-0.220) {1};
+\draw[fill=orange!45] (4.970,-0.390) rectangle (5.310,-0.050); \node[font=\ttfamily\scriptsize] at (5.140,-0.220) {9};
+\draw[fill=orange!45] (5.310,-0.390) rectangle (5.650,-0.050); \node[font=\ttfamily\scriptsize] at (5.480,-0.220) {e};
+\draw[fill=orange!45] (5.650,-0.390) rectangle (5.990,-0.050); \node[font=\ttfamily\scriptsize] at (5.820,-0.220) {9};
+\node[anchor=east] at (0.50,-0.560) {$S_1$};
+\draw[fill=white] (0.550,-0.730) rectangle (0.890,-0.390); \node[font=\ttfamily\scriptsize] at (0.720,-0.560) {0};
+\draw[fill=white] (0.890,-0.730) rectangle (1.230,-0.390); \node[font=\ttfamily\scriptsize] at (1.060,-0.560) {7};
+\draw[fill=white] (1.230,-0.730) rectangle (1.570,-0.390); \node[font=\ttfamily\scriptsize] at (1.400,-0.560) {0};
+\draw[fill=white] (1.570,-0.730) rectangle (1.910,-0.390); \node[font=\ttfamily\scriptsize] at (1.740,-0.560) {6};
+\draw[fill=orange!45] (1.910,-0.730) rectangle (2.250,-0.390); \node[font=\ttfamily\scriptsize] at (2.080,-0.560) {1};
+\draw[fill=white] (2.250,-0.730) rectangle (2.590,-0.390); \node[font=\ttfamily\scriptsize] at (2.420,-0.560) {5};
+\draw[fill=white] (2.590,-0.730) rectangle (2.930,-0.390); \node[font=\ttfamily\scriptsize] at (2.760,-0.560) {0};
+\draw[fill=white] (2.930,-0.730) rectangle (3.270,-0.390); \node[font=\ttfamily\scriptsize] at (3.100,-0.560) {4};
+\draw[fill=orange!45] (3.270,-0.730) rectangle (3.610,-0.390); \node[font=\ttfamily\scriptsize] at (3.440,-0.560) {8};
+\draw[fill=white] (3.610,-0.730) rectangle (3.950,-0.390); \node[font=\ttfamily\scriptsize] at (3.780,-0.560) {3};
+\draw[fill=orange!45] (3.950,-0.730) rectangle (4.290,-0.390); \node[font=\ttfamily\scriptsize] at (4.120,-0.560) {8};
+\draw[fill=orange!45] (4.290,-0.730) rectangle (4.630,-0.390); \node[font=\ttfamily\scriptsize] at (4.460,-0.560) {e};
+\draw[fill=white] (4.630,-0.730) rectangle (4.970,-0.390); \node[font=\ttfamily\scriptsize] at (4.800,-0.560) {0};
+\draw[fill=white] (4.970,-0.730) rectangle (5.310,-0.390); \node[font=\ttfamily\scriptsize] at (5.140,-0.560) {1};
+\draw[fill=orange!45] (5.310,-0.730) rectangle (5.650,-0.390); \node[font=\ttfamily\scriptsize] at (5.480,-0.560) {e};
+\draw[fill=orange!45] (5.650,-0.730) rectangle (5.990,-0.390); \node[font=\ttfamily\scriptsize] at (5.820,-0.560) {1};
+\node[anchor=east] at (0.50,-0.900) {$S_2$};
+\draw[fill=orange!45] (0.550,-1.070) rectangle (0.890,-0.730); \node[font=\ttfamily\scriptsize] at (0.720,-0.900) {f};
+\draw[fill=white] (0.890,-1.070) rectangle (1.230,-0.730); \node[font=\ttfamily\scriptsize] at (1.060,-0.900) {f};
+\draw[fill=orange!45] (1.230,-1.070) rectangle (1.570,-0.730); \node[font=\ttfamily\scriptsize] at (1.400,-0.900) {f};
+\draw[fill=orange!45] (1.570,-1.070) rectangle (1.910,-0.730); \node[font=\ttfamily\scriptsize] at (1.740,-0.900) {f};
+\draw[fill=orange!45] (1.910,-1.070) rectangle (2.250,-0.730); \node[font=\ttfamily\scriptsize] at (2.080,-0.900) {f};
+\draw[fill=orange!45] (2.250,-1.070) rectangle (2.590,-0.730); \node[font=\ttfamily\scriptsize] at (2.420,-0.900) {f};
+\draw[fill=orange!45] (2.590,-1.070) rectangle (2.930,-0.730); \node[font=\ttfamily\scriptsize] at (2.760,-0.900) {f};
+\draw[fill=orange!45] (2.930,-1.070) rectangle (3.270,-0.730); \node[font=\ttfamily\scriptsize] at (3.100,-0.900) {f};
+\draw[fill=orange!45] (3.270,-1.070) rectangle (3.610,-0.730); \node[font=\ttfamily\scriptsize] at (3.440,-0.900) {f};
+\draw[fill=orange!45] (3.610,-1.070) rectangle (3.950,-0.730); \node[font=\ttfamily\scriptsize] at (3.780,-0.900) {f};
+\draw[fill=orange!45] (3.950,-1.070) rectangle (4.290,-0.730); \node[font=\ttfamily\scriptsize] at (4.120,-0.900) {f};
+\draw[fill=orange!45] (4.290,-1.070) rectangle (4.630,-0.730); \node[font=\ttfamily\scriptsize] at (4.460,-0.900) {f};
+\draw[fill=orange!45] (4.630,-1.070) rectangle (4.970,-0.730); \node[font=\ttfamily\scriptsize] at (4.800,-0.900) {f};
+\draw[fill=orange!45] (4.970,-1.070) rectangle (5.310,-0.730); \node[font=\ttfamily\scriptsize] at (5.140,-0.900) {f};
+\draw[fill=orange!45] (5.310,-1.070) rectangle (5.650,-0.730); \node[font=\ttfamily\scriptsize] at (5.480,-0.900) {0};
+\draw[fill=orange!45] (5.650,-1.070) rectangle (5.990,-0.730); \node[font=\ttfamily\scriptsize] at (5.820,-0.900) {f};
+\node[anchor=east] at (0.50,-1.240) {$S_3$};
+\draw[fill=orange!45] (0.550,-1.410) rectangle (0.890,-1.070); \node[font=\ttfamily\scriptsize] at (0.720,-1.240) {0};
+\draw[fill=orange!45] (0.890,-1.410) rectangle (1.230,-1.070); \node[font=\ttfamily\scriptsize] at (1.060,-1.240) {0};
+\draw[fill=orange!45] (1.230,-1.410) rectangle (1.570,-1.070); \node[font=\ttfamily\scriptsize] at (1.400,-1.240) {0};
+\draw[fill=orange!45] (1.570,-1.410) rectangle (1.910,-1.070); \node[font=\ttfamily\scriptsize] at (1.740,-1.240) {0};
+\draw[fill=white] (1.910,-1.410) rectangle (2.250,-1.070); \node[font=\ttfamily\scriptsize] at (2.080,-1.240) {1};
+\draw[fill=orange!45] (2.250,-1.410) rectangle (2.590,-1.070); \node[font=\ttfamily\scriptsize] at (2.420,-1.240) {0};
+\draw[fill=orange!45] (2.590,-1.410) rectangle (2.930,-1.070); \node[font=\ttfamily\scriptsize] at (2.760,-1.240) {0};
+\draw[fill=orange!45] (2.930,-1.410) rectangle (3.270,-1.070); \node[font=\ttfamily\scriptsize] at (3.100,-1.240) {0};
+\draw[fill=orange!45] (3.270,-1.410) rectangle (3.610,-1.070); \node[font=\ttfamily\scriptsize] at (3.440,-1.240) {8};
+\draw[fill=orange!45] (3.610,-1.410) rectangle (3.950,-1.070); \node[font=\ttfamily\scriptsize] at (3.780,-1.240) {0};
+\draw[fill=orange!45] (3.950,-1.410) rectangle (4.290,-1.070); \node[font=\ttfamily\scriptsize] at (4.120,-1.240) {8};
+\draw[fill=orange!45] (4.290,-1.410) rectangle (4.630,-1.070); \node[font=\ttfamily\scriptsize] at (4.460,-1.240) {4};
+\draw[fill=orange!45] (4.630,-1.410) rectangle (4.970,-1.070); \node[font=\ttfamily\scriptsize] at (4.800,-1.240) {0};
+\draw[fill=orange!45] (4.970,-1.410) rectangle (5.310,-1.070); \node[font=\ttfamily\scriptsize] at (5.140,-1.240) {0};
+\draw[fill=orange!45] (5.310,-1.410) rectangle (5.650,-1.070); \node[font=\ttfamily\scriptsize] at (5.480,-1.240) {f};
+\draw[fill=orange!45] (5.650,-1.410) rectangle (5.990,-1.070); \node[font=\ttfamily\scriptsize] at (5.820,-1.240) {1};
+\node[anchor=east] at (0.50,-1.580) {$S_4$};
+\draw[fill=orange!45] (0.550,-1.750) rectangle (0.890,-1.410); \node[font=\ttfamily\scriptsize] at (0.720,-1.580) {0};
+\draw[fill=orange!45] (0.890,-1.750) rectangle (1.230,-1.410); \node[font=\ttfamily\scriptsize] at (1.060,-1.580) {8};
+\draw[fill=orange!45] (1.230,-1.750) rectangle (1.570,-1.410); \node[font=\ttfamily\scriptsize] at (1.400,-1.580) {0};
+\draw[fill=orange!45] (1.570,-1.750) rectangle (1.910,-1.410); \node[font=\ttfamily\scriptsize] at (1.740,-1.580) {8};
+\draw[fill=orange!45] (1.910,-1.750) rectangle (2.250,-1.410); \node[font=\ttfamily\scriptsize] at (2.080,-1.580) {0};
+\draw[fill=orange!45] (2.250,-1.750) rectangle (2.590,-1.410); \node[font=\ttfamily\scriptsize] at (2.420,-1.580) {8};
+\draw[fill=orange!45] (2.590,-1.750) rectangle (2.930,-1.410); \node[font=\ttfamily\scriptsize] at (2.760,-1.580) {0};
+\draw[fill=orange!45] (2.930,-1.750) rectangle (3.270,-1.410); \node[font=\ttfamily\scriptsize] at (3.100,-1.580) {8};
+\draw[fill=orange!45] (3.270,-1.750) rectangle (3.610,-1.410); \node[font=\ttfamily\scriptsize] at (3.440,-1.580) {0};
+\draw[fill=orange!45] (3.610,-1.750) rectangle (3.950,-1.410); \node[font=\ttfamily\scriptsize] at (3.780,-1.580) {8};
+\draw[fill=orange!45] (3.950,-1.750) rectangle (4.290,-1.410); \node[font=\ttfamily\scriptsize] at (4.120,-1.580) {0};
+\draw[fill=orange!45] (4.290,-1.750) rectangle (4.630,-1.410); \node[font=\ttfamily\scriptsize] at (4.460,-1.580) {8};
+\draw[fill=orange!45] (4.630,-1.750) rectangle (4.970,-1.410); \node[font=\ttfamily\scriptsize] at (4.800,-1.580) {0};
+\draw[fill=orange!45] (4.970,-1.750) rectangle (5.310,-1.410); \node[font=\ttfamily\scriptsize] at (5.140,-1.580) {8};
+\draw[fill=orange!45] (5.310,-1.750) rectangle (5.650,-1.410); \node[font=\ttfamily\scriptsize] at (5.480,-1.580) {0};
+\draw[fill=white] (5.650,-1.750) rectangle (5.990,-1.410); \node[font=\ttfamily\scriptsize] at (5.820,-1.580) {8};
+\node[font=\scriptsize\bfseries,anchor=south west] at (7.80,-0.03) {after $p_L$};
+\node[anchor=east] at (7.80,-0.220) {$S_0$};
+\draw[fill=orange!45] (7.850,-0.390) rectangle (8.190,-0.050); \node[font=\ttfamily\scriptsize] at (8.020,-0.220) {6};
+\draw[fill=orange!45] (8.190,-0.390) rectangle (8.530,-0.050); \node[font=\ttfamily\scriptsize] at (8.360,-0.220) {5};
+\draw[fill=orange!45] (8.530,-0.390) rectangle (8.870,-0.050); \node[font=\ttfamily\scriptsize] at (8.700,-0.220) {4};
+\draw[fill=orange!45] (8.870,-0.390) rectangle (9.210,-0.050); \node[font=\ttfamily\scriptsize] at (9.040,-0.220) {2};
+\draw[fill=orange!45] (9.210,-0.390) rectangle (9.550,-0.050); \node[font=\ttfamily\scriptsize] at (9.380,-0.220) {b};
+\draw[fill=orange!45] (9.550,-0.390) rectangle (9.890,-0.050); \node[font=\ttfamily\scriptsize] at (9.720,-0.220) {0};
+\draw[fill=orange!45] (9.890,-0.390) rectangle (10.230,-0.050); \node[font=\ttfamily\scriptsize] at (10.060,-0.220) {6};
+\draw[fill=orange!45] (10.230,-0.390) rectangle (10.570,-0.050); \node[font=\ttfamily\scriptsize] at (10.400,-0.220) {e};
+\draw[fill=orange!45] (10.570,-0.390) rectangle (10.910,-0.050); \node[font=\ttfamily\scriptsize] at (10.740,-0.220) {a};
+\draw[fill=white] (10.910,-0.390) rectangle (11.250,-0.050); \node[font=\ttfamily\scriptsize] at (11.080,-0.220) {b};
+\draw[fill=orange!45] (11.250,-0.390) rectangle (11.590,-0.050); \node[font=\ttfamily\scriptsize] at (11.420,-0.220) {d};
+\draw[fill=orange!45] (11.590,-0.390) rectangle (11.930,-0.050); \node[font=\ttfamily\scriptsize] at (11.760,-0.220) {5};
+\draw[fill=orange!45] (11.930,-0.390) rectangle (12.270,-0.050); \node[font=\ttfamily\scriptsize] at (12.100,-0.220) {5};
+\draw[fill=orange!45] (12.270,-0.390) rectangle (12.610,-0.050); \node[font=\ttfamily\scriptsize] at (12.440,-0.220) {b};
+\draw[fill=orange!45] (12.610,-0.390) rectangle (12.950,-0.050); \node[font=\ttfamily\scriptsize] at (12.780,-0.220) {5};
+\draw[fill=orange!45] (12.950,-0.390) rectangle (13.290,-0.050); \node[font=\ttfamily\scriptsize] at (13.120,-0.220) {2};
+\node[anchor=east] at (7.80,-0.560) {$S_1$};
+\draw[fill=orange!45] (7.850,-0.730) rectangle (8.190,-0.390); \node[font=\ttfamily\scriptsize] at (8.020,-0.560) {3};
+\draw[fill=orange!45] (8.190,-0.730) rectangle (8.530,-0.390); \node[font=\ttfamily\scriptsize] at (8.360,-0.560) {6};
+\draw[fill=orange!45] (8.530,-0.730) rectangle (8.870,-0.390); \node[font=\ttfamily\scriptsize] at (8.700,-0.560) {3};
+\draw[fill=orange!45] (8.870,-0.730) rectangle (9.210,-0.390); \node[font=\ttfamily\scriptsize] at (9.040,-0.560) {1};
+\draw[fill=orange!45] (9.210,-0.730) rectangle (9.550,-0.390); \node[font=\ttfamily\scriptsize] at (9.380,-0.560) {a};
+\draw[fill=orange!45] (9.550,-0.730) rectangle (9.890,-0.390); \node[font=\ttfamily\scriptsize] at (9.720,-0.560) {1};
+\draw[fill=orange!45] (9.890,-0.730) rectangle (10.230,-0.390); \node[font=\ttfamily\scriptsize] at (10.060,-0.560) {2};
+\draw[fill=orange!45] (10.230,-0.730) rectangle (10.570,-0.390); \node[font=\ttfamily\scriptsize] at (10.400,-0.560) {3};
+\draw[fill=orange!45] (10.570,-0.730) rectangle (10.910,-0.390); \node[font=\ttfamily\scriptsize] at (10.740,-0.560) {5};
+\draw[fill=orange!45] (10.910,-0.730) rectangle (11.250,-0.390); \node[font=\ttfamily\scriptsize] at (11.080,-0.560) {d};
+\draw[fill=orange!45] (11.250,-0.730) rectangle (11.590,-0.390); \node[font=\ttfamily\scriptsize] at (11.420,-0.560) {f};
+\draw[fill=orange!45] (11.590,-0.730) rectangle (11.930,-0.390); \node[font=\ttfamily\scriptsize] at (11.760,-0.560) {0};
+\draw[fill=white] (11.930,-0.730) rectangle (12.270,-0.390); \node[font=\ttfamily\scriptsize] at (12.100,-0.560) {0};
+\draw[fill=orange!45] (12.270,-0.730) rectangle (12.610,-0.390); \node[font=\ttfamily\scriptsize] at (12.440,-0.560) {2};
+\draw[fill=orange!45] (12.610,-0.730) rectangle (12.950,-0.390); \node[font=\ttfamily\scriptsize] at (12.780,-0.560) {c};
+\draw[fill=orange!45] (12.950,-0.730) rectangle (13.290,-0.390); \node[font=\ttfamily\scriptsize] at (13.120,-0.560) {3};
+\node[anchor=east] at (7.80,-0.900) {$S_2$};
+\draw[fill=orange!45] (7.850,-1.070) rectangle (8.190,-0.730); \node[font=\ttfamily\scriptsize] at (8.020,-0.900) {3};
+\draw[fill=white] (8.190,-1.070) rectangle (8.530,-0.730); \node[font=\ttfamily\scriptsize] at (8.360,-0.900) {f};
+\draw[fill=white] (8.530,-1.070) rectangle (8.870,-0.730); \node[font=\ttfamily\scriptsize] at (8.700,-0.900) {f};
+\draw[fill=white] (8.870,-1.070) rectangle (9.210,-0.730); \node[font=\ttfamily\scriptsize] at (9.040,-0.900) {f};
+\draw[fill=white] (9.210,-1.070) rectangle (9.550,-0.730); \node[font=\ttfamily\scriptsize] at (9.380,-0.900) {f};
+\draw[fill=white] (9.550,-1.070) rectangle (9.890,-0.730); \node[font=\ttfamily\scriptsize] at (9.720,-0.900) {f};
+\draw[fill=white] (9.890,-1.070) rectangle (10.230,-0.730); \node[font=\ttfamily\scriptsize] at (10.060,-0.900) {f};
+\draw[fill=white] (10.230,-1.070) rectangle (10.570,-0.730); \node[font=\ttfamily\scriptsize] at (10.400,-0.900) {f};
+\draw[fill=white] (10.570,-1.070) rectangle (10.910,-0.730); \node[font=\ttfamily\scriptsize] at (10.740,-0.900) {f};
+\draw[fill=white] (10.910,-1.070) rectangle (11.250,-0.730); \node[font=\ttfamily\scriptsize] at (11.080,-0.900) {f};
+\draw[fill=white] (11.250,-1.070) rectangle (11.590,-0.730); \node[font=\ttfamily\scriptsize] at (11.420,-0.900) {f};
+\draw[fill=white] (11.590,-1.070) rectangle (11.930,-0.730); \node[font=\ttfamily\scriptsize] at (11.760,-0.900) {f};
+\draw[fill=white] (11.930,-1.070) rectangle (12.270,-0.730); \node[font=\ttfamily\scriptsize] at (12.100,-0.900) {f};
+\draw[fill=white] (12.270,-1.070) rectangle (12.610,-0.730); \node[font=\ttfamily\scriptsize] at (12.440,-0.900) {f};
+\draw[fill=orange!45] (12.610,-1.070) rectangle (12.950,-0.730); \node[font=\ttfamily\scriptsize] at (12.780,-0.900) {7};
+\draw[fill=orange!45] (12.950,-1.070) rectangle (13.290,-0.730); \node[font=\ttfamily\scriptsize] at (13.120,-0.900) {4};
+\node[anchor=east] at (7.80,-1.240) {$S_3$};
+\draw[fill=orange!45] (7.850,-1.410) rectangle (8.190,-1.070); \node[font=\ttfamily\scriptsize] at (8.020,-1.240) {3};
+\draw[fill=orange!45] (8.190,-1.410) rectangle (8.530,-1.070); \node[font=\ttfamily\scriptsize] at (8.360,-1.240) {c};
+\draw[fill=orange!45] (8.530,-1.410) rectangle (8.870,-1.070); \node[font=\ttfamily\scriptsize] at (8.700,-1.240) {3};
+\draw[fill=orange!45] (8.870,-1.410) rectangle (9.210,-1.070); \node[font=\ttfamily\scriptsize] at (9.040,-1.240) {8};
+\draw[fill=orange!45] (9.210,-1.410) rectangle (9.550,-1.070); \node[font=\ttfamily\scriptsize] at (9.380,-1.240) {9};
+\draw[fill=white] (9.550,-1.410) rectangle (9.890,-1.070); \node[font=\ttfamily\scriptsize] at (9.720,-1.240) {0};
+\draw[fill=white] (9.890,-1.410) rectangle (10.230,-1.070); \node[font=\ttfamily\scriptsize] at (10.060,-1.240) {0};
+\draw[fill=orange!45] (10.230,-1.410) rectangle (10.570,-1.070); \node[font=\ttfamily\scriptsize] at (10.400,-1.240) {4};
+\draw[fill=white] (10.570,-1.410) rectangle (10.910,-1.070); \node[font=\ttfamily\scriptsize] at (10.740,-1.240) {8};
+\draw[fill=orange!45] (10.910,-1.410) rectangle (11.250,-1.070); \node[font=\ttfamily\scriptsize] at (11.080,-1.240) {8};
+\draw[fill=orange!45] (11.250,-1.410) rectangle (11.590,-1.070); \node[font=\ttfamily\scriptsize] at (11.420,-1.240) {a};
+\draw[fill=white] (11.590,-1.410) rectangle (11.930,-1.070); \node[font=\ttfamily\scriptsize] at (11.760,-1.240) {4};
+\draw[fill=orange!45] (11.930,-1.410) rectangle (12.270,-1.070); \node[font=\ttfamily\scriptsize] at (12.100,-1.240) {6};
+\draw[fill=orange!45] (12.270,-1.410) rectangle (12.610,-1.070); \node[font=\ttfamily\scriptsize] at (12.440,-1.240) {1};
+\draw[fill=orange!45] (12.610,-1.410) rectangle (12.950,-1.070); \node[font=\ttfamily\scriptsize] at (12.780,-1.240) {b};
+\draw[fill=orange!45] (12.950,-1.410) rectangle (13.290,-1.070); \node[font=\ttfamily\scriptsize] at (13.120,-1.240) {3};
+\node[anchor=east] at (7.80,-1.580) {$S_4$};
+\draw[fill=orange!45] (7.850,-1.750) rectangle (8.190,-1.410); \node[font=\ttfamily\scriptsize] at (8.020,-1.580) {1};
+\draw[fill=orange!45] (8.190,-1.750) rectangle (8.530,-1.410); \node[font=\ttfamily\scriptsize] at (8.360,-1.580) {c};
+\draw[fill=orange!45] (8.530,-1.750) rectangle (8.870,-1.410); \node[font=\ttfamily\scriptsize] at (8.700,-1.580) {1};
+\draw[fill=orange!45] (8.870,-1.750) rectangle (9.210,-1.410); \node[font=\ttfamily\scriptsize] at (9.040,-1.580) {c};
+\draw[fill=orange!45] (9.210,-1.750) rectangle (9.550,-1.410); \node[font=\ttfamily\scriptsize] at (9.380,-1.580) {1};
+\draw[fill=orange!45] (9.550,-1.750) rectangle (9.890,-1.410); \node[font=\ttfamily\scriptsize] at (9.720,-1.580) {c};
+\draw[fill=orange!45] (9.890,-1.750) rectangle (10.230,-1.410); \node[font=\ttfamily\scriptsize] at (10.060,-1.580) {1};
+\draw[fill=orange!45] (10.230,-1.750) rectangle (10.570,-1.410); \node[font=\ttfamily\scriptsize] at (10.400,-1.580) {c};
+\draw[fill=orange!45] (10.570,-1.750) rectangle (10.910,-1.410); \node[font=\ttfamily\scriptsize] at (10.740,-1.580) {1};
+\draw[fill=orange!45] (10.910,-1.750) rectangle (11.250,-1.410); \node[font=\ttfamily\scriptsize] at (11.080,-1.580) {c};
+\draw[fill=orange!45] (11.250,-1.750) rectangle (11.590,-1.410); \node[font=\ttfamily\scriptsize] at (11.420,-1.580) {1};
+\draw[fill=orange!45] (11.590,-1.750) rectangle (11.930,-1.410); \node[font=\ttfamily\scriptsize] at (11.760,-1.580) {c};
+\draw[fill=orange!45] (11.930,-1.750) rectangle (12.270,-1.410); \node[font=\ttfamily\scriptsize] at (12.100,-1.580) {1};
+\draw[fill=orange!45] (12.270,-1.750) rectangle (12.610,-1.410); \node[font=\ttfamily\scriptsize] at (12.440,-1.580) {c};
+\draw[fill=orange!45] (12.610,-1.750) rectangle (12.950,-1.410); \node[font=\ttfamily\scriptsize] at (12.780,-1.580) {1};
+\draw[fill=orange!45] (12.950,-1.750) rectangle (13.290,-1.410); \node[font=\ttfamily\scriptsize] at (13.120,-1.580) {c};
+\draw[ar] (6.2,-0.9) -- node[above] {$p_L$} (7.3,-0.9);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+SP~800-232 adds requirements and options:
+
+\begin{itemize}
+    \item \textbf{Unique nonces.} A nonce must not repeat under a key. If it does, with the same \gls{aad}, the state is the same up to the first plaintext block, so that block leaks the \gls{xor} of the two plaintexts, as in a stream cipher. The blocks after the first difference are unrelated, because the ciphertext is fed back into the state.
+    \item \textbf{Limits.} At most $2^{54}$ bytes per key, after which the key must be changed. Tags may be truncated, to no fewer than 64 bits in general and to 32 bits only after a careful risk analysis, and the number of failed decryptions under a key is limited to $2^{\lambda - 32}$ for a $\lambda$-bit tag.
+    \item \textbf{Nonce masking.} An option with a 256-bit key $K_1 \| K_2$ encrypts with $K_1$ and the nonce $N \oplus K_2$. It keeps 128-bit security when an attacker targets many keys at once, which plain Ascon-AEAD128 loses (it gives $128 - \log_2 u$ bits for $u$ keys). It does not raise the strength above 128 bits.
+\end{itemize}
+
+The same standard defines a hash function, Ascon-Hash256, and two \glspl{xof}, Ascon-XOF128 and Ascon-CXOF128, all with the same permutation. \gls{bc}~1.87 has all four, the \gls{aead} cipher as \texttt{ASCON-AEAD128}; the \gls{jdk} has none of them.
+
+Listing~\ref{lst:ch5-ascon} implements Ascon-AEAD128 encryption by hand from SP~800-232, and checks it and \gls{bc} against a known-answer test from the reference code of the Ascon designers. Then it shows what tampering and a repeated nonce do. SP~800-232 stores the state words in little-endian order: \texttt{load} and \texttt{store} start from the least significant byte, the padding byte \texttt{0x01} goes just after the data, and the domain-separation bit, the last bit of the state, is the top bit of $S_4$.
+
+\needspace{6\baselineskip}
+\captionof{listing}{Ascon-AEAD128 by hand, compared with Bouncy Castle and a known-answer test}
+\label{lst:ch5-ascon}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.nio.charset.StandardCharsets;
+import java.security.Security;
+import java.util.Arrays;
+import java.util.HexFormat;
+import javax.crypto.AEADBadTagException;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** Ascon-AEAD128 (SP 800-232) by hand, compared with Bouncy Castle and a KAT. */
+public class AsconAead {
+    static final long[] CONST = {0xf0, 0xe1, 0xd2, 0xc3, 0xb4, 0xa5, 0x96, 0x87,
+        0x78, 0x69, 0x5a, 0x4b};
+
+    /** Ascon-p[rounds]: constant, 5-bit S-box on 64 columns, linear layer. */
+    static void permute(long[] s, int rounds) {
+        for (int r = 12 - rounds; r < 12; r++) {
+            s[2] ^= CONST[r];
+            s[0] ^= s[4]; s[4] ^= s[3]; s[2] ^= s[1];
+            long t0 = ~s[0] & s[1], t1 = ~s[1] & s[2], t2 = ~s[2] & s[3],
+                t3 = ~s[3] & s[4], t4 = ~s[4] & s[0];
+            s[0] ^= t1; s[1] ^= t2; s[2] ^= t3; s[3] ^= t4; s[4] ^= t0;
+            s[1] ^= s[0]; s[0] ^= s[4]; s[3] ^= s[2]; s[2] = ~s[2];
+            s[0] ^= Long.rotateRight(s[0], 19) ^ Long.rotateRight(s[0], 28);
+            s[1] ^= Long.rotateRight(s[1], 61) ^ Long.rotateRight(s[1], 39);
+            s[2] ^= Long.rotateRight(s[2], 1) ^ Long.rotateRight(s[2], 6);
+            s[3] ^= Long.rotateRight(s[3], 10) ^ Long.rotateRight(s[3], 17);
+            s[4] ^= Long.rotateRight(s[4], 7) ^ Long.rotateRight(s[4], 41);
+        }
+    }
+
+    static long load(byte[] b, int off, int len) {        // little-endian, partial
+        long v = 0;
+        for (int i = 0; i < len; i++) v |= (b[off + i] & 0xffL) << (8 * i);
+        return v;
+    }
+
+    static void store(long v, byte[] b, int off, int len) {
+        for (int i = 0; i < len; i++) b[off + i] = (byte) (v >>> (8 * i));
+    }
+
+    /** Ascon-AEAD128 encryption: returns ciphertext || 16-byte tag. */
+    static byte[] encrypt(byte[] key, byte[] nonce, byte[] ad, byte[] pt) {
+        long k0 = load(key, 0, 8), k1 = load(key, 8, 8);
+        long[] s = {0x00001000808c0001L, k0, k1,                 // IV || K || N
+            load(nonce, 0, 8), load(nonce, 8, 8)};
+        permute(s, 12);
+        s[3] ^= k0;
+        s[4] ^= k1;
+        if (ad.length > 0) {                                 // absorb 16-byte blocks
+            for (int i = 0; i <= ad.length; i += 16) {
+                absorb(s, ad, i, Math.min(16, ad.length - i));
+                permute(s, 8);
+            }
+        }
+        s[4] ^= 0x8000000000000000L;                          // domain separation
+        byte[] out = new byte[pt.length + 16];
+        for (int i = 0; i <= pt.length; i += 16) {             // ciphertext = rate
+            int len = Math.min(16, pt.length - i);
+            absorb(s, pt, i, len);
+            store(s[0], out, i, Math.min(8, len));
+            if (len > 8) store(s[1], out, i + 8, len - 8);
+            if (len == 16) permute(s, 8);
+        }
+        s[2] ^= k0;                                           // finalization
+        s[3] ^= k1;
+        permute(s, 12);
+        store(s[3] ^ k0, out, pt.length, 8);
+        store(s[4] ^ k1, out, pt.length + 8, 8);
+        return out;
+    }
+
+    /** XORs a block of up to 16 bytes into S0, S1, then the padding bit 0x01. */
+    static void absorb(long[] s, byte[] in, int off, int len) {
+        s[0] ^= load(in, off, Math.min(8, len));
+        if (len > 8) s[1] ^= load(in, off + 8, len - 8);
+        if (len < 16) s[len / 8] ^= 0x01L << (8 * (len % 8));
+    }
+
+    static byte[] bc(int mode, byte[] key, byte[] nonce, byte[] ad, byte[] in)
+            throws Exception {
+        Cipher c = Cipher.getInstance("ASCON-AEAD128", "BC");
+        c.init(mode, new SecretKeySpec(key, "ASCON-AEAD128"),
+            new GCMParameterSpec(128, nonce));
+        c.updateAAD(ad);
+        return c.doFinal(in);
+    }
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        HexFormat hex = HexFormat.of().withUpperCase();
+        // Ascon reference KAT for Ascon-AEAD128, Count = 673
+        byte[] key = hex.parseHex("000102030405060708090A0B0C0D0E0F");
+        byte[] nonce = hex.parseHex("101112131415161718191A1B1C1D1E1F");
+        byte[] pt = hex.parseHex("202122232425262728292A2B2C2D2E2F30313233");
+        byte[] ad = hex.parseHex("303132333435363738393A3B");
+        String kat = "B83A1C62AD05C670D6E9220E0DD9BE46E43D8D6C"
+            + "20647AF25E726FA1CD4C1340434CC824";
+
+        byte[] mine = encrypt(key, nonce, ad, pt);
+        byte[] lib = bc(Cipher.ENCRYPT_MODE, key, nonce, ad, pt);
+        System.out.println("By hand = KAT: " + hex.formatHex(mine).equals(kat)
+            + ", BC = KAT: " + hex.formatHex(lib).equals(kat));
+        System.out.println("Ciphertext " + pt.length + " bytes + tag 16 bytes = "
+            + lib.length + " bytes");
+
+        byte[] forged = lib.clone();
+        forged[0] ^= 1;
+        try {
+            bc(Cipher.DECRYPT_MODE, key, nonce, ad, forged);
+        } catch (AEADBadTagException e) {
+            System.out.println("One bit flipped: " + e.getClass().getSimpleName());
+        }
+
+        // Nonce reuse: the first block leaks the XOR, later blocks diverge
+        byte[] p1 = "pay 100 EUR to Alice, ref 12345"
+            .getBytes(StandardCharsets.UTF_8);
+        byte[] p2 = "pay 900 EUR to Bobby, ref 12345"
+            .getBytes(StandardCharsets.UTF_8);
+        byte[] c1 = encrypt(key, nonce, ad, p1), c2 = encrypt(key, nonce, ad, p2);
+        for (int block = 0; block < 2; block++) {
+            int same = 0;
+            for (int i = 16 * block; i < 16 * block + 15; i++) {
+                if ((c1[i] ^ c2[i]) == (p1[i] ^ p2[i])) same++;
+            }
+            System.out.println("Same nonce, block " + block
+                + ": C1 xor C2 = P1 xor P2 in " + same + " of 15 bytes");
+        }
+        System.out.println("Same text, same nonce, same output: "
+            + Arrays.equals(c1, encrypt(key, nonce, ad, p1)));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of Listing~\ref{lst:ch5-ascon} (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch5-ascon-output}
+\begin{minted}[linenos=false]{text}
+By hand = KAT: true, BC = KAT: true
+Ciphertext 20 bytes + tag 16 bytes = 36 bytes
+One bit flipped: AEADBadTagException
+Same nonce, block 0: C1 xor C2 = P1 xor P2 in 15 of 15 bytes
+Same nonce, block 1: C1 xor C2 = P1 xor P2 in 0 of 15 bytes
+Same text, same nonce, same output: true
+\end{minted}
+\end{listing}
+
+The hand-written code and \gls{bc} both give the ciphertext and tag of test case 673, which has 20 bytes of plaintext and 12 of \gls{aad}, so both last blocks are padded (Listing~\ref{lst:ch5-ascon-output}). In a separate run, the same \texttt{encrypt} method also matched all 1089 test cases of that file, every combination of 0 to 32 bytes of plaintext and of \gls{aad}. The \gls{nist} \gls{acvp} sample vectors for Ascon-AEAD128 give lengths in bits, most of them not whole bytes, so they cannot be fed to a byte-oriented \gls{api} such as \texttt{Cipher}. A flipped ciphertext bit makes decryption fail. With a repeated nonce, the first block shows the \gls{xor} of the plaintexts in every byte and the second in none.
+
+Ascon-AEAD128 has only a 128-bit key, so against a quantum computer it reaches category~1, like \gls{aes}-128 (Section~\ref{sec:ch5-pq}). That is enough for most data on small devices, but for data that must stay secret for decades, use \gls{aes}-256-\gls{gcm} or ChaCha20-Poly1305.
+
+\subsubsection{Two More Modes: AES-SIV and AEGIS}
+\label{sec:ch5-siv-aegis}
+
+Two more modes appear in protocols and libraries, although neither the \gls{jdk} nor \gls{bc}~1.87 offers them. \textbf{AES-\gls{siv}} (\gls{rfc}~5297) is the original synthetic-\gls{iv} mode. It computes a tag with S2V, a chain of \gls{cmac} computations over the \gls{aad} and the plaintext, and uses that tag as the \gls{iv} for \gls{ctr} encryption with a second key. It needs no nonce at all: without one it is \emph{deterministic} authenticated encryption, in which equal messages give equal ciphertexts, which suits key wrapping (Section~\ref{sec:ch5-wrap}); with a nonce as one more input, it resists nonce misuse like \gls{gcm}-\gls{siv}, but it is slower, because \gls{cmac} handles one block at a time. \textbf{AEGIS} (AEGIS-128L and AEGIS-256) keeps a large state that is updated with the \gls{aes} round function for every block, which makes it faster than \gls{gcm} on processors with \gls{aes} instructions. AEGIS-256 has a 256-bit key and nonce, so random nonces are safe with it. AEGIS was published in September 2026 as \gls{rfc}~10032, an Informational \gls{rfc} from the Crypto Forum Research Group of the Internet Research Task Force, not a \gls{nist} standard.
+
 \subsubsection{Comparing the Modes}
 
 Table~\ref{tab:ch5-modes} sums up the modes.
@@ -1764,6 +2440,7 @@ XChaCha20-Poly1305 & 2 & yes & as above, but random nonces are safe & BC & Many 
 EAX & 2 & yes & key stream leak, forgery & BC & Simple, patent-free alternative \\ \hline
 \gls{ocb} & 1 & yes & key stream leak, forgery & BC & Highest speed with a block cipher \\ \hline
 \gls{gcm}-\gls{siv} & 2 & no & only equal messages show & BC & Where nonces may repeat \\ \hline
+Ascon-AEAD128 & 1 & yes & first block leaks, later ones unrelated & BC & Small devices without \gls{aes} hardware \\ \hline
 \end{tabular}
 \end{table}
 
@@ -2514,7 +3191,637 @@ wrong private key: AEADBadTagException
 \end{minted}
 \end{listing}
 
-\gls{hpke} (\gls{rfc}~9180) has the same structure, with a standard key schedule; its post-quantum and hybrid \glspl{kem} are still an Internet-Draft (draft-ietf-hpke-pq). \gls{nist} SP 800-227 sets the rules for using a \gls{kem}, including hybrids with \gls{ecdh}. The internals of \gls{mlkem} are covered in the chapter on key transport and key agreement.
+\gls{hpke} (\gls{rfc}~9180) has the same structure, with a standard key schedule; its post-quantum and hybrid \glspl{kem} are still an Internet-Draft (draft-ietf-hpke-pq). \gls{nist} SP 800-227 sets the rules for using a \gls{kem}, including hybrids with \gls{ecdh}. Section~\ref{sec:ch5-pq-mlkem} shows how \gls{mlkem} works inside.
+
+\subsubsection{How ML-KEM Works}
+\label{sec:ch5-pq-mlkem}
+
+\gls{mlkem}, standardised in FIPS 203 in August 2024, is the CRYSTALS-Kyber design that \gls{nist} selected in 2022. It is built in two layers. Inside is K-PKE, a public-key encryption scheme for 32-byte messages whose security rests on the \gls{mlwe} problem. K-PKE on its own is safe only against an attacker who watches: one who can send modified ciphertexts and observe the result can recover the private key. The outer layer, a variant of the Fujisaki--Okamoto transform, turns K-PKE into a \gls{kem} that resists such chosen-ciphertext attacks. \gls{mldsa} (Section~\ref{sec:ch7-pq-mldsa}) is built on the same kind of mathematics.
+
+\paragraph{The ring.} \gls{mlkem} computes with polynomials of degree less than 256 whose coefficients are integers modulo the prime $q = 3329$. They are added and multiplied as usual, and then reduced with the rule $X^{256} = -1$; this ring is written $R_q = \mathbb{Z}_q[X]/(X^{256} + 1)$. A polynomial is \emph{small} when all its coefficients are close to zero, for example between $-2$ and $2$, a negative value $-v$ being stored as $q - v$. The keys are vectors of $k$ polynomials and the public matrix $A$ has $k \times k$ of them; $k$ is 2, 3 or 4 and sets the security level (Table~\ref{tab:ch5-mlkem}). The notation $\lceil x \rfloor$ means $x$ rounded to the nearest integer.
+
+\paragraph{The idea with single numbers.} The whole scheme fits in a few lines if each polynomial is replaced by a single number modulo 3329. Take $k = 2$. Key generation chooses a random public matrix $A$, a small secret $s$ and a small noise $e$, and publishes $t = A s + e$:
+\begin{gather*}
+  A = \begin{pmatrix} 1234 & 567 \\ 2890 & 42 \end{pmatrix}, \quad
+  s = \begin{pmatrix} 1 \\ -2 \end{pmatrix}, \quad
+  e = \begin{pmatrix} 2 \\ -1 \end{pmatrix}, \\
+  t = A s + e = \begin{pmatrix} 1234 - 1134 + 2 \\ 2890 - 84 - 1 \end{pmatrix} = \begin{pmatrix} 102 \\ 2805 \end{pmatrix}.
+\end{gather*}
+Without $e$, $s$ would follow from $A$ and $t$ by Gaussian elimination; the noise is what makes it hard. To encrypt the bit~1, the sender encodes it as $\mu = \lceil q/2 \rfloor = 1665$, the point of the circle farthest from 0, chooses its own small $y = (-1, 2)$, $e_1 = (1, 0)$ and $e_2 = -2$, and computes
+\begin{gather*}
+  u = A^{T} y + e_1 = \begin{pmatrix} -1234 + 5780 + 1 \\ -567 + 84 + 0 \end{pmatrix} = \begin{pmatrix} 1218 \\ 2846 \end{pmatrix}, \\
+  v = t^{T} y + e_2 + \mu = -102 + 5610 - 2 + 1665 = 513,
+\end{gather*}
+all modulo 3329. The recipient, who knows $s$, computes
+\[
+  w = v - s^{T} u = 513 - (1218 - 2 \cdot 2846) = 1658 \pmod{3329},
+\]
+which is close to 1665, so the bit is 1. Had the bit been 0, $v$ would be 2177 and $w = 3322$, which is $-7$ and close to 0. The reason it works is a cancellation. Since $(A s)^{T} y = s^{T} A^{T} y$,
+\[
+  w = v - s^{T} u = (A s + e)^{T} y + e_2 + \mu - s^{T} (A^{T} y + e_1) = \mu + \underbrace{e^{T} y + e_2 - s^{T} e_1}_{\text{small noise}} ,
+\]
+here $\mu + (-4 - 2 - 1) = \mu - 7$. The products with $A$ cancel, and only products of small numbers remain. An eavesdropper sees $u$ and $v$, but without $s$ cannot remove $t^{T} y$ from $v$. With two numbers this protects nothing, since the 25 possible small $s$ are quickly tried; \gls{mlkem}-768 has $3 \times 256 = 768$ secret coefficients, and recovering them is an \gls{mlwe} problem. Figure~\ref{fig:ch5-mlkem-pke} shows the same computation with the real shapes, and Figure~\ref{fig:ch5-mlkem-decode} shows the rounding: each of the 256 coefficients of $w$ carries one bit of a 32-byte message, and decoding is correct as long as the noise in it stays below $q/4 \approx 832$.
+
+\begin{figure}[htbp]
+\caption{K-PKE, the encryption scheme inside ML-KEM, drawn for ML-KEM-768 ($k = 3$): every box is one polynomial of 256 coefficients modulo 3329; key generation hides $s$ behind the noise $e$ (top), and encryption hides the message $\mu$ the same way, with $y$, $e_1$ and $e_2$ fresh each time (bottom)}
+\label{fig:ch5-mlkem-pke}
+\centering
+\begin{tikzpicture}[every node/.append style={font=\scriptsize}]
+% ---------------- Panel 1: Key generation ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,1.25) rectangle (14.0,-1.95);
+\node[font=\small\bfseries] at (6.85,0.95) {Key generation};
+\draw[fill=orange!30] (0.30,0.63) rectangle (0.72,0.21);
+\draw[fill=orange!30] (0.30,0.21) rectangle (0.72,-0.21);
+\draw[fill=orange!30] (0.30,-0.21) rectangle (0.72,-0.63);
+\node at (1.00,0.00) {\small $=$};
+\draw[fill=blue!12] (1.30,0.63) rectangle (1.72,0.21);
+\draw[fill=blue!12] (1.72,0.63) rectangle (2.14,0.21);
+\draw[fill=blue!12] (2.14,0.63) rectangle (2.56,0.21);
+\draw[fill=blue!12] (1.30,0.21) rectangle (1.72,-0.21);
+\draw[fill=blue!12] (1.72,0.21) rectangle (2.14,-0.21);
+\draw[fill=blue!12] (2.14,0.21) rectangle (2.56,-0.21);
+\draw[fill=blue!12] (1.30,-0.21) rectangle (1.72,-0.63);
+\draw[fill=blue!12] (1.72,-0.21) rectangle (2.14,-0.63);
+\draw[fill=blue!12] (2.14,-0.21) rectangle (2.56,-0.63);
+\draw[fill=yellow!45] (2.75,0.63) rectangle (3.17,0.21);
+\draw[fill=yellow!45] (2.75,0.21) rectangle (3.17,-0.21);
+\draw[fill=yellow!45] (2.75,-0.21) rectangle (3.17,-0.63);
+\node at (3.45,0.00) {\small $+$};
+\draw[fill=red!15] (3.75,0.63) rectangle (4.17,0.21);
+\draw[fill=red!15] (3.75,0.21) rectangle (4.17,-0.21);
+\draw[fill=red!15] (3.75,-0.21) rectangle (4.17,-0.63);
+\node[anchor=north] at (0.51,-0.68) {$t$};
+\node[anchor=north] at (1.93,-0.68) {$A$};
+\node[anchor=north] at (2.96,-0.68) {$s$};
+\node[anchor=north] at (3.96,-0.68) {$e$};
+\node[anchor=west,align=left] at (4.7,0.05) {$t = A\,s + e$; the coefficients of $s$ and $e$\\lie between $-2$ and $2$ ($\eta_1 = 2$)\\[3pt]
+public key $ek$: $t$ and the 32-byte seed $\rho$\\private key $dk_{\mathrm{PKE}}$: $s$};
+\draw[fill=orange!30] (10.30,0.55) rectangle (10.60,0.25); \node[anchor=west] at (10.65,0.40) {public, computed};
+\draw[fill=blue!12] (10.30,0.13) rectangle (10.60,-0.17); \node[anchor=west] at (10.65,-0.02) {public, from a seed};
+\draw[fill=yellow!45] (10.30,-0.29) rectangle (10.60,-0.59); \node[anchor=west] at (10.65,-0.44) {secret, small};
+\draw[fill=red!15] (10.30,-0.71) rectangle (10.60,-1.01); \node[anchor=west] at (10.65,-0.86) {noise, small};
+\draw[fill=green!25] (10.30,-1.13) rectangle (10.60,-1.43); \node[anchor=west] at (10.65,-1.28) {message};
+% ---------------- Panel 2: Encrypt and decrypt ----------------
+\begin{scope}[yshift=-3.75cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.25) rectangle (14.0,-2.9);
+\node[font=\small\bfseries] at (6.85,0.95) {Encrypt and decrypt};
+\draw[fill=orange!30] (0.30,0.63) rectangle (0.72,0.21);
+\draw[fill=orange!30] (0.30,0.21) rectangle (0.72,-0.21);
+\draw[fill=orange!30] (0.30,-0.21) rectangle (0.72,-0.63);
+\node at (1.00,0.00) {\small $=$};
+\draw[fill=blue!12] (1.30,0.63) rectangle (1.72,0.21);
+\draw[fill=blue!12] (1.72,0.63) rectangle (2.14,0.21);
+\draw[fill=blue!12] (2.14,0.63) rectangle (2.56,0.21);
+\draw[fill=blue!12] (1.30,0.21) rectangle (1.72,-0.21);
+\draw[fill=blue!12] (1.72,0.21) rectangle (2.14,-0.21);
+\draw[fill=blue!12] (2.14,0.21) rectangle (2.56,-0.21);
+\draw[fill=blue!12] (1.30,-0.21) rectangle (1.72,-0.63);
+\draw[fill=blue!12] (1.72,-0.21) rectangle (2.14,-0.63);
+\draw[fill=blue!12] (2.14,-0.21) rectangle (2.56,-0.63);
+\draw[fill=yellow!45] (2.75,0.63) rectangle (3.17,0.21);
+\draw[fill=yellow!45] (2.75,0.21) rectangle (3.17,-0.21);
+\draw[fill=yellow!45] (2.75,-0.21) rectangle (3.17,-0.63);
+\node at (3.45,0.00) {\small $+$};
+\draw[fill=red!15] (3.75,0.63) rectangle (4.17,0.21);
+\draw[fill=red!15] (3.75,0.21) rectangle (4.17,-0.21);
+\draw[fill=red!15] (3.75,-0.21) rectangle (4.17,-0.63);
+\node[anchor=north,align=center] at (0.51,-0.68) {$u$};
+\node[anchor=north,align=center] at (1.93,-0.68) {$A^{T}$};
+\node[anchor=north,align=center] at (2.96,-0.68) {$y$};
+\node[anchor=north,align=center] at (3.96,-0.68) {$e_1$};
+\draw[fill=orange!30] (5.60,0.21) rectangle (6.02,-0.21);
+\node at (6.30,0.00) {\small $=$};
+\draw[fill=orange!30] (6.60,0.21) rectangle (7.02,-0.21);
+\draw[fill=orange!30] (7.02,0.21) rectangle (7.44,-0.21);
+\draw[fill=orange!30] (7.44,0.21) rectangle (7.86,-0.21);
+\draw[fill=yellow!45] (8.05,0.63) rectangle (8.47,0.21);
+\draw[fill=yellow!45] (8.05,0.21) rectangle (8.47,-0.21);
+\draw[fill=yellow!45] (8.05,-0.21) rectangle (8.47,-0.63);
+\node at (8.75,0.00) {\small $+$};
+\draw[fill=red!15] (9.05,0.21) rectangle (9.47,-0.21);
+\node at (9.75,0.00) {\small $+$};
+\draw[fill=green!25] (10.05,0.21) rectangle (10.47,-0.21);
+\node[anchor=north,align=center] at (5.81,-0.68) {$v$};
+\node[anchor=north,align=center] at (7.23,-0.68) {$t^{T}$};
+\node[anchor=north,align=center] at (8.26,-0.68) {$y$};
+\node[anchor=north,align=center] at (9.26,-0.68) {$e_2$};
+\node[anchor=north,align=center] at (10.26,-0.68) {$\mu$};
+\node[anchor=west,align=left] at (10.55,0.05) {sent: $u$ and $v$,\\compressed to $d_u = 10$\\and $d_v = 4$ bits:\\$32\,(3 \cdot 10 + 4)$\\$= 1{,}088$ bytes};
+\node[anchor=west,align=left,font=\small] at (0.1,-1.75) {decrypt: $w = v - s^{T} u = \mu + \underbrace{e^{T} y + e_2 - s^{T} e_1}_{\text{small}}$; round each coefficient to $0$ or $\lceil q/2 \rfloor$};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\paragraph{K-PKE key generation.} Everything comes from a random 32-byte seed $d$ (Algorithm~13 of FIPS 203):
+
+\begin{enumerate}
+    \item $(\rho, \sigma) = G(d \,\|\, k)$, with $G$ = SHA3-512. The byte $k$ separates the parameter sets, so that the same seed gives unrelated keys for \gls{mlkem}-512 and \gls{mlkem}-768.
+    \item Each entry of the matrix is $\hat A[i, j] = \mathrm{SampleNTT}(\rho \,\|\, j \,\|\, i)$: SHAKE128 produces a stream that is cut into 12-bit numbers, and those below $q$ are kept (rejection sampling). The hat marks the \gls{ntt} representation described below; the matrix is sampled directly in it. The public key carries the 32-byte $\rho$ instead of the matrix, which would take 3,456 bytes for $k = 3$.
+    \item The secret $s$ and the noise $e$ are drawn with $\mathrm{SamplePolyCBD}_{\eta_1}(\mathrm{PRF}_{\eta_1}(\sigma, N))$, where the \gls{prf} is SHAKE256 of $\sigma$ and a counter byte $N$. Each coefficient of this \emph{centred binomial distribution} is a sum of $\eta$ random bits minus a sum of $\eta$ others; for $\eta = 2$ it takes the values $-2, -1, 0, 1, 2$ with probabilities $\frac{1}{16}, \frac{4}{16}, \frac{6}{16}, \frac{4}{16}, \frac{1}{16}$.
+    \item $\hat t = \hat A \circ \hat s + \hat e$. The encryption key is $ek = \mathrm{ByteEncode}_{12}(\hat t) \,\|\, \rho$, $384k + 32$ bytes, and the decryption key is $dk_{\mathrm{PKE}} = \mathrm{ByteEncode}_{12}(\hat s)$, $384k$ bytes. $\mathrm{ByteEncode}_d$ packs 256 numbers of $d$ bits each into $32d$ bytes.
+\end{enumerate}
+
+\paragraph{K-PKE encryption.} The message $m$ has 32 bytes, and 32 bytes $r$ supply the randomness (Algorithm~14):
+
+\begin{enumerate}
+    \item Rebuild $\hat A$ from $\rho$, and draw $y$ with $\eta_1$, and $e_1$ and $e_2$ with $\eta_2$, from $\mathrm{PRF}(r, N)$.
+    \item Compute $u = \mathrm{NTT}^{-1}(\hat A^{T} \circ \hat y) + e_1$. Turn each bit of $m$ into 0 or 1665, $\mu = \mathrm{Decompress}_1(m)$, and compute $v = \mathrm{NTT}^{-1}(\hat t^{T} \circ \hat y) + e_2 + \mu$.
+    \item Compress and pack: $c = \mathrm{ByteEncode}_{d_u}(\mathrm{Compress}_{d_u}(u)) \,\|\, \mathrm{ByteEncode}_{d_v}(\mathrm{Compress}_{d_v}(v))$, of $32\,(d_u k + d_v)$ bytes.
+\end{enumerate}
+
+Compression keeps only the top $d$ bits of each coefficient:
+\[
+  \mathrm{Compress}_d(x) = \left\lceil \frac{2^d}{q}\, x \right\rfloor \bmod 2^d, \qquad
+  \mathrm{Decompress}_d(y) = \left\lceil \frac{q}{2^d}\, y \right\rfloor .
+\]
+Decompressing gives back a value within $\lceil q/2^{d+1} \rfloor$ of the original: at most 2 for $d_u = 10$ and 104 for $d_v = 4$ (Figure~\ref{fig:ch5-mlkem-decode}, right). This error is extra noise, and the parameters leave room for it. In exchange, the \gls{mlkem}-768 ciphertext takes 1,088 bytes instead of the 1,536 that $u$ and $v$ would need with 12 bits per coefficient.
+
+\paragraph{K-PKE decryption.} Unpack and decompress $u$ and $v$, compute $w = v - \mathrm{NTT}^{-1}(\hat s^{T} \circ \mathrm{NTT}(u))$, and round: $m = \mathrm{ByteEncode}_1(\mathrm{Compress}_1(w))$ (Algorithm~15). $\mathrm{Compress}_1$ is exactly the rounding of Figure~\ref{fig:ch5-mlkem-decode}: values within $q/4$ of 0 become 0, values within $q/4$ of $q/2$ become 1. The noise is the $e^{T} y + e_2 - s^{T} e_1$ of the example, plus the compression errors. Each coefficient of $e^{T} y$ is a sum of 768 products of small numbers, with random signs that largely cancel, so the total stays far below 832: the largest value that Listing~\ref{lst:ch5-pq-mlkem} measured in 1,000 encapsulations was 285. A larger noise is possible, but FIPS 203 gives its probability as $2^{-164.8}$ for \gls{mlkem}-768 (Table~\ref{tab:ch5-mlkem}).
+
+\begin{figure}[htbp]
+\caption{Rounding in ML-KEM, on the circle of the integers modulo $q = 3329$: a message bit is placed at $0$ or $1665$ and survives as long as the noise stays below $q/4 \approx 832$ (left); compression to $d$ bits keeps only the nearest of $2^d$ points, here for $d = 4$ (right)}
+\label{fig:ch5-mlkem-decode}
+\centering
+\begin{tikzpicture}[every node/.append style={font=\scriptsize},ar/.style={-{Latex[length=1.6mm]}}]
+% ---------------- Panel 1: Decoding one coefficient ----------------
+\draw[dashed,rounded corners=6pt] (-3.3,2.75) rectangle (3.3,-2.9);
+\node[font=\small\bfseries] at (0,2.45) {Decoding one coefficient};
+\draw[line width=5pt,green!45] (0:1.6) arc (0:180:1.6);
+\draw[line width=5pt,orange!50] (0:1.6) arc (0:-180:1.6);
+\draw (0,0) circle (1.6);
+\foreach \a/\t/\p in {90/{$0$}/above, -90/{$q/2$}/below, 0/{$q/4$}/right, 180/{$3q/4$}/left} {
+  \draw ($(\a:1.45)$) -- ($(\a:1.75)$);
+  \node[\p] at ($(\a:1.75)$) {\t};
+}
+\fill (90.76:1.6) circle (1.6pt);
+\fill (-89.24:1.6) circle (1.6pt);
+\node at (0,0.75) {bit $0$};
+\node at (0,0.4) {$w = 3322 \to 0$};
+\node at (0,-0.4) {$w = 1658 \to 1$};
+\node at (0,-0.75) {bit $1$};
+\node[align=center] at (0,-2.5) {green: rounds to $0$; orange: rounds to $1$};
+% ---------------- Panel 2: Compression ----------------
+\begin{scope}[xshift=7.2cm]
+\draw[dashed,rounded corners=6pt] (-3.6,2.75) rectangle (3.6,-2.9);
+\node[font=\small\bfseries] at (0,2.45) {Compressing to $d = 4$ bits};
+\def\L{6.4}
+\def\X{-3.2}
+\draw[thick] (\X,1.4) -- ({\X+\L},1.4);
+\foreach \j in {1,...,16} { \draw ({\X+\L*(\j-0.5)/16},1.27) -- ({\X+\L*(\j-0.5)/16},1.53); }
+\fill[orange!50] ({\X+\L*4.5/16},1.29) rectangle ({\X+\L*5.5/16},1.51);
+\draw ({\X+\L*4.5/16},1.27) -- ({\X+\L*4.5/16},1.53) ({\X+\L*5.5/16},1.27) -- ({\X+\L*5.5/16},1.53);
+\node[anchor=south] at (\X,1.5) {$0$};
+\node[anchor=south] at ({\X+\L},1.5) {$q$};
+\node[anchor=south] at ({\X+\L*5/16},1.55) {$x = 937 \ldots 1144$};
+\node[draw,rounded corners=2pt,fill=blue!15] (cp) at ({\X+\L*5/16},0.45) {$\mathrm{Compress}_4(x) = 5$};
+\node[draw,rounded corners=2pt,fill=orange!20] (dc) at ({\X+\L*5/16},-0.55) {$\mathrm{Decompress}_4(5) = 1040$};
+\draw[ar] ({\X+\L*5/16},1.25) -- (cp);
+\draw[ar] (cp) -- node[right] {4 bits sent} (dc);
+\node[align=center] at (0,-1.55) {$\mathrm{Compress}_d(x) = \lceil (2^d/q)\, x \rfloor \bmod 2^d$\\[2pt]$\mathrm{Decompress}_d(y) = \lceil (q/2^d)\, y \rfloor$};
+\node[align=center] at (0,-2.45) {error at most $\lceil q/2^{d+1} \rfloor$: $104$ for $d = 4$, $2$ for $d = 10$};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\paragraph{The number-theoretic transform.} Multiplying two polynomials of $R_q$ directly takes $256^2 = 65{,}536$ multiplications. \gls{mlkem} uses an \gls{ntt}, the version of the fast Fourier transform for integers modulo $q$. Since $q - 1 = 3328 = 2^8 \cdot 13$, the number $\zeta = 17$ is a primitive 256th root of unity modulo $q$, with $17^{128} \equiv -1$, and the modulus splits into 128 factors of degree two:
+\[
+  X^{256} + 1 = \prod_{i=0}^{127} \left( X^2 - \zeta^{2\,\mathrm{BitRev}_7(i) + 1} \right) \pmod q ,
+\]
+where $\mathrm{BitRev}_7(i)$ reverses the 7 bits of $i$. By the Chinese remainder theorem, a polynomial is fully described by its 128 remainders modulo these factors, each of the form $a_0 + a_1 X$. The \gls{ntt} computes them in 7 layers of 128 butterflies, about 900 multiplications, and a product then becomes 128 small products modulo $X^2 - \gamma$:
+\[
+  (a_0 + a_1 X)(b_0 + b_1 X) = (a_0 b_0 + a_1 b_1 \gamma) + (a_0 b_1 + a_1 b_0) X .
+\]
+The factors are quadratic, not linear, because a full split would need a 512th root of unity, and 512 does not divide $q - 1$. To save transforms, $\hat A$ is sampled in \gls{ntt} form and the keys store $\hat t$ and $\hat s$ in that form too.
+
+\paragraph{From K-PKE to ML-KEM.} The \gls{kem} wraps K-PKE as in Figure~\ref{fig:ch5-mlkem} (Algorithms~16 to~18):
+
+\begin{itemize}
+    \item \textbf{Key generation} takes two 32-byte seeds $d$ and $z$, runs K-PKE key generation with $d$, and stores $dk = dk_{\mathrm{PKE}} \,\|\, ek \,\|\, H(ek) \,\|\, z$, of $768k + 96$ bytes, with $H$ = SHA3-256. The 64-byte seed $d \,\|\, z$ is enough to rebuild everything, which is why the \gls{jdk} stores only the seed in PKCS~\#8 (Section~\ref{sec:asn1-pq}).
+    \item \textbf{Encapsulation} chooses a random 32-byte $m$, computes $(K, r) = G(m \,\|\, H(ek))$, and encrypts $m$ with the randomness $r$: $c = \text{K-PKE.Encrypt}(ek, m, r)$. The shared secret is $K$.
+    \item \textbf{Decapsulation} decrypts $c$ to $m'$, computes $(K', r') = G(m' \,\|\, h)$ with the stored $h = H(ek)$, and \emph{encrypts again}: $c' = \text{K-PKE.Encrypt}(ek, m', r')$. If $c' = c$ the result is $K'$; otherwise it is $\bar K = J(z \,\|\, c)$, with $J$ = SHAKE256 cut to 32 bytes.
+\end{itemize}
+
+Each piece has a purpose:
+
+\begin{itemize}
+    \item \textbf{Randomness from the message.} Because $r$ comes from $m$, encryption is deterministic once $m$ is fixed, and the recipient can check that $c$ is exactly what an honest sender would have produced. This closes the attack on K-PKE alone: an attacker who shifts $u$ or $v$ a little and watches whether the shared secret changes learns, with each attempt, whether one noise value crossed a rounding boundary, and enough attempts reveal $s$. With the check, every modified ciphertext fails.
+    \item \textbf{Implicit rejection.} A failed check returns $J(z \,\|\, c)$, a secret that depends on the hidden $z$ and looks random, instead of an error. Both outcomes must also take the same time, so the comparison and the choice of key are constant-time. Timing matters in the rest of the code too: at the end of 2023 the KyberSlash reports showed that several libraries divided a secret value by $q$ in $\mathrm{Compress}$, with a division whose running time depends on its input, and demonstrated key recovery in some settings. Correct code multiplies by a precomputed constant instead of dividing.
+    \item \textbf{The hash of the public key in $G$.} It binds $K$ to the recipient's key, so a ciphertext made for one key gives unrelated secrets under another, and an attacker gains nothing by attacking many keys at once.
+    \item \textbf{Input checks.} Before encapsulating, FIPS 203 requires a \emph{modulus check} on $ek$: every 12-bit value must be below $q$, which $\mathrm{ByteEncode}_{12}(\mathrm{ByteDecode}_{12}(ek))$ tests. Before decapsulating, the lengths and the \emph{hash check}, that $H$ of the stored $ek$ equals $h$, guard against a damaged key. Both libraries do the modulus check: given a public key whose first value is 4095, the \gls{jdk} throws an \texttt{InvalidKeyException} (``Coefficients in public key not in specified range'') when the encapsulator is created, and Bouncy Castle refuses the key already in its \texttt{KeyFactory} (``Modulus check failed''). The listing below leaves the checks out.
+\end{itemize}
+
+\begin{figure}[htbp]
+\caption{ML-KEM: encapsulation encrypts a random $m$ with randomness $r$ derived from $m$ itself (top); decapsulation decrypts, encrypts again and compares, and returns a pseudorandom key when the ciphertext was not made honestly (bottom)}
+\label{fig:ch5-mlkem}
+\centering
+\begin{tikzpicture}[every node/.append style={font=\scriptsize},dbox/.append style={font=\footnotesize},ar/.style={-{Latex[length=1.6mm]}}]
+% ---------------- Panel 1: Encapsulate ----------------
+\draw[dashed,rounded corners=6pt] (-1.2,1.95) rectangle (12.9,-1.6);
+\node[font=\small\bfseries,anchor=west] at (-1.0,1.65) {Encapsulate (sender)};
+\node[dkey,minimum width=1.3cm] (ek) at (-0.25,0.55) {$ek$};
+\node[ddata,minimum width=1.3cm] (m) at (-0.25,-0.75) {random $m$\\32 bytes};
+\node[dfn] (h) at (2.2,0.55) {$h = H(ek)$};
+\node[dfn] (g) at (5.0,-0.1) {$(K, r) =$\\$G(m \,\|\, h)$};
+\node[dfn] (enc) at (8.1,-0.1) {K-PKE.Encrypt\\$(ek, m, r)$};
+\node[dout] (c) at (11.4,-0.1) {ciphertext $c$\\1,088 bytes};
+\node[dout,minimum width=1.3cm] (k) at (8.1,1.25) {secret $K$};
+\draw[ar] (ek) -- (h);
+\draw[ar] (h) -- (g.north west);
+\draw[ar] (m) -- (g.south west);
+\draw[ar] (g) -- node[above] {$r$} (enc);
+\draw[ar] (enc) -- (c);
+\draw[ar] (g.north east) -- (k.west);
+\node[align=center] at (5.0,-1.2) {$G$ = SHA3-512, $H$ = SHA3-256};
+% ---------------- Panel 2: Decapsulate ----------------
+\begin{scope}[yshift=-4.0cm]
+\draw[dashed,rounded corners=6pt] (-1.2,1.95) rectangle (12.9,-1.75);
+\node[font=\small\bfseries,anchor=west] at (-1.0,1.65) {Decapsulate (recipient)};
+\node[dout,minimum width=1.1cm] (c2) at (-0.4,0) {$c$};
+\node[dfn] (dec) at (1.85,0) {K-PKE.Decrypt\\$(dk_{\mathrm{PKE}}, c)$};
+\node[dfn] (g2) at (4.85,0) {$(K', r') =$\\$G(m' \,\|\, h)$};
+\node[dfn] (enc2) at (7.75,0) {K-PKE.Encrypt\\$(ek, m', r')$};
+\node[dfn,minimum width=1.2cm] (cmp) at (10.0,0) {$c' = c$\,?};
+\node[dout,minimum width=1.3cm] (ok) at (11.85,0.85) {$K'$};
+\node[dout,minimum width=1.3cm] (no) at (11.85,-0.85) {$J(z \,\|\, c)$};
+\draw[ar] (c2) -- (dec);
+\draw[ar] (dec) -- node[above] {$m'$} (g2);
+\draw[ar] (g2) -- node[above] {$r'$} (enc2);
+\draw[ar] (enc2) -- node[above] {$c'$} (cmp);
+\draw[ar] (cmp.north east) -- node[above left] {yes} (ok.west);
+\draw[ar] (cmp.south east) -- node[below left] {no} (no.west);
+\draw[ar] (c2.south) -- (-0.4,-1.15) -- (10.0,-1.15) -- (cmp.south);
+\node[align=center] at (4.85,1.15) {$h$, $z$, $ek$ and $dk_{\mathrm{PKE}}$ are all stored in $dk$};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\begin{table}[H]
+\caption{ML-KEM parameter sets (FIPS 203, Tables 1 to 3); sizes in bytes, and a 32-byte shared secret in all three}
+\label{tab:ch5-mlkem}
+\centering
+\begin{tabular}{lcccrrrcc}
+\hline
+\textbf{Set} & $\boldsymbol{k}$ & $\boldsymbol{\eta_1, \eta_2}$ & $\boldsymbol{d_u, d_v}$ & \textbf{ek} & \textbf{dk} & \textbf{c} & \textbf{Failure} & \textbf{Category} \\ \hline\hline
+ML-KEM-512 & 2 & 3, 2 & 10, 4 & 800 & 1,632 & 768 & $2^{-138.8}$ & 1 \\ \hline
+ML-KEM-768 & 3 & 2, 2 & 10, 4 & 1,184 & 2,400 & 1,088 & $2^{-164.8}$ & 3 \\ \hline
+ML-KEM-1024 & 4 & 2, 2 & 11, 5 & 1,568 & 3,168 & 1,568 & $2^{-174.8}$ & 5 \\ \hline
+\end{tabular}
+\end{table}
+
+\paragraph{ML-KEM by hand.} Listing~\ref{lst:ch5-pq-mlkem} implements \gls{mlkem}-768 from FIPS 203, with SHA3-256 and SHA3-512 from the \gls{jdk} and SHAKE from Bouncy Castle, because the \gls{jdk} offers SHAKE only with fixed output lengths. It checks the result in four ways:
+
+\begin{itemize}
+    \item key generation from the seeds of \gls{nist}'s \gls{acvp} test case 26, the first for \gls{mlkem}-768, against the SHA-256 of the expected keys;
+    \item key generation from the seed of a \gls{jdk} private key, the last 64 bytes of its PKCS~\#8 encoding, against the \gls{jdk} public key;
+    \item encapsulation by the \gls{jdk} and decapsulation by hand, and the reverse;
+    \item a changed ciphertext, which must give the same implicit-rejection secret $J(z \,\|\, c)$ by hand and in the \gls{jdk}.
+\end{itemize}
+
+Finally it measures the noise of 1,000 encapsulations. Separately, the same code passed all 60 \gls{mlkem}-768 vectors of the \gls{acvp} server: 25 key generations, 25 encapsulations and 10 decapsulations, five of them with modified ciphertexts.
+
+\needspace{6\baselineskip}
+\captionof{listing}{ML-KEM-768 by hand, checked against ACVP and the JDK}
+\label{lst:ch5-pq-mlkem}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.HexFormat;
+import javax.crypto.KEM;
+import org.bouncycastle.crypto.digests.SHAKEDigest;
+
+/** ML-KEM-768 (FIPS 203) by hand, checked against ACVP and the JDK. */
+public class MlKemByHand {
+    static final int N = 256, Q = 3329, K = 3, ETA1 = 2, ETA2 = 2, DU = 10, DV = 4;
+    static final int[] ZETA = new int[128], GAMMA = new int[128];
+
+    static {                              // zeta = 17, a 256th root of unity mod q
+        for (int i = 0; i < 128; i++) {
+            int br = Integer.reverse(i) >>> 25;          // BitRev7(i)
+            ZETA[i] = pow(17, br);
+            GAMMA[i] = pow(17, 2 * br + 1);
+        }
+    }
+
+    // ---------------- ML-KEM: Algorithms 16 to 18 ----------------
+
+    /** Returns {ek, dk} from the 64-byte seed d || z. */
+    static byte[][] keyGen(byte[] d, byte[] z) throws Exception {
+        byte[] g = sha3("SHA3-512", d, new byte[] {K});          // (rho, sigma)
+        byte[] rho = Arrays.copyOf(g, 32), sigma = Arrays.copyOfRange(g, 32, 64);
+        int[][][] a = matrix(rho);
+        int[][] s = new int[K][], e = new int[K][];
+        for (int i = 0; i < K; i++) s[i] = ntt(cbd(prf(sigma, i, ETA1), ETA1));
+        for (int i = 0; i < K; i++) e[i] = ntt(cbd(prf(sigma, K + i, ETA1), ETA1));
+        byte[] ek = new byte[0], dkPke = new byte[0];
+        for (int i = 0; i < K; i++) {                           // t = A s + e
+            int[] t = e[i];
+            for (int j = 0; j < K; j++) t = add(t, mul(a[i][j], s[j]));
+            ek = cat(ek, encode(t, 12));
+            dkPke = cat(dkPke, encode(s[i], 12));
+        }
+        ek = cat(ek, rho);
+        return new byte[][] {ek, cat(dkPke, ek, sha3("SHA3-256", ek), z)};
+    }
+
+    /** Returns {K, c}: the shared secret and the ciphertext for the message m. */
+    static byte[][] encaps(byte[] ek, byte[] m) throws Exception {
+        byte[] g = sha3("SHA3-512", m, sha3("SHA3-256", ek));   // (K, r)
+        return new byte[][] {Arrays.copyOf(g, 32),
+                encrypt(ek, m, Arrays.copyOfRange(g, 32, 64))};
+    }
+
+    static byte[] decaps(byte[] dk, byte[] c) throws Exception {
+        byte[] ek = Arrays.copyOfRange(dk, 384 * K, 768 * K + 32);
+        byte[] h = Arrays.copyOfRange(dk, 768 * K + 32, 768 * K + 64);
+        byte[] z = Arrays.copyOfRange(dk, 768 * K + 64, 768 * K + 96);
+        byte[] m = encode(compress(noisy(dk, c), 1), 1);        // K-PKE.Decrypt
+        byte[] g = sha3("SHA3-512", m, h);                      // (K', r')
+        byte[] again = encrypt(ek, m, Arrays.copyOfRange(g, 32, 64));
+        return MessageDigest.isEqual(c, again)                  // implicit rejection:
+                ? Arrays.copyOf(g, 32) : shake(256, 32, z, c);  // J(z || c)
+    }
+
+    // ---------------- K-PKE: Algorithms 14 and 15 ----------------
+
+    static byte[] encrypt(byte[] ek, byte[] m, byte[] r) throws Exception {
+        int[][][] a = matrix(Arrays.copyOfRange(ek, 384 * K, 384 * K + 32));
+        int[][] y = new int[K][];
+        for (int i = 0; i < K; i++) y[i] = ntt(cbd(prf(r, i, ETA1), ETA1));
+        byte[] c = new byte[0];
+        for (int i = 0; i < K; i++) {                           // u = A^T y + e1
+            int[] u = new int[N];
+            for (int j = 0; j < K; j++) u = add(u, mul(a[j][i], y[j]));
+            u = add(invNtt(u), cbd(prf(r, K + i, ETA2), ETA2));
+            c = cat(c, encode(compress(u, DU), DU));
+        }
+        int[] v = new int[N];                                   // v = t^T y + e2 + mu
+        for (int i = 0; i < K; i++)
+            v = add(v, mul(decode(Arrays.copyOfRange(ek, 384 * i, 384 * i + 384), 12),
+                    y[i]));
+        int[] mu = decompress(decode(m, 1), 1);                 // bit 1 -> 1665
+        v = add(add(invNtt(v), cbd(prf(r, 2 * K, ETA2), ETA2)), mu);
+        return cat(c, encode(compress(v, DV), DV));
+    }
+
+    /** w = v - s^T u, which is mu plus a small noise; rounding it gives m. */
+    static int[] noisy(byte[] dk, byte[] c) {
+        int[] su = new int[N];
+        for (int i = 0; i < K; i++) {
+            byte[] ui = Arrays.copyOfRange(c, 320 * i, 320 * i + 320);
+            byte[] si = Arrays.copyOfRange(dk, 384 * i, 384 * i + 384);
+            su = add(su, mul(decode(si, 12), ntt(decompress(decode(ui, DU), DU))));
+        }
+        byte[] vb = Arrays.copyOfRange(c, 320 * K, c.length);
+        int[] v = decompress(decode(vb, DV), DV);
+        return sub(v, invNtt(su));
+    }
+
+    // ---------------- Sampling: Algorithms 7 and 8 ----------------
+
+    /** A[i][j] = SampleNTT(rho || j || i): 12-bit values below q from SHAKE128. */
+    static int[][][] matrix(byte[] rho) {
+        int[][][] a = new int[K][K][N];
+        for (int i = 0; i < K; i++)
+            for (int j = 0; j < K; j++) {
+                SHAKEDigest xof = new SHAKEDigest(128);
+                xof.update(cat(rho, new byte[] {(byte) j, (byte) i}), 0, 34);
+                byte[] b = new byte[3];
+                for (int n = 0; n < N; ) {
+                    xof.doOutput(b, 0, 3);
+                    int d1 = (b[0] & 0xff) | (b[1] & 0x0f) << 8;
+                    int d2 = (b[1] & 0xff) >> 4 | (b[2] & 0xff) << 4;
+                    if (d1 < Q) a[i][j][n++] = d1;
+                    if (d2 < Q && n < N) a[i][j][n++] = d2;
+                }
+            }
+        return a;
+    }
+
+    static byte[] prf(byte[] seed, int n, int eta) {
+        return shake(256, 64 * eta, seed, new byte[] {(byte) n});
+    }
+
+    /** Centred binomial: (sum of eta bits) - (sum of eta bits), in [-eta, eta]. */
+    static int[] cbd(byte[] b, int eta) {
+        int[] f = new int[N];
+        for (int i = 0; i < N; i++) {
+            int x = 0;
+            for (int j = 0; j < eta; j++)
+                x += bit(b, 2 * i * eta + j) - bit(b, 2 * i * eta + eta + j);
+            f[i] = (x + Q) % Q;
+        }
+        return f;
+    }
+
+    // ---------------- NTT: Algorithms 9 to 12 ----------------
+
+    static int[] ntt(int[] f) {
+        int[] a = f.clone();
+        int k = 1;
+        for (int len = 128; len >= 2; len /= 2)
+            for (int start = 0; start < N; start += 2 * len) {
+                int z = ZETA[k++];
+                for (int j = start; j < start + len; j++) {
+                    int t = z * a[j + len] % Q;
+                    a[j + len] = (a[j] - t + Q) % Q;
+                    a[j] = (a[j] + t) % Q;
+                }
+            }
+        return a;
+    }
+
+    static int[] invNtt(int[] f) {
+        int[] a = f.clone();
+        int k = 127;
+        for (int len = 2; len <= 128; len *= 2)
+            for (int start = 0; start < N; start += 2 * len) {
+                int z = ZETA[k--];
+                for (int j = start; j < start + len; j++) {
+                    int t = a[j];
+                    a[j] = (t + a[j + len]) % Q;
+                    a[j + len] = z * ((a[j + len] - t + Q) % Q) % Q;
+                }
+            }
+        for (int j = 0; j < N; j++) a[j] = a[j] * 3303 % Q;     // 3303 = 128^-1 mod q
+        return a;
+    }
+
+    /** Product in the NTT domain: 128 products modulo X^2 - zeta^(2 BitRev7(i)+1). */
+    static int[] mul(int[] a, int[] b) {
+        int[] c = new int[N];
+        for (int i = 0; i < 128; i++) {
+            int a0 = a[2 * i], a1 = a[2 * i + 1], b0 = b[2 * i], b1 = b[2 * i + 1];
+            c[2 * i] = (a0 * b0 + a1 * b1 % Q * GAMMA[i]) % Q;
+            c[2 * i + 1] = (a0 * b1 + a1 * b0) % Q;
+        }
+        return c;
+    }
+
+    // ---------------- Compression and encoding: Section 4.2.1 ----------------
+
+    static int[] compress(int[] x, int d) {      // round(2^d x / q) mod 2^d
+        int[] y = new int[N];
+        for (int i = 0; i < N; i++)
+            y[i] = (int) ((((long) x[i] << (d + 1)) + Q) / (2 * Q) & ((1 << d) - 1));
+        return y;
+    }
+
+    static int[] decompress(int[] y, int d) {    // round(q y / 2^d)
+        int[] x = new int[N];
+        for (int i = 0; i < N; i++) x[i] = (y[i] * Q + (1 << (d - 1))) >> d;
+        return x;
+    }
+
+    static byte[] encode(int[] f, int d) {       // d bits per value, low bit first
+        byte[] b = new byte[32 * d];
+        for (int i = 0; i < N * d; i++)
+            b[i / 8] |= (byte) ((f[i / d] >> (i % d) & 1) << (i % 8));
+        return b;
+    }
+
+    static int[] decode(byte[] b, int d) {
+        int[] f = new int[N];
+        for (int i = 0; i < N * d; i++) f[i / d] |= bit(b, i) << (i % d);
+        if (d == 12) for (int i = 0; i < N; i++) f[i] %= Q;
+        return f;
+    }
+
+    // ---------------- Helpers ----------------
+
+    static int bit(byte[] b, int i) {
+        return b[i / 8] >> (i % 8) & 1;
+    }
+
+    static int pow(int b, int e) {
+        int r = 1;
+        for (int i = 0; i < e; i++) r = r * b % Q;
+        return r;
+    }
+
+    static int[] add(int[] a, int[] b) {
+        int[] c = new int[N];
+        for (int i = 0; i < N; i++) c[i] = (a[i] + b[i]) % Q;
+        return c;
+    }
+
+    static int[] sub(int[] a, int[] b) {
+        int[] c = new int[N];
+        for (int i = 0; i < N; i++) c[i] = (a[i] - b[i] + Q) % Q;
+        return c;
+    }
+
+    static byte[] sha3(String alg, byte[]... parts) throws Exception {
+        MessageDigest md = MessageDigest.getInstance(alg);
+        for (byte[] p : parts) md.update(p);
+        return md.digest();
+    }
+
+    static byte[] shake(int bits, int len, byte[]... parts) {
+        SHAKEDigest xof = new SHAKEDigest(bits);
+        for (byte[] p : parts) xof.update(p, 0, p.length);
+        byte[] out = new byte[len];
+        xof.doFinal(out, 0, len);
+        return out;
+    }
+
+    static byte[] cat(byte[]... parts) {
+        byte[] out = new byte[0];
+        for (byte[] p : parts) {
+            int n = out.length;
+            out = Arrays.copyOf(out, n + p.length);
+            System.arraycopy(p, 0, out, n, p.length);
+        }
+        return out;
+    }
+
+    // ---------------- Checks ----------------
+
+    public static void main(String[] args) throws Exception {
+        HexFormat hex = HexFormat.of();
+        // ACVP ML-KEM keyGen, ML-KEM-768 test case 26: seeds and SHA-256 of ek
+        byte[][] kp = keyGen(hex.parseHex(D26), hex.parseHex(Z26));
+        System.out.println("ACVP tcId 26, ek and dk match: "
+                + (hex.formatHex(sha3("SHA-256", kp[0])).equals(EK26)
+                && hex.formatHex(sha3("SHA-256", kp[1])).equals(DK26)));
+
+        // The JDK: its private key holds the seed d || z (PKCS#8, seed form)
+        KeyPair jdk = KeyPairGenerator.getInstance("ML-KEM-768").generateKeyPair();
+        byte[] p8 = jdk.getPrivate().getEncoded();
+        byte[] spki = jdk.getPublic().getEncoded();
+        byte[][] mine = keyGen(Arrays.copyOfRange(p8, p8.length - 64, p8.length - 32),
+                Arrays.copyOfRange(p8, p8.length - 32, p8.length));
+        byte[] ek = mine[0], dk = mine[1];
+        byte[] jdkEk = Arrays.copyOfRange(spki, spki.length - ek.length, spki.length);
+        System.out.printf("ek %d, dk %d bytes; same ek as the JDK: %b%n", ek.length,
+                dk.length, Arrays.equals(ek, jdkEk));
+
+        KEM.Encapsulated fromJdk = KEM.getInstance("ML-KEM")
+                .newEncapsulator(jdk.getPublic()).encapsulate();
+        System.out.println("JDK encapsulates, decapsulated by hand: " + Arrays.equals(
+                fromJdk.key().getEncoded(), decaps(dk, fromJdk.encapsulation())));
+
+        byte[] m = new byte[32];
+        new SecureRandom().nextBytes(m);
+        byte[][] kc = encaps(ek, m);
+        KEM.Decapsulator jdkDec = KEM.getInstance("ML-KEM").newDecapsulator(
+                jdk.getPrivate());
+        System.out.printf("c %d bytes, encapsulated by hand, JDK gets K: %b%n",
+                kc[1].length, Arrays.equals(kc[0], jdkDec.decapsulate(kc[1])
+                        .getEncoded()));
+
+        byte[] bad = kc[1].clone();
+        bad[0] ^= 1;                            // implicit rejection: K = J(z || c)
+        byte[] z = Arrays.copyOfRange(dk, dk.length - 32, dk.length);
+        byte[] rejected = decaps(dk, bad);
+        System.out.println("changed c: by hand = JDK = J(z || c): "
+                + (Arrays.equals(rejected, jdkDec.decapsulate(bad).getEncoded())
+                && Arrays.equals(rejected, shake(256, 32, z, bad))));
+
+        // The noise in w = v - s^T u, over 1000 encapsulations
+        int worst = 0;
+        for (int t = 0; t < 1000; t++) {
+            new SecureRandom().nextBytes(m);
+            int[] w = noisy(dk, encaps(ek, m)[1]);
+            int[] mu = decompress(decode(m, 1), 1);
+            for (int i = 0; i < N; i++) {
+                int err = ((w[i] - mu[i]) % Q + Q + Q / 2) % Q - Q / 2;
+                worst = Math.max(worst, Math.abs(err));
+            }
+        }
+        System.out.println("largest noise in 1000 runs: " + worst
+                + " (decoding fails above 832)");
+    }
+
+    static final String D26 =
+            "662f991d44c84d2580dd89393968ec2ddd33b905195c3596ec5293cd714f78cb";
+    static final String Z26 =
+            "c843f5583d31b7593c28859da3a127764d124352b6a7cc5b87d74ffc22894e05";
+    static final String EK26 =                         // SHA-256 of the expected ek
+            "1d36fae0368a910719b0a7f18524d0c4d4bad9f531a6b83d1b61ad2c37e1b165";
+    static final String DK26 =                         // SHA-256 of the expected dk
+            "c9080ab64d442e821563837d4212f611ee0f7cdeca271e7f9623a4c7dd2c5a6a";
+}
+\end{minted}
+
+Listing~\ref{lst:ch5-pq-mlkem-output} shows the output with Java 25.0.5.1 and Bouncy Castle 1.87. Every check passes, and the largest noise is about a third of the limit; it changes from run to run, because the keys and messages are random.
+
+\begin{listing}[htbp]
+\caption{Output of the ML-KEM by-hand program}
+\label{lst:ch5-pq-mlkem-output}
+\begin{minted}[linenos=false]{text}
+ACVP tcId 26, ek and dk match: true
+ek 1184, dk 2400 bytes; same ek as the JDK: true
+JDK encapsulates, decapsulated by hand: true
+c 1088 bytes, encapsulated by hand, JDK gets K: true
+changed c: by hand = JDK = J(z || c): true
+largest noise in 1000 runs: 285 (decoding fails above 832)
+\end{minted}
+\end{listing}
 
 \subsection{Choosing a Tool}
 
@@ -2539,6 +3846,7 @@ Table~\ref{tab:ch5-choose} matches common needs to the tools of this chapter.
 \textbf{Need} & \textbf{Choice} \\ \hline\hline
 Encrypt messages or records, \gls{aes} hardware & \gls{aes}-\gls{gcm}, 12-byte nonce from a counter or \texttt{SecureRandom}, 128-bit tag \\ \hline
 Encrypt on devices without \gls{aes} hardware & ChaCha20-Poly1305 \\ \hline
+Encrypt on very small devices, such as sensors and smart cards & Ascon-AEAD128 (SP~800-232), 128-bit tag \\ \hline
 Very many messages with random nonces & XChaCha20-Poly1305, or \gls{gcm} with regular key changes \\ \hline
 Nonces might repeat & \gls{gcm}-\gls{siv} \\ \hline
 A protocol or device requires it & \gls{ccm} (Wi-Fi, Bluetooth, IoT), as specified \\ \hline
@@ -2562,8 +3870,10 @@ Existing code that already uses Java serialization, short-lived and Java only & 
     \item The \gls{jdk} refuses a repeated key and nonce on the same \texttt{Cipher} object, but cannot see repeats across objects. Unique nonces are the programmer's job.
     \item The \gls{jdk} releases \gls{gcm} plaintext only after the tag is checked; Bouncy Castle releases it earlier. Do not use output before decryption has finished.
     \item \gls{ccm}, EAX and \gls{ocb} are alternatives with other trade-offs. \gls{gcm}-\gls{siv} survives a repeated nonce, at the cost of two passes.
+    \item Ascon-AEAD128 (SP~800-232, 2025) is the \gls{nist} standard for small devices: a duplex over a 320-bit permutation, with no block cipher and no table lookups, a 128-bit key, nonce and tag. \gls{bc} has it; the \gls{jdk} does not. AES-\gls{siv} and AEGIS are in neither.
     \item Key wrapping (KW, KWP) is deterministic authenticated encryption for keys, with a fixed or length-carrying initial value as its integrity check. Use \texttt{WRAP\_MODE} and \texttt{UNWRAP\_MODE}.
     \item Authenticated encryption needs no change for a quantum computer beyond 256-bit keys; the risk is the key exchange. KEM-DEM encrypts to a public key with \gls{mlkem}, HKDF and \gls{aes}-\gls{gcm}. \gls{mlkem} never reports a decapsulation error, so the \gls{aead} tag is what detects tampering.
+    \item \gls{mlkem} is K-PKE, which hides a message as $v - s^{T} u = \mu + \text{small noise}$ over polynomials modulo 3329 (\gls{mlwe}), wrapped in a Fujisaki--Okamoto transform: the randomness comes from the message, decapsulation encrypts again and compares, and a mismatch gives the pseudorandom $J(z \,\|\, c)$ instead of an error.
     \item \texttt{SealedObject} stores an encrypted serialized object with its algorithm and parameters. Use an \gls{aead} cipher and an \texttt{ObjectInputFilter}. For new code prefer to encode the data yourself and encrypt it with \gls{gcm}, with the type and version as \gls{aad}.
 \end{itemize}
 
@@ -2577,6 +3887,9 @@ Existing code that already uses Java serialization, short-lived and Java only & 
     \item \href{https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha}{IETF draft: XChaCha, eXtended-nonce ChaCha and AEAD\_XChaCha20\_Poly1305}
     \item \href{https://www.rfc-editor.org/rfc/rfc8452}{RFC 8452: AES-GCM-SIV, Nonce Misuse-Resistant Authenticated Encryption}
     \item \href{https://www.rfc-editor.org/rfc/rfc7253}{RFC 7253: The OCB Authenticated-Encryption Algorithm}
+    \item \href{https://csrc.nist.gov/pubs/sp/800/232/final}{NIST SP 800-232: Ascon-Based Lightweight Cryptography Standards for Constrained Devices}, the \href{https://ascon.isec.tugraz.at/}{Ascon site} of the designers, and their \href{https://github.com/ascon/ascon-c}{reference code}, with the known-answer tests used in Listing~\ref{lst:ch5-ascon}
+    \item \href{https://www.rfc-editor.org/rfc/rfc5297}{RFC 5297: Synthetic Initialization Vector (SIV) Authenticated Encryption Using the Advanced Encryption Standard (AES)}
+    \item \href{https://www.rfc-editor.org/rfc/rfc10032}{RFC 10032: The AEGIS Authenticated Encryption Algorithms}
     \item \href{https://web.cs.ucdavis.edu/~rogaway/papers/eax.pdf}{Bellare, Rogaway and Wagner: The EAX Mode of Operation}
     \item \href{https://csrc.nist.gov/pubs/sp/800/38/f/final}{NIST SP 800-38F: Methods for Key Wrapping (KW, KWP)}
     \item \href{https://www.rfc-editor.org/rfc/rfc3394}{RFC 3394: AES Key Wrap Algorithm} and \href{https://www.rfc-editor.org/rfc/rfc5649}{RFC 5649: AES Key Wrap with Padding}
@@ -2585,6 +3898,8 @@ Existing code that already uses Java serialization, short-lived and Java only & 
     \item \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Cipher.html}{Java 25 API: \texttt{Cipher}}, \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/GCMParameterSpec.html}{\texttt{GCMParameterSpec}}, \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/SealedObject.html}{\texttt{SealedObject}} and \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/ObjectInputFilter.html}{\texttt{ObjectInputFilter}}
     \item \href{https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html}{Java Security Standard Algorithm Names}
     \item \gls{nist} \href{https://csrc.nist.gov/pubs/fips/203/final}{FIPS 203: Module-Lattice-Based Key-Encapsulation Mechanism Standard} and \href{https://csrc.nist.gov/pubs/sp/800/227/final}{SP 800-227: Recommendations for Key-Encapsulation Mechanisms}
+    \item The \href{https://pq-crystals.org/kyber/}{CRYSTALS-Kyber site}, with the \href{https://eprint.iacr.org/2017/634}{original paper} (Bos et al., \emph{CRYSTALS -- Kyber: a CCA-secure module-lattice-based KEM}), and the \gls{nist} \href{https://github.com/usnistgov/ACVP-Server}{ACVP-Server} test vectors used in Listing~\ref{lst:ch5-pq-mlkem}
+    \item \href{https://kyberslash.cr.yp.to/}{KyberSlash}: the timing attacks on the division in \gls{mlkem} implementations, and the list of affected libraries
     \item \href{https://www.rfc-editor.org/rfc/rfc9180.html}{RFC 9180: Hybrid Public Key Encryption} and the Internet-Draft \href{https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/}{Post-Quantum and Post-Quantum/Traditional Hybrid Algorithms for HPKE}
     \item \href{https://openjdk.org/jeps/452}{JEP 452: Key Encapsulation Mechanism API} and \href{https://openjdk.org/jeps/510}{JEP 510: Key Derivation Function API}
 \end{itemize}

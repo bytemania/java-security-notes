@@ -91,7 +91,7 @@ Post-quantum cryptography (PQC) is part of every chapter, not a separate topic. 
 - **Background once.** The general background (Shor and Grover, the NIST security categories, harvest now and decrypt later, the migration timelines) lives in the Overview chapter (`sec:ch1-pq`). Refer to it with `Section~\ref` instead of repeating it.
 - **Check the status every time.** This field changes fast. Check every status (draft or final), RFC number, OID, JDK release, size and date against NIST, the IETF or OpenJDK when writing, or by running code. Call a draft a draft.
 - **Topics for the coming chapters** (following the reference PDF):
-  - Key Transport, Key Agreement and Key Exchange: ML-KEM in full (the `KEM` class, how it works inside, KEM-DEM encryption, hybrid X25519MLKEM768 and how the two secrets are combined).
+  - Key Transport, Key Agreement and Key Exchange: ML-KEM in use (the `KEM` class, KEM-DEM encryption, hybrid X25519MLKEM768 and how the two secrets are combined). How ML-KEM works inside is already explained in `sec:ch5-pq-mlkem`; refer to it instead of repeating it. The signatures chapter (`sec:ch7-pkcs1`) promises that this chapter covers RSA PKCS#1 v1.5 encryption (block type 02), Bleichenbacher's 1998 padding oracle, ROBOT and OAEP; the v1.5 signature encoding, CRT signing and fault attacks are already there.
   - X.509 Certificates: ML-DSA and SLH-DSA certificates, composite certificates, their sizes.
   - Certificate Revocation and Paths: sizes of CRLs and OCSP responses, chains that mix classical and post-quantum keys.
   - Key and Certificate Storage: post-quantum keys in `KeyStore` and PKCS\#12, seed versus expanded private keys.

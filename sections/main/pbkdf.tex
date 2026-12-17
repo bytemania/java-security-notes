@@ -1399,11 +1399,342 @@ Any three shares give the key, and two do not. The last line shows why the check
 \begin{itemize}
     \item \textbf{Use a large enough prime.} The secret, as a number, must be smaller than $p$, and shares are as large as $p$. With $p = 2^{521} - 1$ a 256-bit key gives 521-bit shares, about twice the size. Working byte by byte in $\mathrm{GF}(2^8)$, as Bouncy Castle does, avoids this: every share has the same length as the secret.
     \item \textbf{Random coefficients.} The coefficients must come from a secure generator. If they can be predicted, the shares reveal more than they should.
-    \item \textbf{Shares have no integrity.} A wrong or damaged share gives a wrong secret with no error: the interpolation always produces a number. Keep a check value of the key, for example a SHA-256 hash of it or a ciphertext that only the right key decrypts, so that a recovery can be verified. \emph{Verifiable} secret sharing schemes, such as Feldman's, let the holders check their shares, at the price of extra values and public-key arithmetic.
+    \item \textbf{Shares have no integrity.} A wrong or damaged share gives a wrong secret with no error: the interpolation always produces a number. Keep a check value of the key, for example a SHA-256 hash of it or a ciphertext that only the right key decrypts, so that a recovery can be verified. \emph{Verifiable} secret sharing schemes, such as Feldman's (Section~\ref{sec:ch6-feldman}), let the holders check their shares, at the price of extra values and public-key arithmetic.
     \item \textbf{The dealer is trusted.} Someone computes the shares and sees the whole secret while doing it. Do the split on a trusted machine, wipe the secret afterwards, and hand out shares through different channels. The recovered key is again a single point of failure while it is in memory: combine it where it is used, and do not keep it.
     \item \textbf{Protect each share.} A share is as sensitive as a part of the key. A good way is to wrap each share with a key derived from the holder's own password with a \gls{pbkdf}, or to store it in a token, so that the two techniques of this chapter work together.
     \item \textbf{Do not write your own for production.} Listing~\ref{lst:ch6-shamir} is for learning. \texttt{BigInteger} does not run in constant time, and shares are copied around in memory. Use a reviewed library, such as the Bouncy Castle classes of Listing~\ref{lst:ch6-bcshamir}, or a protocol that keeps the key split even while it is used.
 \end{itemize}
+
+\subsubsection{Verifiable Secret Sharing: Feldman's Commitments}
+\label{sec:ch6-feldman}
+
+Shamir's scheme trusts everyone. A dishonest or faulty dealer can hand out shares that do not lie on one polynomial, so that different groups of holders recover different secrets, and nobody notices until the key is needed, perhaps years later. At recovery, a holder can hand in a wrong share, and the interpolation returns a wrong key without an error. A check value of the key (Section~\ref{sec:pbkdf-split}) shows that something is wrong, but not which share. \gls{vss} adds public data that lets every holder check a share on its own, when it is received and again when it is used. The first non-interactive scheme was published by Paul Feldman in 1987.
+
+\paragraph{The idea.} The dealer publishes the coefficients of the polynomial \emph{in the exponent}. Raising a fixed number $g$ to a power is easy, but going back from $g^{a}$ to $a$ is the discrete logarithm problem, the same problem that protects \gls{dh} (Section~\ref{sec:ch7-dh}). So $g^{a}$ commits to $a$ without showing it, and, because $g^{a} \cdot g^{b} = g^{a + b}$, sums and products of the hidden numbers can still be checked.
+
+\paragraph{The scheme.} Choose a group in which discrete logarithms are hard: a prime $p$, a prime $q$ that divides $p - 1$, and a number $g$ of order $q$, so that $g^q \equiv 1 \pmod p$. Then:
+
+\begin{enumerate}
+    \item \textbf{Share.} The dealer picks $f(x) = a_0 + a_1 x + \cdots + a_{t-1} x^{t-1}$ with the secret $S = a_0$, and computes the shares $s_i = f(i)$, exactly as in Shamir's scheme but \emph{modulo $q$}. Each share goes to its holder over a private channel.
+    \item \textbf{Commit.} The dealer publishes the commitments $C_j = g^{a_j} \bmod p$ for $j = 0, \ldots, t-1$. Every holder must see the same list, so it is sent over a broadcast channel or signed.
+    \item \textbf{Verify.} Holder $i$ checks
+    \[
+      g^{s_i} \equiv \prod_{j=0}^{t-1} C_j^{\,i^j} = C_0 \cdot C_1^{\,i} \cdot C_2^{\,i^2} \cdots \pmod p ,
+    \]
+    and complains in public if the check fails. The dealer must then publish that share, and everyone can check it.
+    \item \textbf{Recover.} Whoever combines the shares checks each one in the same way before the interpolation, so a wrong share is not only detected but also identified, and replaced with another.
+\end{enumerate}
+
+The check works because the exponents add up to the share:
+\[
+  \prod_{j=0}^{t-1} C_j^{\,i^j} = \prod_{j=0}^{t-1} g^{\,a_j i^j} = g^{\,\sum_j a_j i^j} = g^{\,f(i)} .
+\]
+Exponents of $g$ count modulo $q$, because $g^q = 1$. This is why the polynomial must be computed modulo $q$, the order of $g$, and not modulo $p$. Figure~\ref{fig:ch6-feldman} shows the two steps.
+
+\begin{figure}[htbp]
+\caption{Feldman's verifiable secret sharing: the dealer sends each share privately and publishes commitments to the coefficients (top); a holder checks the share against the commitments (bottom)}
+\label{fig:ch6-feldman}
+\centering
+\begin{tikzpicture}[every node/.append style={font=\scriptsize},dbox/.append style={font=\footnotesize},ar/.style={-{Latex[length=1.6mm]}}]
+% ---------------- Panel 1: Deal ----------------
+\draw[dashed,rounded corners=6pt] (-1.25,1.75) rectangle (13.0,-1.55);
+\node[font=\small\bfseries,anchor=west] at (-1.05,1.45) {Deal (dealer)};
+\node[dkey] (sec) at (0.2,0) {secret $S = a_0$\\random $a_1, a_2$};
+\node[dfn] (poly) at (4.1,0.6) {$f(x) = a_0 + a_1 x + a_2 x^2$\\modulo $q$};
+\node[dfn] (com) at (4.1,-0.75) {$C_j = g^{a_j} \bmod p$};
+\node[dout] (sh) at (10.1,0.6) {share $s_i = f(i)$ to holder $i$};
+\node[dgray] (pub) at (10.1,-0.75) {$C_0, C_1, C_2$ to everyone};
+\draw[ar] (sec) -- (poly);
+\draw[ar] (sec) -- (com);
+\draw[ar] (poly) -- node[above] {private channel} (sh);
+\draw[ar] (com) -- node[above] {broadcast} (pub);
+% ---------------- Panel 2: Verify ----------------
+\begin{scope}[yshift=-3.7cm]
+\draw[dashed,rounded corners=6pt] (-1.25,1.75) rectangle (13.0,-1.75);
+\node[font=\small\bfseries,anchor=west] at (-1.05,1.45) {Verify (holder $i$)};
+\node[dout] (si) at (0.2,0.6) {share $s_i$};
+\node[dgray] (ci) at (0.2,-0.75) {$C_0, C_1, C_2$};
+\node[dfn] (left) at (4.1,0.6) {$g^{s_i} \bmod p$};
+\node[dfn] (right) at (4.1,-0.75) {$C_0 \cdot C_1^{\,i} \cdot C_2^{\,i^2} \bmod p$};
+\node[dfn,minimum width=1.3cm] (eq) at (7.4,-0.075) {equal?};
+\node[ddata] (ok) at (10.6,0.6) {yes: keep the share};
+\node[dout] (bad) at (10.6,-0.75) {no: complain in public};
+\draw[ar] (si) -- (left);
+\draw[ar] (ci) -- (right);
+\draw[ar] (left) -- (eq);
+\draw[ar] (right) -- (eq);
+\draw[ar] (eq) -- (ok.west);
+\draw[ar] (eq) -- (bad.west);
+\node at (4.1,-1.35) {both equal $g^{f(i)}$ when the dealer is honest};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\paragraph{A worked example.} Take the polynomial of Table~\ref{tab:ch6-shares}, $f(x) = 11 + 3x + 7x^2$ modulo 17, so $q = 17$. The prime $p = 103 = 6 \cdot 17 + 1$ has a subgroup of order 17, and $g = 8$ lies in it: $8^{17} \equiv 1 \pmod{103}$. The dealer publishes
+\[
+  C_0 = 8^{11} \equiv 23, \qquad C_1 = 8^{3} = 512 \equiv 100, \qquad C_2 = 8^{7} \equiv 72 \pmod{103}.
+\]
+Holder 2 has the share $s_2 = 11$ and computes $8^{11} \equiv 23$ on one side, and on the other
+\[
+  C_0 \cdot C_1^{\,2} \cdot C_2^{\,4} = 23 \cdot 9 \cdot 23 = 4761 = 46 \cdot 103 + 23 \equiv 23 ,
+\]
+using $100^2 = 10000 \equiv 9$ and $72^4 \equiv 34^2 \equiv 23$. The two sides agree. Table~\ref{tab:ch6-feldman} lists every holder. For holder 5 the exponent $5^2 = 25$ may be reduced to 8, because $C_2$ has order 17. If the dealer gives holder 4 the value 15 instead of 16, the left side becomes $8^{15} \equiv 66$, while the commitments still give 13, and holder 4 complains.
+
+\begin{table}[H]
+\caption{Checking the shares of Table~\ref{tab:ch6-shares} with Feldman's commitments, $g = 8$ modulo 103}
+\label{tab:ch6-feldman}
+\centering
+\begin{tabular}{p{1.4cm}p{1.6cm}p{2.4cm}p{4.0cm}p{2.0cm}}
+\hline
+\textbf{Holder $i$} & \textbf{Share $s_i$} & \textbf{$g^{s_i} \bmod 103$} & \textbf{$C_0 \cdot C_1^{\,i} \cdot C_2^{\,i^2} \bmod 103$} & \textbf{Result} \\ \hline\hline
+1 & 4 & 79 & $23 \cdot 100 \cdot 72 \equiv 79$ & valid \\ \hline
+2 & 11 & 23 & $23 \cdot 9 \cdot 23 \equiv 23$ & valid \\ \hline
+3 & 15 & 66 & $23 \cdot 76 \cdot 81 \equiv 66$ & valid \\ \hline
+4 & 16 & 13 & $23 \cdot 81 \cdot 93 \equiv 13$ & valid \\ \hline
+5 & 14 & 34 & $23 \cdot 66 \cdot 14 \equiv 34$ & valid \\ \hline
+4, wrong share & 15 & 66 & $23 \cdot 81 \cdot 93 \equiv 13$ & rejected \\ \hline
+\end{tabular}
+\end{table}
+
+\paragraph{What the commitments guarantee.} Since $g$ has prime order $q$, each $C_j$ fixes exactly one $a_j$ modulo $q$, so the list of commitments fixes one polynomial. Every share that passes the check is a point of that polynomial, and any $t$ checked shares recover the same secret. This \emph{binding} holds even against a dealer with unlimited computing power.
+
+\paragraph{What the commitments reveal.} The \emph{hiding} is weaker. Fewer than $t$ shares still reveal nothing, but the commitments are public, and $C_0 = g^{S}$ is a fingerprint of the secret:
+
+\begin{itemize}
+    \item Anyone can test a guess $S'$ by comparing $g^{S'}$ with $C_0$. A secret with little entropy, such as a PIN or a password, is found by trying every value. Only share keys made of uniformly random bytes, with 128 bits or more.
+    \item The secret is protected by the discrete logarithm problem alone, and the commitments stay public forever. Whoever can compute discrete logarithms, for example with Shor's algorithm, recovers $S$ from $C_0$ without a single share (Section~\ref{sec:ch6-pq}).
+\end{itemize}
+
+\paragraph{Pedersen's scheme.} Torben Pedersen removed this weakness in 1991 with a second number $h$ in the same group, chosen so that nobody knows $\log_g h$, and a second random polynomial $f'$. The commitments become $C_j = g^{a_j} h^{b_j}$, holder $i$ receives $f(i)$ and $f'(i)$, and checks $g^{f(i)} h^{f'(i)} \equiv \prod_j C_j^{\,i^j}$. The random $b_0$ masks the secret completely, so the commitments reveal nothing even to an unlimited attacker. In exchange, the binding now rests on the discrete logarithm: a dealer who knew $\log_g h$ could open a commitment to two values. Table~\ref{tab:ch6-vss} compares the three schemes.
+
+\begin{table}[H]
+\caption{Shamir, Feldman and Pedersen sharing compared}
+\label{tab:ch6-vss}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.6cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{3.1cm}>{\raggedright\arraybackslash}p{2.8cm}>{\raggedright\arraybackslash}p{2.6cm}}
+\hline
+\textbf{Scheme} & \textbf{Public values} & \textbf{Secret hidden} & \textbf{Shares checkable} & \textbf{Quantum computer} \\ \hline\hline
+Shamir & None & Against any attacker & No & No effect \\ \hline
+Feldman & $C_j = g^{a_j}$ & While discrete logarithms are hard; guesses can be tested against $C_0$ & Yes, binding against any dealer & Reveals the secret from $C_0$ \\ \hline
+Pedersen & $C_j = g^{a_j} h^{b_j}$ & Against any attacker & Yes, binding while discrete logarithms are hard & Secret stays hidden; a dealer could cheat \\ \hline
+\end{tabular}
+\end{table}
+
+\paragraph{Where it is used.} Feldman's commitments do more than check shares. $C_0 = g^{S}$ is the public key that belongs to the shared private key $S$, and the public key of holder $i$, $g^{s_i} = \prod_j C_j^{\,i^j}$, can be computed by anyone from the commitments. This makes them the basis of threshold signatures, in which any $t$ holders sign together and nobody ever holds $S$. The threshold Schnorr signature FROST (\gls{rfc}~9591, Informational, June 2024) uses exactly this check, \texttt{vss\_verify}, for a trusted dealer, and requires every participant to abort if their copies of the commitments differ. In \emph{distributed key generation}, every participant acts as the dealer of its own Feldman sharing and the results are added, so that no dealer, and no single machine, ever sees the key.
+
+\paragraph{Feldman in Java.} The \gls{jdk} has no class for verifiable sharing, but \texttt{BigInteger} is enough. Listing~\ref{lst:ch6-feldman} runs the scheme in the 2048-bit group of \gls{rfc}~3526 that the \gls{jdk} uses for \gls{dh}, with $p = 2q + 1$, $q$ prime and $g = 2$. It shares a random 256-bit key 3-of-5, checks every share, lets holder 4 receive a wrong share, recovers the key from three checked shares, and finally shares a 4-digit PIN to show that $C_0$ betrays a secret with little entropy.
+
+\needspace{6\baselineskip}
+\captionof{listing}{Feldman's verifiable secret sharing in the JDK's 2048-bit DH group}
+\label{lst:ch6-feldman}
+\begin{minted}{java}
+package com.crypto.ch6;
+
+import java.math.BigInteger;
+import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
+import javax.crypto.interfaces.DHPublicKey;
+import javax.crypto.spec.DHParameterSpec;
+
+/** Feldman's verifiable secret sharing, 3-of-5, in the JDK's 2048-bit DH group. */
+public class FeldmanVss {
+    static final SecureRandom RANDOM = new SecureRandom();
+    static BigInteger p, q, g;
+
+    public static void main(String[] args) throws Exception {
+        // The group: p = 2q + 1 with q prime, and g = 2 of order q (RFC 3526)
+        KeyPairGenerator dh = KeyPairGenerator.getInstance("DH");
+        dh.initialize(2048);
+        DHParameterSpec group = ((DHPublicKey) dh.generateKeyPair().getPublic())
+                .getParams();
+        p = group.getP();
+        g = group.getG();
+        q = p.subtract(BigInteger.ONE).shiftRight(1);
+        System.out.printf("p %d bits, q prime: %b, g^q = 1: %b%n", p.bitLength(),
+                q.isProbablePrime(64), g.modPow(q, p).equals(BigInteger.ONE));
+
+        // Deal: a 256-bit key as f(0), shares f(1)..f(5) mod q, commitments g^(a_j)
+        int t = 3, n = 5;
+        BigInteger secret = new BigInteger(256, RANDOM);
+        BigInteger[] a = coefficients(secret, t);
+        BigInteger[] c = commit(a);
+        BigInteger[] share = new BigInteger[n + 1];
+        int valid = 0;
+        for (int i = 1; i <= n; i++) {
+            share[i] = f(a, i);
+            valid += verify(i, share[i], c) ? 1 : 0;
+        }
+        System.out.printf("shares %d bytes, commitments %d x %d bytes%n",
+                bytes(q), t, bytes(p));
+        System.out.println("shares that verify: " + valid + " of " + n);
+
+        // A cheating dealer, or a damaged share, is caught by the holder
+        BigInteger wrong = share[4].add(BigInteger.ONE).mod(q);
+        System.out.println("share 4 plus one verifies: " + verify(4, wrong, c));
+
+        // Recovery: check each share first, then interpolate at x = 0
+        int[] holders = {1, 2, 3};
+        BigInteger recovered = interpolate(holders, share);
+        System.out.println("recovered from 1, 2, 3: " + recovered.equals(secret)
+                + ", and g^S = C_0: " + g.modPow(recovered, p).equals(c[0]));
+
+        // C_0 = g^S lets anyone test a guess: a low-entropy secret falls at once
+        BigInteger pin = BigInteger.valueOf(RANDOM.nextInt(10_000));
+        BigInteger c0 = commit(coefficients(pin, t))[0];
+        int guesses = 0;
+        BigInteger y = BigInteger.ONE;                      // g^guess
+        while (!y.equals(c0)) {
+            y = y.multiply(g).mod(p);
+            guesses++;
+        }
+        System.out.printf("4-digit PIN from C_0 alone: %b, after %d guesses%n",
+                pin.equals(BigInteger.valueOf(guesses)), guesses + 1);
+    }
+
+    static BigInteger[] coefficients(BigInteger secret, int t) {
+        BigInteger[] a = new BigInteger[t];
+        a[0] = secret;
+        for (int j = 1; j < t; j++) {
+            a[j] = new BigInteger(q.bitLength() + 64, RANDOM).mod(q);
+        }
+        return a;
+    }
+
+    /** Feldman's commitments: C_j = g^(a_j) mod p, published to every holder. */
+    static BigInteger[] commit(BigInteger[] a) {
+        BigInteger[] c = new BigInteger[a.length];
+        for (int j = 0; j < a.length; j++) c[j] = g.modPow(a[j], p);
+        return c;
+    }
+
+    /** Holder i checks g^(s_i) = C_0 * C_1^i * C_2^(i^2) * ... mod p. */
+    static boolean verify(int i, BigInteger s, BigInteger[] c) {
+        BigInteger expected = BigInteger.ONE;
+        BigInteger power = BigInteger.ONE;                  // i^j mod q
+        for (BigInteger cj : c) {
+            expected = expected.multiply(cj.modPow(power, p)).mod(p);
+            power = power.multiply(BigInteger.valueOf(i)).mod(q);
+        }
+        return g.modPow(s, p).equals(expected);
+    }
+
+    static BigInteger f(BigInteger[] a, int x) {           // Horner's rule, mod q
+        BigInteger result = BigInteger.ZERO;
+        for (int j = a.length - 1; j >= 0; j--) {
+            result = result.multiply(BigInteger.valueOf(x)).add(a[j]).mod(q);
+        }
+        return result;
+    }
+
+    /** Lagrange interpolation at 0: S = sum of s_i prod x_j / (x_j - x_i), mod q. */
+    static BigInteger interpolate(int[] x, BigInteger[] share) {
+        BigInteger sum = BigInteger.ZERO;
+        for (int i : x) {
+            BigInteger num = BigInteger.ONE, den = BigInteger.ONE;
+            for (int j : x) {
+                if (j == i) continue;
+                num = num.multiply(BigInteger.valueOf(j));
+                den = den.multiply(BigInteger.valueOf(j - i));
+            }
+            sum = sum.add(share[i].multiply(num).multiply(den.modInverse(q)));
+        }
+        return sum.mod(q);
+    }
+
+    static int bytes(BigInteger m) {
+        return (m.bitLength() + 7) / 8;
+    }
+}
+\end{minted}
+
+The output (Listing~\ref{lst:ch6-feldman-output}) shows the cost of a 2048-bit group: each share and each commitment takes 256 bytes, to share a 32-byte key. The wrong share fails its check, and the PIN is found by trying values from 0 upwards; the number of guesses changes from run to run.
+
+\begin{listing}[htbp]
+\caption{Output of Listing~\ref{lst:ch6-feldman} (Java 25.0.5.1)}
+\label{lst:ch6-feldman-output}
+\begin{minted}[linenos=false]{text}
+p 2048 bits, q prime: true, g^q = 1: true
+shares 256 bytes, commitments 3 x 256 bytes
+shares that verify: 5 of 5
+share 4 plus one verifies: false
+recovered from 1, 2, 3: true, and g^S = C_0: true
+4-digit PIN from C_0 alone: true, after 5822 guesses
+\end{minted}
+\end{listing}
+
+\paragraph{Feldman on an elliptic curve.} In practice the group is an elliptic curve, where $g^{a}$ becomes the point $a G$ and the product of the check becomes a sum of points: $s_i G = C_0 + i\, C_1 + i^2 C_2 + \cdots$. A 256-bit curve gives the same security as a 3072-bit prime with far smaller numbers. The \gls{jdk} has no public \gls{api} for points, so Listing~\ref{lst:ch6-feldman-ec} uses the point classes of Bouncy Castle with the curve P-256.
+
+\needspace{6\baselineskip}
+\captionof{listing}{Feldman's commitments on the curve P-256 with Bouncy Castle}
+\label{lst:ch6-feldman-ec}
+\begin{minted}{java}
+package com.crypto.ch6;
+
+import java.math.BigInteger;
+import java.security.SecureRandom;
+import org.bouncycastle.jce.ECNamedCurveTable;
+import org.bouncycastle.jce.spec.ECParameterSpec;
+import org.bouncycastle.math.ec.ECPoint;
+
+/** Feldman's commitments on the curve P-256: C_j = a_j G, checked with points. */
+public class FeldmanEc {
+    static final ECParameterSpec CURVE =
+            ECNamedCurveTable.getParameterSpec("secp256r1");
+    static final ECPoint G = CURVE.getG();
+    static final BigInteger N = CURVE.getN();               // prime order of G
+
+    public static void main(String[] args) {
+        SecureRandom random = new SecureRandom();
+        int t = 3, n = 5;
+        BigInteger[] a = new BigInteger[t];                  // a[0] is the secret
+        ECPoint[] c = new ECPoint[t];
+        for (int j = 0; j < t; j++) {
+            a[j] = new BigInteger(N.bitLength() + 64, random).mod(N);
+            c[j] = G.multiply(a[j]).normalize();             // commitment C_j = a_j G
+        }
+
+        int valid = 0;
+        BigInteger share4 = null;
+        for (int i = 1; i <= n; i++) {
+            BigInteger share = BigInteger.ZERO;              // f(i) mod N, Horner
+            for (int j = t - 1; j >= 0; j--) {
+                share = share.multiply(BigInteger.valueOf(i)).add(a[j]).mod(N);
+            }
+            valid += verify(i, share, c) ? 1 : 0;
+            if (i == 4) share4 = share;
+        }
+        System.out.printf("shares %d bytes, commitments %d x %d bytes%n",
+                (N.bitLength() + 7) / 8, t, c[0].getEncoded(true).length);
+        System.out.println("shares that verify: " + valid + " of " + n);
+        System.out.println("share 4 plus one verifies: "
+                + verify(4, share4.add(BigInteger.ONE).mod(N), c));
+    }
+
+    /** Holder i checks s_i G = C_0 + i C_1 + i^2 C_2 + ... */
+    static boolean verify(int i, BigInteger s, ECPoint[] c) {
+        ECPoint expected = G.getCurve().getInfinity();
+        BigInteger power = BigInteger.ONE;                   // i^j mod N
+        for (ECPoint cj : c) {
+            expected = expected.add(cj.multiply(power));
+            power = power.multiply(BigInteger.valueOf(i)).mod(N);
+        }
+        return G.multiply(s).equals(expected);
+    }
+}
+\end{minted}
+
+On the curve, shares are 32 bytes and each commitment is a compressed point of 33 bytes (Listing~\ref{lst:ch6-feldman-ec-output}).
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch6-feldman-ec} (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch6-feldman-ec-output}
+\begin{minted}[linenos=false]{text}
+shares 32 bytes, commitments 3 x 33 bytes
+shares that verify: 5 of 5
+share 4 plus one verifies: false
+\end{minted}
+\end{listing}
 
 \subsection{Post-Quantum Passwords and Secret Sharing}
 \label{sec:ch6-pq}
@@ -1428,8 +1759,72 @@ XOR splitting and Shamir's scheme are \emph{information-theoretically} secure: f
 \begin{itemize}
     \item \textbf{Delivering and storing shares.} A share sent to its holder over TLS with \gls{ecdh}, or stored encrypted under an \gls{rsa} key, is exposed to harvest now, decrypt later. Encrypt each share to its holder with \gls{mlkem} (Section~\ref{sec:ch5-pq}), or with a key derived from the holder's password, as 256-bit keys.
     \item \textbf{The check value.} A SHA-256 hash of the key stays secure (Section~\ref{sec:ch4-pq}).
-    \item \textbf{Verifiable secret sharing.} Feldman's scheme publishes commitments $C_j = g^{a_j} \bmod p$ to the coefficients of the polynomial, so that each holder can check a share $f(i)$ by testing $g^{f(i)} = \prod_j C_j^{\,i^j}$. The first commitment is $C_0 = g^{a_0}$, and $a_0$ is the secret. Its protection is the discrete logarithm problem, which Shor's algorithm solves: a quantum attacker recovers the secret from the public commitments alone, without a single share. Pedersen's scheme hides the secret with a second random polynomial, so its commitments reveal nothing even to an unlimited attacker; a quantum computer only lets a dishonest dealer cheat the checks.
+    \item \textbf{Verifiable secret sharing.} Feldman's scheme (Section~\ref{sec:ch6-feldman}) publishes commitments $C_j = g^{a_j} \bmod p$ to the coefficients of the polynomial, so that each holder can check a share $f(i)$ by testing $g^{f(i)} = \prod_j C_j^{\,i^j}$. The first commitment is $C_0 = g^{a_0}$, and $a_0$ is the secret. Its protection is the discrete logarithm problem, which Shor's algorithm solves: a quantum attacker recovers the secret from the public commitments alone, without a single share. Pedersen's scheme hides the secret with a second random polynomial, so its commitments reveal nothing even to an unlimited attacker; a quantum computer only lets a dishonest dealer cheat the checks.
 \end{itemize}
+
+Figure~\ref{fig:ch6-pq-sharing} shows both sides. In the top panel, two of the five shares travel over \gls{tls} with \gls{ecdh}. An attacker records them today and decrypts them once a quantum computer can break \gls{ecdh}, but two shares are fewer than the threshold of three, and a parabola passes through them for every possible secret. The attacker learns nothing until a third share is exposed, so every share needs the same protection. In the bottom panel, the attacker needs no share at all: Shor's algorithm turns Feldman's $C_0$ into the secret, while Pedersen's $C_0$ fits every secret equally well.
+
+\begin{figure}[htbp]
+\caption{Secret sharing and a quantum attacker. Top: shares sent over ECDH can be recorded and decrypted later, but fewer than $t$ of them still fit every secret (the curves are drawn over the real numbers for clarity). Bottom: Feldman's public commitment $C_0$ gives the secret to Shor's algorithm, Pedersen's does not}
+\label{fig:ch6-pq-sharing}
+\centering
+\begin{tikzpicture}[every node/.append style={font=\scriptsize},dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+  hold/.style={circle,draw,minimum size=0.52cm,inner sep=0pt,fill=blue!12},
+  bad/.style={red!70!black},
+  good/.style={green!45!black}]
+% ---------------- Panel 1: Share ----------------
+\draw[dashed,rounded corners=6pt] (-1.25,2.35) rectangle (13.0,-2.55);
+\node[font=\small\bfseries,anchor=west] at (-1.05,2.05) {Share and deliver (Shamir, $t = 3$, $n = 5$)};
+\node[dkey] (sec) at (0.0,0) {secret $S$\\$f(0) = S$};
+\foreach \i/\y in {1/1.2,2/0.6,3/0,4/-0.6,5/-1.2} \node[hold] (s\i) at (3.0,\y) {$s_\i$};
+\foreach \i in {1,2} \draw[ar,bad,dashed,thick] (sec.east) -- (s\i.west);
+\foreach \i in {3,4,5} \draw[ar,good,thick] (sec.east) -- (s\i.west);
+% legend
+\draw[bad,dashed,very thick] (-1.0,-1.75) -- (-0.4,-1.75);
+\node[anchor=west,bad] at (-0.35,-1.75) {sent over TLS with ECDH: recorded today};
+\draw[good,very thick] (-1.0,-2.15) -- (-0.4,-2.15);
+\node[anchor=west,good] at (-0.35,-2.15) {encrypted with ML-KEM or a 256-bit key};
+% the attacker
+\node[dgray] (qa) at (5.75,0.9) {quantum attacker\\breaks ECDH later};
+\node[dout] (got) at (5.75,-0.6) {recovers $s_1$ and $s_2$:\\only $t - 1$ shares};
+\draw[ar,bad] (s1.east) -- (qa.west |- s1.east);
+\draw[ar,bad] (s2.east) -- (qa.west |- s2.east);
+\draw[ar] (qa) -- (got);
+% the plot: every secret fits the two shares
+\begin{scope}[shift={(8.9,-1.6)},xscale=1.35,yscale=0.45]
+\draw[->] (0,0) -- (2.75,0) node[right] {$x$};
+\draw[->] (0,0) -- (0,6.9) node[above] {$f(x)$};
+\foreach \S/\b/\c in {0/4/-1,1.5/1.75/-0.25,3/-0.5/0.5,4.5/-2.75/1.25}
+  \draw[gray,domain=0:2.6,samples=40] plot (\x,{\S+\b*\x+\c*\x*\x});
+\foreach \S in {0,1.5,3,4.5} \node[circle,fill=red!70!black,inner sep=1.7pt] at (0,\S) {};
+\foreach \x/\y in {1/3,2/4} \node[circle,fill=blue!70!black,inner sep=1.9pt] at (\x,\y) {};
+\end{scope}
+\node[anchor=east,bad] at (8.8,0.43) {any $S$};
+\node[blue!70!black,fill=white,inner sep=1pt] at (10.95,-0.62) {$s_1$, $s_2$};
+\node at (10.65,-2.1) {every secret fits two shares};
+\draw[ar] (got.east) -- (8.25,-0.6);
+% ---------------- Panel 2: Commitments ----------------
+\begin{scope}[yshift=-5.0cm]
+\draw[dashed,rounded corners=6pt] (-1.25,2.05) rectangle (13.0,-2.05);
+\node[font=\small\bfseries,anchor=west] at (-1.05,1.75) {Publish commitments (verifiable sharing)};
+\node[dkey] (sec2) at (0.0,-0.1) {secret $S = a_0$};
+\node[dgray] (fc) at (3.6,0.6) {Feldman\\$C_0 = g^{a_0} \bmod p$};
+\node[dgray] (pc) at (3.6,-0.8) {Pedersen\\$C_0 = g^{a_0} h^{b_0} \bmod p$};
+\node[dfn] (fs) at (7.0,0.6) {Shor: discrete\\logarithm of $C_0$};
+\node[dfn] (ps) at (7.0,-0.8) {Shor: discrete\\logarithms};
+\node[dout,fill=red!15] (fr) at (10.7,0.6) {$a_0 = S$, without\\a single share};
+\node[ddata] (pr) at (10.7,-0.8) {every $S$ fits some $b_0$:\\nothing learned};
+\draw[ar] (sec2) -- (fc.west);
+\draw[ar] (sec2) -- (pc.west);
+\draw[ar] (fc) -- (fs);
+\draw[ar] (pc) -- (ps);
+\draw[ar] (fs) -- (fr);
+\draw[ar] (ps) -- (pr);
+\node at (7.0,-1.7) {against Pedersen, Shor only lets a dishonest dealer pass the checks with bad shares};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
 
 Listing~\ref{lst:ch6-pq-feldman} shows the problem with Feldman's commitments in a group small enough to search. It shares a secret 3-of-5, publishes the commitments, checks every share against them, and then finds the discrete logarithm of $C_0$ by trying every exponent. In a real group of 256 bits or more, this search is impossible on a classical computer, but Shor's algorithm would take its place.
 
@@ -1517,7 +1912,7 @@ secret from C_0 alone, no shares: true
 
 Table~\ref{tab:ch6-pq} summarises the effect of a quantum computer on the tools of this chapter.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{Passwords and secret sharing with a quantum computer}
 \label{tab:ch6-pq}
 \centering
@@ -1544,6 +1939,7 @@ Feldman verifiable sharing & The secret follows from the public commitment $C_0$
     \item Password hashes for login and encryption keys must not be the same value. Compare hashes in constant time and keep the parameters so that they can be raised later.
     \item Key splitting divides a key into shares. XOR sharing needs all shares. Shamir's scheme works with any $t$ of $n$ shares: the key is the value at zero of a random polynomial of degree $t - 1$ over a prime field, recovered by Lagrange interpolation, and fewer than $t$ shares reveal nothing. So up to $n - t$ shares can be lost and up to $t - 1$ stolen, and no single holder can use the key alone.
     \item Shares carry no check of their own, the dealer is trusted, and a recovered key is again a single point of failure. Add a check value and protect each share.
+    \item Feldman's \gls{vss} publishes $C_j = g^{a_j}$, so that every holder can check a share with $g^{s_i} = \prod_j C_j^{\,i^j}$ and a wrong share is identified at recovery. The commitments bind the dealer to one polynomial but reveal $g^{S}$: share only random keys, and use Pedersen's commitments where the secret must stay hidden for good. On an elliptic curve the shares are 32 bytes; $C_0$ is the public key used by threshold signatures such as FROST.
     \item A quantum computer adds little to password guessing, because each guess runs a slow, memory-hard function; derive 256-bit keys. XOR and Shamir sharing are secure against any attacker, but Feldman's verifiable sharing is not: its public commitments reveal the secret to anyone who can compute discrete logarithms.
 \end{itemize}
 
@@ -1561,6 +1957,7 @@ Documentation, specifications and articles:
     \item \href{https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html}{OWASP Password Storage Cheat Sheet}: current minimum settings for Argon2id, scrypt, bcrypt and PBKDF2
     \item \href{https://www.rfc-editor.org/rfc/rfc6070}{RFC 6070: PBKDF2 test vectors} (for HMAC-SHA-1) and \href{https://www.rfc-editor.org/rfc/rfc5869}{RFC 5869: HKDF}, for the step after the password
     \item Paul Feldman, \href{https://doi.org/10.1109/SFCS.1987.4}{A practical scheme for non-interactive verifiable secret sharing}, FOCS 1987, and Torben Pryds Pedersen, \href{https://doi.org/10.1007/3-540-46766-1_9}{Non-Interactive and Information-Theoretic Secure Verifiable Secret Sharing}, CRYPTO '91
+    \item \href{https://www.rfc-editor.org/rfc/rfc9591}{RFC 9591: The Flexible Round-Optimized Schnorr Threshold (FROST) Protocol for Two-Round Schnorr Signatures}, whose Appendix~C uses Feldman's commitments, and \href{https://www.rfc-editor.org/rfc/rfc3526}{RFC 3526: More Modular Exponential (MODP) Diffie-Hellman groups for Internet Key Exchange (IKE)}, the group of Listing~\ref{lst:ch6-feldman}
     \item Adi Shamir, \emph{How to Share a Secret}, Communications of the ACM 22(11), 1979, \href{https://web.mit.edu/6.857/OldStuff/Fall03/ref/Shamir-HowToShareASecret.pdf}{a copy at MIT} and the \href{https://dl.acm.org/doi/10.1145/359168.359176}{ACM page}
     \item \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/PBEKeySpec.html}{Java 25 API: \texttt{PBEKeySpec}} and \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/SecretKeyFactory.html}{\texttt{SecretKeyFactory}}
     \item \href{https://www.bouncycastle.org/documentation/documentation-java/}{Bouncy Castle Java documentation}: the \texttt{SCrypt}, \texttt{Argon2BytesGenerator} and \texttt{OpenBSDBCrypt} classes

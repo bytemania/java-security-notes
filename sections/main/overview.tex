@@ -785,8 +785,8 @@ Every public-key algorithm in common use today, \gls{rsa}, \gls{dh} and the elli
 Two quantum algorithms matter for cryptography:
 
 \begin{itemize}
-    \item \textbf{Shor's algorithm} (1994) finds the period of a function in polynomial time. Factoring and discrete logarithms, in finite fields and on elliptic curves, both reduce to finding a period. A quantum computer that can run it at the right size is called a \gls{crqc}. It would recover an \gls{rsa} private key from the public key, and a \gls{dh} or \gls{ec} private key from the public point. Larger keys do not help: the cost grows only polynomially with the key size.
-    \item \textbf{Grover's algorithm} (1996) searches an unstructured space of $N$ candidates in about $\sqrt{N}$ steps instead of $N$. Against an $n$-bit key, or a preimage of an $n$-bit hash, that is about $2^{n/2}$ quantum steps. This is a real speed-up, but a much weaker one than it looks. The steps run one after the other, and splitting the search across $M$ machines makes it only $\sqrt{M}$ times faster, not $M$ times. \gls{nist} assumes a limit on the length of a quantum computation (the \emph{MAXDEPTH} of its call for proposals, between $2^{40}$ and $2^{96}$ gates), and under that limit a key search on \gls{aes}-128 is still out of reach.
+    \item \textbf{Shor's algorithm} (1994) finds the period of a function in polynomial time. Factoring and discrete logarithms, in finite fields and on elliptic curves, both reduce to finding a period. A quantum computer that can run it at the right size is called a \gls{crqc}: a machine with enough reliable, error-corrected qubits to run Shor's algorithm against the key sizes in real use, such as \gls{rsa}-2048 or the P-256 curve, within days rather than years. No such machine exists yet; the term separates it from today's small, noisy quantum computers, which cannot threaten any real key. It would recover an \gls{rsa} private key from the public key, and a \gls{dh} or \gls{ec} private key from the public point. Larger keys do not help: the cost grows only polynomially with the key size. Section~\ref{sec:ch1-shor} explains how it works.
+    \item \textbf{Grover's algorithm} (1996) searches an unstructured space of $N$ candidates in about $\sqrt{N}$ steps instead of $N$. Against an $n$-bit key, or a preimage of an $n$-bit hash, that is about $2^{n/2}$ quantum steps. This is a real speed-up, but a much weaker one than it looks. The steps run one after the other, and splitting the search across $M$ machines makes it only $\sqrt{M}$ times faster, not $M$ times. \gls{nist} assumes a limit on the length of a quantum computation (the \emph{MAXDEPTH} of its call for proposals, between $2^{40}$ and $2^{96}$ gates), and under that limit a key search on \gls{aes}-128 is still out of reach. Section~\ref{sec:ch1-grover} explains how it works.
 \end{itemize}
 
 Table~\ref{tab:ch1-pq-impact} summarises the effect on the families of algorithms in these notes.
@@ -816,6 +816,424 @@ No quantum computer of that size exists yet, and estimates of when one will exis
 
 Signatures are less urgent in one way: a forged signature needs the quantum computer at the time of the forgery, so a signature that is checked today cannot be attacked later. They are more urgent in another way: roots of trust, such as \gls{ca} certificates and the keys that sign firmware, live for decades, and they must be replaced before a \gls{crqc} exists.
 
+\subsubsection{How Shor's Algorithm Works}
+\label{sec:ch1-shor}
+
+Shor's algorithm does not try keys. It turns factoring into a different question, the \emph{period} of a function, and answers that question with an effect that ordinary computers do not have: the interference of quantum amplitudes. Only the middle step needs a quantum computer; everything before and after it is ordinary arithmetic.
+
+\paragraph{What a quantum computer adds.} A register of $t$ classical bits holds one of $2^t$ values. A register of $t$ qubits holds a \emph{superposition}: one complex number, an \emph{amplitude}, for each of the $2^t$ values at once. A quantum gate changes all the amplitudes together. Reading the register, a \emph{measurement}, returns a single value $x$, chosen at random with probability $|\alpha_x|^2$, and the other amplitudes are lost. So a quantum computer cannot simply compute $2^t$ results and print them all. What it can do is let amplitudes add up or cancel out, like waves, so that the values that answer the question become likely and the others unlikely. Every useful quantum algorithm is a way of arranging that interference.
+
+\paragraph{From factoring to a period.} Let $N = pq$ be the \gls{rsa} modulus. Pick a random $a$ between 2 and $N - 1$; if $\gcd(a, N) > 1$, that already gives a factor. Otherwise the powers of $a$ modulo $N$ repeat:
+\[
+f(x) = a^x \bmod N, \qquad f(x + r) = f(x),
+\]
+where the \emph{period} $r$ is the smallest positive number with $a^r \equiv 1 \pmod N$. If $r$ is even, then $a^r - 1 = (a^{r/2} - 1)(a^{r/2} + 1)$ is a multiple of $N$. Unless $a^{r/2} \equiv -1 \pmod N$, neither bracket is a multiple of $N$ on its own, so each one shares a factor with $N$, and Euclid's algorithm finds it:
+\[
+p = \gcd(a^{r/2} - 1, N), \qquad q = \gcd(a^{r/2} + 1, N).
+\]
+For a random $a$ this works at least half of the time, so a few tries are enough. Table~\ref{tab:ch1-shor-powers} shows the smallest example, $N = 15$ and $a = 7$. The powers repeat every 4 steps, so $r = 4$, $a^{r/2} = 49 \equiv 4$, and $\gcd(3, 15) = 3$ and $\gcd(5, 15) = 5$ are the factors.
+
+\begin{table}[H]
+\caption{The powers of 7 modulo 15 repeat with period 4}
+\label{tab:ch1-shor-powers}
+\centering
+\begin{tabular}{lccccccccc}
+\hline
+\textbf{$x$} & 0 & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 \\ \hline\hline
+$7^x \bmod 15$ & 1 & 7 & 4 & 13 & 1 & 7 & 4 & 13 & 1 \\ \hline
+\end{tabular}
+\end{table}
+
+The reduction is classical and has been known for a long time. It does not help an ordinary computer, because the period of a 2048-bit modulus can itself be a number of hundreds of digits, and no classical method finds it faster than factoring $N$ directly.
+
+\paragraph{The quantum step: finding the period.} Figure~\ref{fig:ch1-shor} shows the whole algorithm. The quantum part uses two registers: a counting register of $t$ qubits, with $Q = 2^t$ at least $N^2$, and a second register for the values of $f$.
+
+\begin{enumerate}
+    \item Hadamard gates put the counting register into an equal superposition of every $x$ from 0 to $Q - 1$.
+    \item A circuit computes $a^x \bmod N$ into the second register, for every $x$ at once. This modular exponentiation is by far the largest part of the circuit.
+    \item The values of $x$ that give the same $f(x)$ are now linked to each other. If the second register were measured and gave $f(x_0)$, the counting register would hold only $x_0, x_0 + r, x_0 + 2r, \ldots$: a comb of values spaced exactly $r$ apart. The measurement is not needed in practice; the effect is the same.
+    \item The \gls{qft} is the quantum version of the discrete Fourier transform. It maps each $x$ to all outcomes $y$ with the phase $e^{2\pi i\,xy/Q}$:
+    \[
+      \lvert x \rangle \;\longmapsto\; \frac{1}{\sqrt{Q}} \sum_{y=0}^{Q-1} e^{2\pi i\,xy/Q}\, \lvert y \rangle .
+    \]
+    For the comb of step 3, the amplitude of $y$ is a sum of phases $e^{2\pi i (x_0 + jr) y / Q}$. When $ry/Q$ is close to a whole number, the phases point the same way and add up; otherwise they point in all directions and cancel. Only the $y$ close to a multiple of $Q/r$ survive.
+    \item Measuring the counting register gives such a $y$, with $y / Q \approx k / r$ for an unknown $k$.
+\end{enumerate}
+
+The classical part then recovers $r$ from $y / Q$ with continued fractions, which find the fraction with a small denominator that lies closest to $y / Q$. Because $Q \geq N^2$, the fraction $k/r$ is the only one with a denominator below $N$ that is close enough. If $k$ and $r$ share a factor, the result is a divisor of $r$ rather than $r$ itself, and the check $a^r \equiv 1$ fails; the algorithm then runs again.
+
+\begin{figure}[htbp]
+\caption{Shor's algorithm: the quantum part finds the period, the classical part turns it into factors}
+\label{fig:ch1-shor}
+\centering
+\begin{tikzpicture}[
+  qb/.style={draw,rounded corners=2pt,minimum height=0.75cm,align=center,font=\small,text width=5.0cm},
+  cb/.style={draw,rounded corners=2pt,minimum height=0.75cm,align=center,font=\small,text width=4.4cm},
+  arr/.style={-{Latex[length=2mm]},thick},
+]
+% ---------------- Panel 1: quantum ----------------
+\draw[dashed,rounded corners=6pt] (-0.1,0.5) rectangle (5.95,-9.55);
+\node[font=\small\bfseries] at (2.9,0.15) {Quantum part};
+\node[qb,fill=gray!15] (q1) at (2.9,-0.45) {Counting register: $t$ qubits, all 0};
+\node[qb,fill=blue!15,thick] (q2) at (2.9,-1.55) {Hadamard gates: every $x$ from 0\\to $Q-1$, equal amplitudes};
+\node[qb,fill=blue!15,thick] (q3) at (2.9,-2.75) {Compute $a^x \bmod N$\\into a second register};
+\node[qb,fill=green!15] (q4) at (2.9,-3.95) {Comb: $x_0,\ x_0 + r,\ x_0 + 2r, \ldots$};
+\node[qb,fill=blue!15,thick] (q5) at (2.9,-5.15) {Quantum Fourier transform:\\peaks near multiples of $Q/r$};
+\node[qb,fill=orange!20] (q6) at (2.9,-6.35) {Measure: $y \approx kQ/r$};
+\foreach \u/\v in {q1/q2,q2/q3,q3/q4,q4/q5,q5/q6} { \draw[arr] (\u) -- (\v); }
+% ---------------- Panel 2: classical ----------------
+\draw[dashed,rounded corners=6pt] (6.45,0.5) rectangle (13.75,-9.55);
+\node[font=\small\bfseries] at (9.85,0.15) {Classical part};
+\node[cb,fill=yellow!30] (c0) at (9.85,-1.55) {Modulus $N = pq$};
+\node[cb,fill=blue!15,thick] (c1) at (9.85,-2.75) {Choose a random $a$\\with $\gcd(a, N) = 1$};
+\node[cb,fill=blue!15,thick] (c2) at (9.85,-6.35) {Continued fractions:\\$y/Q \approx k/r$ gives $r$};
+\node[cb,fill=blue!15,thick] (c3) at (9.85,-7.55) {$r$ even and $a^{r/2} \not\equiv -1$?};
+\node[cb,fill=orange!20] (c4) at (9.85,-8.85) {Factors: $\gcd(a^{r/2} - 1, N)$\\and $\gcd(a^{r/2} + 1, N)$};
+\draw[arr] (c0) -- (c1);
+\draw[arr] (c1) -- node[above,font=\scriptsize] {$a$} (q3);
+\draw[arr] (q6) -- node[above,font=\scriptsize] {$y$} (c2);
+\draw[arr] (c2) -- (c3);
+\draw[arr] (c3) -- node[right,font=\scriptsize] {yes} (c4);
+\draw[arr] (c3.east) -- node[above,font=\scriptsize,pos=0.4] {no} ++(1.0,0) |- (c1.east);
+\end{tikzpicture}
+\end{figure}
+
+\paragraph{A simulation.} A quantum computer is not needed to see the interference, only to make it fast. Listing~\ref{lst:ch1-shor} computes, with ordinary arithmetic, the exact probability of every outcome $y$ for $N = 15$ and $N = 21$, and runs the classical part on each likely outcome. It has to evaluate $a^x \bmod N$ for every $x$, which is exactly the work that makes the classical approach hopeless for large $N$; the quantum computer does it in superposition.
+
+\needspace{6\baselineskip}
+\captionof{listing}{Simulating the period finding of Shor's algorithm}
+\label{lst:ch1-shor}
+\begin{minted}{java}
+package com.crypto.ch1;
+
+import java.math.BigInteger;
+
+/** Simulates the quantum step of Shor's algorithm with ordinary arithmetic. */
+public class ShorSimulation {
+    public static void main(String[] args) {
+        factor(15, 7);
+        factor(21, 2);
+    }
+
+    static void factor(int n, int a) {
+        int t = 2 * (32 - Integer.numberOfLeadingZeros(n));      // 2^t >= n^2
+        int q = 1 << t;
+        int[] f = new int[q];                                   // f(x) = a^x mod n
+        for (int x = 0; x < q; x++) {
+            f[x] = BigInteger.valueOf(a).modPow(BigInteger.valueOf(x),
+                BigInteger.valueOf(n)).intValue();
+        }
+        System.out.printf("N = %d, a = %d, %d counting qubits (Q = %d)%n",
+            n, a, t, q);
+        for (int y = 0; y < q; y++) {
+            double p = probability(f, n, q, y);                 // after the QFT
+            if (p < 0.05) continue;
+            int r = denominator(y, q, n);
+            System.out.printf("  y = %4d  p = %.3f  y/Q ~ %d/%d  ", y, p,
+                y == 0 ? 0 : (int) Math.round((double) y * r / q), r);
+            System.out.println(check(n, a, r));
+        }
+    }
+
+    /** Probability of reading y: |amplitude|^2, summed over the values of f. */
+    static double probability(int[] f, int n, int q, int y) {
+        double[] re = new double[n], im = new double[n];
+        for (int x = 0; x < q; x++) {
+            double angle = 2 * Math.PI * ((long) x * y % q) / q;
+            re[f[x]] += Math.cos(angle);
+            im[f[x]] += Math.sin(angle);
+        }
+        double p = 0;
+        for (int v = 0; v < n; v++) p += re[v] * re[v] + im[v] * im[v];
+        return p / ((double) q * q);
+    }
+
+    /** Continued fractions: the last convergent of y/q with a denominator < n. */
+    static int denominator(int y, int q, int n) {
+        long num = y, den = q, h0 = 0, h1 = 1, k0 = 1, k1 = 0;
+        while (den != 0) {
+            long c = num / den, rest = num % den;
+            long h2 = c * h1 + h0, k2 = c * k1 + k0;
+            if (k2 >= n) break;
+            h0 = h1; h1 = h2; k0 = k1; k1 = k2;
+            num = den;
+            den = rest;
+        }
+        return (int) k1;
+    }
+
+    static String check(int n, int a, int r) {
+        BigInteger bn = BigInteger.valueOf(n), ba = BigInteger.valueOf(a);
+        if (ba.modPow(BigInteger.valueOf(r), bn).intValue() != 1) {
+            return "r = " + r + ": a^r mod N is not 1, try again";
+        }
+        if (r % 2 == 1) return "r = " + r + " is odd, try again";
+        BigInteger half = ba.modPow(BigInteger.valueOf(r / 2), bn);
+        if (half.intValue() == n - 1) return "a^(r/2) = -1 mod N, try again";
+        BigInteger p = half.subtract(BigInteger.ONE).gcd(bn);
+        BigInteger p2 = half.add(BigInteger.ONE).gcd(bn);
+        return "r = " + r + ", factors " + p.min(p2) + " x " + p.max(p2);
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch1-shor}}
+\label{lst:ch1-shor-output}
+\begin{minted}[linenos=false]{text}
+N = 15, a = 7, 8 counting qubits (Q = 256)
+  y =    0  p = 0.250  y/Q ~ 0/1  r = 1: a^r mod N is not 1, try again
+  y =   64  p = 0.250  y/Q ~ 1/4  r = 4, factors 3 x 5
+  y =  128  p = 0.250  y/Q ~ 1/2  r = 2: a^r mod N is not 1, try again
+  y =  192  p = 0.250  y/Q ~ 3/4  r = 4, factors 3 x 5
+N = 21, a = 2, 10 counting qubits (Q = 1024)
+  y =    0  p = 0.167  y/Q ~ 0/1  r = 1: a^r mod N is not 1, try again
+  y =  171  p = 0.114  y/Q ~ 1/6  r = 6, factors 3 x 7
+  y =  341  p = 0.114  y/Q ~ 1/3  r = 3: a^r mod N is not 1, try again
+  y =  512  p = 0.167  y/Q ~ 1/2  r = 2: a^r mod N is not 1, try again
+  y =  683  p = 0.114  y/Q ~ 2/3  r = 3: a^r mod N is not 1, try again
+  y =  853  p = 0.114  y/Q ~ 5/6  r = 6, factors 3 x 7
+\end{minted}
+\end{listing}
+
+For $N = 15$, $Q/r = 64$ is a whole number, so the four outcomes 0, 64, 128 and 192 are certain and equally likely (Listing~\ref{lst:ch1-shor-output}). Two of them give $r = 4$ and the factors. The outcome 128 gives $1/2$, where $k = 2$ and $r = 4$ share a factor, and 0 gives nothing. For $N = 21$ the period is $r = 6$, which does not divide $Q = 1024$, so the peaks sit near $1024 \cdot k/6$ and spread a little to their neighbours (Figure~\ref{fig:ch1-shor-peaks}). Continued fractions still turn $171/1024$ into $1/6$. In these two cases between a third and a half of the runs succeed, and each run costs one pass of the quantum circuit.
+
+\begin{figure}[htbp]
+\caption{Outcome probabilities after the QFT for $N = 21$, $a = 2$, $Q = 1024$, computed exactly, with the peak near $Q/6$ enlarged}
+\label{fig:ch1-shor-peaks}
+\centering
+\begin{tikzpicture}
+\fill[blue!45] (-0.030,0) rectangle (0.030,2.500);
+\fill[blue!45] (1.290,0) rectangle (1.350,0.068);
+\fill[blue!45] (1.298,0) rectangle (1.358,0.427);
+\fill[blue!45] (1.306,0) rectangle (1.366,1.710);
+\fill[blue!45] (1.314,0) rectangle (1.374,0.107);
+\fill[blue!45] (2.626,0) rectangle (2.686,0.107);
+\fill[blue!45] (2.634,0) rectangle (2.694,1.710);
+\fill[blue!45] (2.642,0) rectangle (2.702,0.427);
+\fill[blue!45] (2.650,0) rectangle (2.710,0.068);
+\fill[blue!45] (3.970,0) rectangle (4.030,2.500);
+\fill[blue!45] (5.290,0) rectangle (5.350,0.068);
+\fill[blue!45] (5.298,0) rectangle (5.358,0.427);
+\fill[blue!45] (5.306,0) rectangle (5.366,1.710);
+\fill[blue!45] (5.314,0) rectangle (5.374,0.107);
+\fill[blue!45] (6.626,0) rectangle (6.686,0.107);
+\fill[blue!45] (6.634,0) rectangle (6.694,1.710);
+\fill[blue!45] (6.642,0) rectangle (6.702,0.427);
+\fill[blue!45] (6.650,0) rectangle (6.710,0.068);
+\draw[-{Latex[length=2mm]}] (0,0) -- (8.5,0) node[right,font=\scriptsize] {$y/Q$};
+\draw[-{Latex[length=2mm]}] (0,0) -- (0,2.9) node[above,font=\scriptsize] {probability};
+\foreach \p/\l in {0.05/0.05,0.10/0.10,0.15/0.15} {
+  \draw (-0.08,{\p*15}) -- (0,{\p*15}) node[left=2pt,font=\scriptsize] {\l};
+}
+\foreach \k/\l in {0/0,1/{1/6},2/{2/6},3/{3/6},4/{4/6},5/{5/6},6/1} {
+  \draw ({\k*8/6},0) -- ({\k*8/6},-0.08) node[below,font=\scriptsize] {$\l$};
+}
+\fill[blue!45] (9.480,0) rectangle (9.720,0.009);
+\fill[blue!45] (9.840,0) rectangle (10.080,0.014);
+\draw (9.960,0) -- (9.960,-0.08) node[below,font=\scriptsize] {167};
+\fill[blue!45] (10.200,0) rectangle (10.440,0.027);
+\fill[blue!45] (10.560,0) rectangle (10.800,0.068);
+\draw (10.680,0) -- (10.680,-0.08) node[below,font=\scriptsize] {169};
+\fill[blue!45] (10.920,0) rectangle (11.160,0.427);
+\fill[blue!45] (11.280,0) rectangle (11.520,1.710);
+\draw (11.400,0) -- (11.400,-0.08) node[below,font=\scriptsize] {171};
+\fill[blue!45] (11.640,0) rectangle (11.880,0.107);
+\fill[blue!45] (12.000,0) rectangle (12.240,0.035);
+\draw (12.120,0) -- (12.120,-0.08) node[below,font=\scriptsize] {173};
+\fill[blue!45] (12.360,0) rectangle (12.600,0.017);
+\fill[blue!45] (12.720,0) rectangle (12.960,0.010);
+\draw (12.840,0) -- (12.840,-0.08) node[below,font=\scriptsize] {175};
+\fill[blue!45] (13.080,0) rectangle (13.320,0.007);
+\draw[-{Latex[length=2mm]}] (9.3,0) -- (13.75,0) node[below left,font=\scriptsize] {$y$};
+\node[font=\scriptsize,align=center] at (11.4,2.5) {around $y = 1024/6 \approx 170.7$};
+\end{tikzpicture}
+\end{figure}
+
+\paragraph{What it costs.} The quantum circuit grows polynomially with the size of $N$: for an $n$-bit modulus, about $2n$ to $3n$ logical qubits and on the order of $n^3$ gates, most of them in the modular exponentiation. Doubling the key from 2048 to 4096 bits therefore makes the attack roughly eight times longer, not $2^{2048}$ times harder, which is why larger \gls{rsa} keys are no defence. The difficulty is in the hardware: a \emph{logical} qubit, protected against errors, is built from many noisy \emph{physical} qubits, and the whole computation must run for hours or days without failing. Craig Gidney's 2025 estimate for \gls{rsa}-2048 is under a million noisy qubits for under a week. Today's machines are far smaller. The demonstrations that ``factored'' 15 or 21 used circuits simplified with knowledge of the answer, and such shortcuts can make any number look easy to factor, as Smolin, Smith and Vargo showed in 2013.
+
+\paragraph{Discrete logarithms and elliptic curves.} The same idea breaks \gls{dh}, \gls{dsa} and every elliptic-curve algorithm. To find $x$ with $h = g^x$, the circuit evaluates $f(a, b) = g^a h^{-b}$, which repeats along the direction $(x, 1)$; a two-dimensional Fourier transform finds that direction, and so $x$. On an elliptic curve, $g^a h^{-b}$ becomes the point $aG - bH$. Elliptic curves fall sooner than \gls{rsa} at the same classical strength, because their numbers are much shorter: Roetteler, Naehrig, Svore and Lauter estimated in 2017 that a discrete logarithm on P-256 needs at most 2330 logical qubits, against $2n + 2 = 6146$ for factoring \gls{rsa}-3072, the modulus of the same classical strength, with the circuits of that time.
+
+\subsubsection{How Grover's Algorithm Works}
+\label{sec:ch1-grover}
+
+Grover's algorithm solves a much more general problem than Shor's: find the one input $x$ out of $N$ for which a test $f(x)$ is true, when nothing about $f$ helps to guess where $x$ is. For a key search, $N = 2^n$ is the number of keys and the test is ``does this key turn the known plaintext $P$ into the captured ciphertext $C$?''. An ordinary computer needs $N/2$ tests on average. Grover's algorithm needs about $\frac{\pi}{4}\sqrt{N}$.
+
+\paragraph{The oracle.} The test is built as a quantum circuit, the \emph{oracle}, which runs $f$ on a superposition of all candidates and flips the sign of the amplitude of the one that passes. For a key search the oracle is a complete reversible \gls{aes} circuit, with a comparison against $C$. A sign flip alone changes nothing that a measurement can see, since the probability is the square of the amplitude. The second step makes the difference.
+
+\paragraph{Two reflections.} One Grover iteration is the oracle followed by the \emph{diffusion} step, which reflects every amplitude about the mean of all amplitudes: $\alpha \mapsto 2\bar{\alpha} - \alpha$. The left panel of Figure~\ref{fig:ch1-grover} follows one iteration for $N = 8$:
+
+\begin{itemize}
+    \item At the start every amplitude is $1/\sqrt{8} \approx 0.354$, so each candidate has probability $1/8$.
+    \item The oracle makes the right amplitude $-0.354$, which lowers the mean to $0.265$.
+    \item The reflection about the mean turns the seven wrong amplitudes into $2 \cdot 0.265 - 0.354 = 0.177$ and the right one into $2 \cdot 0.265 + 0.354 = 0.884$. Its probability is now $0.884^2 = 0.78$.
+\end{itemize}
+
+A second iteration raises the probability to $0.95$, but a third lowers it to $0.33$: the algorithm can overshoot. The right panel explains why. The state always lies in the plane spanned by the right answer $\lvert w \rangle$ and the even mixture of the wrong ones $\lvert w^\perp \rangle$. It starts at a small angle $\theta$ from $\lvert w^\perp \rangle$, with $\sin\theta = 1/\sqrt{N}$, and each iteration, being two reflections, turns it by $2\theta$. After $k$ iterations the probability of the right answer is
+\[
+P_k = \sin^2\big((2k + 1)\,\theta\big),
+\]
+which reaches nearly 1 when $(2k + 1)\theta \approx \pi/2$, that is after $k \approx \frac{\pi}{4}\sqrt{N}$ iterations, and falls again after that.
+
+\begin{figure}[htbp]
+\caption{Grover's algorithm for $N = 8$: one iteration on the amplitudes, and the same steps as a rotation}
+\label{fig:ch1-grover}
+\centering
+\begin{tikzpicture}[
+  am/.style={fill=blue!40},
+  mk/.style={fill=orange!70},
+  arr/.style={-{Latex[length=2mm]},thick},
+]
+% ---------------- Panel 1: amplitudes ----------------
+\draw[dashed,rounded corners=6pt] (-0.5,2.85) rectangle (7.75,-2.15);
+\node[font=\small\bfseries] at (3.6,2.5) {One iteration};
+\foreach \col/\ttl/\w/\m/\mean in {0/{Start}/0.354/0.354/0.354, 2.6/{After the oracle}/0.354/-0.354/0.265, 5.2/{After the diffusion}/0.177/0.884/0.265} {
+  \begin{scope}[xshift=\col cm]
+    \draw[gray] (-0.1,0) -- (2.2,0);
+    \foreach \i in {0,1,2,3,4,6,7} { \fill[am] (\i*0.27,0) rectangle (\i*0.27+0.2,{\w*2.2}); }
+    \fill[mk] (5*0.27,0) rectangle (5*0.27+0.2,{\m*2.2});
+    \draw[red,dashed] (-0.1,{\mean*2.2}) -- (2.2,{\mean*2.2});
+    \node[font=\scriptsize,align=center] at (1.05,-1.35) {\ttl};
+  \end{scope}
+}
+\node[font=\scriptsize,anchor=west] at (-0.3,-1.85) {orange: the right key; dashed red: the mean};
+% ---------------- Panel 2: rotation ----------------
+\begin{scope}[xshift=8.25cm]
+\draw[dashed,rounded corners=6pt] (-0.25,2.85) rectangle (5.6,-2.15);
+\node[font=\small\bfseries] at (2.7,2.5) {The same as a rotation};
+\coordinate (o) at (1.0,-1.6);
+\draw[-{Latex[length=2mm]}] (o) -- ++(3.7,0) node[right,font=\scriptsize] {$\lvert w^\perp \rangle$};
+\draw[-{Latex[length=2mm]}] (o) -- ++(0,3.75) node[right,font=\scriptsize] {$\lvert w \rangle$};
+\draw[arr,blue!60] (o) -- ++(20.7:3.2) node[right,font=\scriptsize,black] {start};
+\draw[arr,orange!80!black] (o) -- ++(62.1:3.2) node[right,font=\scriptsize,black] {1 iteration};
+\draw[arr,orange!80!black] (o) -- ++(103.5:3.2) node[left,font=\scriptsize,black] {2};
+\draw ($(o)+(1.0,0)$) arc (0:20.7:1.0);
+\node[font=\scriptsize] at ($(o)+(1.25,0.2)$) {$\theta$};
+\draw[-{Latex[length=1.5mm]}] ($(o)+(22:1.8)$) arc (22:60:1.8);
+\node[font=\scriptsize] at ($(o)+(41:2.1)$) {$2\theta$};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\paragraph{A simulation.} Listing~\ref{lst:ch1-grover} applies Grover's algorithm to a real, if small, key search. An \gls{aes}-128 key is known except for its last 16 bits, so there are $2^{16} = 65\,536$ candidates, and one plaintext-ciphertext pair is known. The program keeps the $2^{16}$ amplitudes in an array and applies the oracle and the diffusion exactly as above. Like Listing~\ref{lst:ch1-shor}, it has to run the oracle on every candidate classically first, which a quantum computer would not; the point is to watch the amplitudes, not to save time.
+
+\needspace{6\baselineskip}
+\captionof{listing}{Simulating Grover's search for 16 unknown bits of an AES key}
+\label{lst:ch1-grover}
+\begin{minted}{java}
+package com.crypto.ch1;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.spec.SecretKeySpec;
+
+/** Simulates Grover's search for the 16 unknown bits of an AES key. */
+public class GroverSimulation {
+    public static void main(String[] args) throws Exception {
+        byte[] key = new byte[16];                   // 14 bytes known to the attacker
+        Arrays.fill(key, (byte) 0x2a);
+        int secret = 0xb7e1;                         // the 16 bits to find
+        byte[] plain = "attack at dawn!!".getBytes(StandardCharsets.US_ASCII);
+        byte[] cipher = aes(key, secret, plain);
+
+        int n = 1 << 16;
+        boolean[] marked = new boolean[n];           // the oracle, found classically
+        int matches = 0;
+        for (int k = 0; k < n; k++) {
+            marked[k] = Arrays.equals(aes(key, k, plain), cipher);
+            if (marked[k]) matches++;
+        }
+
+        double[] amp = new double[n];
+        Arrays.fill(amp, 1 / Math.sqrt(n));          // uniform superposition
+        double theta = Math.asin(1 / Math.sqrt(n));
+        int best = (int) Math.floor(Math.PI / 4 * Math.sqrt(n));
+        System.out.println("Keys: " + n + ", matching: " + matches
+            + ", classical average: " + n / 2 + " tries, Grover: " + best);
+        for (int i = 1; i <= 2 * best; i++) {
+            double sum = 0;
+            for (int k = 0; k < n; k++) {
+                if (marked[k]) amp[k] = -amp[k];     // oracle: flip the sign
+                sum += amp[k];
+            }
+            double mean = sum / n;
+            for (int k = 0; k < n; k++) amp[k] = 2 * mean - amp[k];  // diffusion
+            if (i % 50 == 0 || i == best || i == 2 * best) {
+                System.out.printf("after %3d: P(secret) = %.5f, formula %.5f%n", i,
+                    amp[secret] * amp[secret],
+                    Math.pow(Math.sin((2 * i + 1) * theta), 2));
+            }
+        }
+    }
+
+    static byte[] aes(byte[] key, int guess, byte[] plain) throws Exception {
+        byte[] k = key.clone();
+        k[14] = (byte) (guess >>> 8);
+        k[15] = (byte) guess;
+        Cipher c = Cipher.getInstance("AES/ECB/NoPadding");      // one block
+        c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(k, "AES"));
+        return c.doFinal(plain);
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch1-grover}}
+\label{lst:ch1-grover-output}
+\begin{minted}[linenos=false]{text}
+Keys: 65536, matching: 1, classical average: 32768 tries, Grover: 201
+after  50: P(secret) = 0.14775, formula 0.14775
+after 100: P(secret) = 0.49976, formula 0.49976
+after 150: P(secret) = 0.85191, formula 0.85191
+after 200: P(secret) = 0.99998, formula 0.99998
+after 201: P(secret) = 0.99999, formula 0.99999
+after 250: P(secret) = 0.85809, formula 0.85809
+after 300: P(secret) = 0.50853, formula 0.50853
+after 350: P(secret) = 0.15402, formula 0.15402
+after 400: P(secret) = 0.00016, formula 0.00016
+after 402: P(secret) = 0.00001, formula 0.00001
+\end{minted}
+\end{listing}
+
+Listing~\ref{lst:ch1-grover-output} shows the output. Exactly one key matches, and after $\lfloor \frac{\pi}{4} \cdot 256 \rfloor = 201$ iterations a measurement would return it with probability $0.99999$, where an ordinary search needs 32\,768 tries on average. The simulated amplitudes agree with $\sin^2((2k + 1)\theta)$ to every printed digit. Running on to 402 iterations brings the probability back to almost zero, so the number of iterations has to be planned in advance; when the number of right answers is unknown, variants of the algorithm estimate it first.
+
+\paragraph{Why the speed-up is smaller than it looks.} Against \gls{aes}-128, $\frac{\pi}{4}\sqrt{2^{128}} \approx 1.4 \times 10^{19}$ iterations remain, and three facts make them expensive:
+
+\begin{itemize}
+    \item \textbf{The iterations run one after another.} Each one needs the result of the previous one, so the time is the full $\sqrt{N}$ iterations, each a complete \gls{aes} circuit under error correction.
+    \item \textbf{Parallel machines help only a little.} $M$ machines can each search $N/M$ keys, in $\sqrt{N/M}$ iterations. The time falls by only $\sqrt{M}$, while the total work grows to $\sqrt{NM}$. To finish \gls{aes}-128 in $2^{40}$ sequential iterations, $2^{48}$ quantum computers would each run $2^{40}$ iterations, $2^{88}$ in total.
+    \item \textbf{Nothing faster exists.} Bennett, Bernstein, Brassard and Vazirani proved in 1997 that no quantum algorithm can search an unstructured space with fewer than about $\sqrt{N}$ oracle calls. Grover's algorithm is optimal, so doubling the key length restores the full margin: \gls{aes}-256 still needs about $2^{128}$ sequential iterations.
+\end{itemize}
+
+\gls{nist} expresses this with the MAXDEPTH limit of its call for proposals, and defines its lowest security category as the cost of exactly this attack on \gls{aes}-128 (Table~\ref{tab:ch1-pq-categories}). Section~\ref{sec:ch2-pq} gives the costs for each key size, and Section~\ref{sec:ch4-pq} applies the same reasoning to hash functions, where collisions gain even less.
+
+\subsubsection{What Post-Quantum Cryptography Replaces}
+\label{sec:ch1-pq-kinds}
+
+Post-quantum cryptography replaces only public-key algorithms, and these do just two jobs: establishing a shared key and signing. There are no post-quantum ciphers, hash functions or \glspl{mac}, and none are planned. Shor's algorithm needs a hidden structure, such as the period of $a^x \bmod N$, and a good block cipher or hash function has none; against them a quantum computer has only Grover's generic search, which 256-bit keys defeat. The new standards are themselves built from these primitives: \gls{mlkem} and \gls{mldsa} use SHA-3 and SHAKE, and \gls{slhdsa} uses SHA-2 or SHAKE. Table~\ref{tab:ch1-pq-kinds} shows what changes and what stays.
+
+\begin{table}[H]
+\caption{What post-quantum cryptography replaces}
+\label{tab:ch1-pq-kinds}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{5.2cm}}
+\hline
+\textbf{Job} & \textbf{Classical algorithms} & \textbf{Post-quantum} \\ \hline\hline
+Establish a shared key & RSA encryption, DH, ECDH, X25519 & Key encapsulation: ML-KEM (FIPS 203); HQC still to be standardised \\ \hline
+Sign & RSA, DSA, ECDSA, EdDSA & Signatures: ML-DSA (FIPS 204), SLH-DSA (FIPS 205), LMS and XMSS (SP 800-208); FN-DSA in development \\ \hline
+Encrypt data, hash, authenticate & AES, ChaCha20, SHA-2, SHA-3, HMAC & No change; use 256-bit keys where data must stay secret for a long time \\ \hline
+\end{tabular}
+\end{table}
+
+Two consequences follow:
+
+\begin{itemize}
+    \item \textbf{A \gls{kem} does not encrypt messages.} It only produces a fresh random secret and an encapsulation of it for the holder of the private key. To encrypt data to a public key, a \gls{kdf} turns the secret into a symmetric key and an authenticated cipher such as \gls{aes}-\gls{gcm} encrypts the data. This combination is called KEM-DEM; Section~\ref{sec:ch5-pq} shows it with \gls{mlkem}. \gls{mlkem} contains a public-key encryption scheme, K-PKE, but FIPS 203 does not approve it on its own; it exists only as a building block of the \gls{kem}.
+    \item \textbf{Diffie--Hellman has no exact replacement.} In \gls{dh} each side publishes a public key and both compute the same secret, with no further message (Section~\ref{sec:ch7-dh}). With a \gls{kem}, one side must first receive the other's public key and send back an encapsulation, so the exchange takes a fixed order. One \gls{kem} therefore replaces both \gls{rsa} key transport and \gls{dh} key agreement.
+\end{itemize}
+
 \subsubsection{The NIST Standards}
 
 \gls{nist} called for post-quantum proposals in December 2016, selected the first four algorithms in July 2022, and published the first three standards in August 2024. Table~\ref{tab:ch1-pq-standards} lists the standards and the work still in progress. The new algorithms rest on problems for which no efficient quantum algorithm is known: finding short vectors in structured lattices, inverting hash functions, and decoding random linear codes.
@@ -838,7 +1256,7 @@ To be named & HQC & Key encapsulation & Codes & Selected Mar.\ 2025 \\ \hline
 \end{table}
 
 \begin{itemize}
-    \item \textbf{\gls{mlkem}} replaces \gls{dh} and \gls{rsa} key transport. It is a \gls{kem}: the sender gets a fresh shared secret and a ciphertext that only the holder of the private key can turn back into the same secret. The \gls{kem} interface and the internals of \gls{mlkem} are covered in the chapter on key transport and key agreement.
+    \item \textbf{\gls{mlkem}} replaces \gls{dh} and \gls{rsa} key transport. It is a \gls{kem}: the sender gets a fresh shared secret and a ciphertext that only the holder of the private key can turn back into the same secret. Section~\ref{sec:ch5-pq-mlkem} explains how \gls{mlkem} works inside; the chapter on key transport and key agreement covers the \gls{kem} interface and hybrids.
     \item \textbf{\gls{mldsa}} is the general-purpose signature. \textbf{\gls{slhdsa}} rests on hash functions alone, which makes it the conservative choice, at the cost of large and slow signatures. Both are covered in Section~\ref{sec:ch7-pq}.
     \item \textbf{\gls{lms}, \gls{hss} and \gls{xmss}} are also hash-based, with small signatures, but they are \emph{stateful}: the signer must never use a one-time key twice. SP 800-208 limits them to uses where the state can be managed, such as signing firmware in a hardware module.
     \item \textbf{\gls{fndsa}} has the smallest lattice signatures, but its signing uses floating-point arithmetic that is hard to implement in constant time. \gls{nist} was still developing FIPS 206 when this was written.
@@ -1063,7 +1481,7 @@ Each chapter ends its main text with a post-quantum section for its own topic, b
     \item common errors with post-quantum algorithms (Section~\ref{sec:app-pq}).
 \end{itemize}
 
-The chapter on key transport and key agreement covers \gls{mlkem} in full, and the later chapters cover post-quantum certificates, \gls{cms} messages and \gls{tls}.
+Section~\ref{sec:ch5-pq-mlkem} explains how \gls{mlkem} works, the chapter on key transport and key agreement covers its use and hybrids, and the later chapters cover post-quantum certificates, \gls{cms} messages and \gls{tls}.
 
 \subsection{Summary}
 
@@ -1074,6 +1492,7 @@ The chapter on key transport and key agreement covers \gls{mlkem} in full, and t
     \item The \gls{fips} distribution is separate and restricted. Compliance depends on the certified version and on operating it as its security policy requires.
     \item All of this depends on good random numbers: use \texttt{SecureRandom}, and make sure it has real entropy behind it.
     \item A quantum computer running Shor's algorithm would break \gls{rsa}, \gls{dh} and elliptic curves; Grover's algorithm only weakens symmetric keys and hashes. The replacements are \gls{mlkem}, \gls{mldsa} and \gls{slhdsa} (FIPS 203, 204 and 205), and \gls{nist} IR 8547 deprecates the quantum-vulnerable algorithms after 2030 and disallows them after 2035. Java 24 has \gls{mlkem} and \gls{mldsa}; Bouncy Castle has the rest, and the hybrids.
+    \item Shor's algorithm reduces factoring and discrete logarithms to finding the period of $a^x \bmod N$; the \gls{qft} makes the outcomes near multiples of $Q/r$ interfere constructively, and continued fractions recover $r$. Grover's algorithm flips the sign of the right answer and reflects all amplitudes about their mean, reaching it after about $\frac{\pi}{4}\sqrt{N}$ sequential iterations; no quantum search can do better, so 256-bit keys keep a full margin.
 \end{itemize}
 
 Installation is covered in Appendix~\ref{app:installation}, and common problems in Appendix~\ref{app:troubleshooting}.
@@ -1099,6 +1518,10 @@ Installation is covered in Appendix~\ref{app:installation}, and common problems 
     \item Craig Gidney, \href{https://arxiv.org/abs/2505.15917}{How to factor 2048 bit RSA integers with less than a million noisy qubits} (2025)
     \item Global Risk Institute: \href{https://globalriskinstitute.org/publication/2024-quantum-threat-timeline-report/}{Quantum Threat Timeline Report 2024}
     \item \href{https://openquantumsafe.org/}{Open Quantum Safe}: open-source post-quantum libraries and test tools
+    \item P. W. Shor, \href{https://arxiv.org/abs/quant-ph/9508027}{Polynomial-Time Algorithms for Prime Factorization and Discrete Logarithms on a Quantum Computer} (1995), the full version of the 1994 paper
+    \item L. K. Grover, \href{https://arxiv.org/abs/quant-ph/9605043}{A fast quantum mechanical algorithm for database search} (1996), and C. H. Bennett, E. Bernstein, G. Brassard and U. Vazirani, \href{https://arxiv.org/abs/quant-ph/9701001}{Strengths and Weaknesses of Quantum Computing} (1997), the proof that $\sqrt{N}$ is optimal
+    \item M. Roetteler, M. Naehrig, K. M. Svore and K. Lauter, \href{https://arxiv.org/abs/1706.06752}{Quantum resource estimates for computing elliptic curve discrete logarithms} (2017)
+    \item J. A. Smolin, G. Smith and A. Vargo, \href{https://doi.org/10.1038/nature12290}{Oversimplifying quantum factoring} (Nature, 2013)
 \end{itemize}
 
 \subsubsection{Books}
@@ -1118,6 +1541,8 @@ Installation is covered in Appendix~\ref{app:installation}, and common problems 
     \item Tom Scott, \href{https://www.youtube.com/watch?v=1cUUfMeOijg}{\emph{The Lava Lamps That Help Keep The Internet Secure}} (YouTube).
     \item Cryptography 101, \href{https://www.youtube.com/watch?v=3i0i6TPbaZM}{\emph{Lattice-Based Cryptography [Post-Quantum Cryptography Explained]}} (YouTube).
     \item SANS Institute, \href{https://www.youtube.com/watch?v=Xv9QHOPpZx8}{\emph{Post-Quantum Cryptography: Why It's Secure}} (YouTube).
+    \item minutephysics, \href{https://www.youtube.com/watch?v=lvTqbM5Dq4Q}{\emph{How Quantum Computers Break Encryption | Shor's Algorithm Explained}} (YouTube).
+    \item 3Blue1Brown, \href{https://www.youtube.com/watch?v=RQWpF2Gb-gU}{\emph{But what is quantum computing? (Grover's Algorithm)}} (YouTube).
 \end{itemize}
 
 \subsubsection{Online Courses}
@@ -1133,4 +1558,6 @@ Installation is covered in Appendix~\ref{app:installation}, and common problems 
 
 \begin{itemize}
     \item \href{https://cryptopals.com}{The Cryptopals challenges}: exercises that break weak uses of cryptography.
+    \item Run Listing~\ref{lst:ch1-shor} for $N = 35$ with $a = 2$, $a = 11$ and $a = 19$. Find the period of each by hand first, and explain why only the first gives the factors.
+    \item Change Listing~\ref{lst:ch1-grover} so that two keys pass the test, and find how the best number of iterations changes; compare it with $\frac{\pi}{4}\sqrt{N/2}$.
 \end{itemize}

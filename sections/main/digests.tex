@@ -3312,7 +3312,23 @@ The standardised schemes keep the idea and fix its two problems:
     \item \textbf{Many messages per public key.} A Merkle tree (Appendix~\ref{app:merkle}) joins many one-time public keys under a single root, which becomes the public key. A signature then holds a one-time signature and the path to the root. \gls{lms} and \gls{xmss} work this way; they are \emph{stateful}, because the signer must remember which one-time keys are used. \gls{slhdsa} avoids the state with a large tree of trees and few-time signatures at the bottom, at the cost of larger signatures.
 \end{itemize}
 
-These schemes, and their support in the \gls{jdk} and Bouncy Castle, are covered with the other signatures in Section~\ref{sec:ch7-pq}.
+Table~\ref{tab:ch4-pq-sigs} lists all five post-quantum signature algorithms and the hash functions inside them. Three are built from nothing but a hash function; the two lattice-based ones use SHAKE to expand seeds and to hash the message. Section~\ref{sec:ch7-pq} explains how each one works, with its support in the \gls{jdk} and Bouncy Castle.
+
+\begin{table}[htbp]
+\caption{The post-quantum signatures and the hash functions they use}
+\label{tab:ch4-pq-sigs}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{2.1cm}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{1.5cm}>{\raggedright\arraybackslash}p{2.0cm}}
+\hline
+\textbf{Algorithm} & \textbf{Based on} & \textbf{Hash functions inside} & \textbf{State} & \textbf{Details} \\ \hline\hline
+ML-DSA (FIPS 204) & Module lattices & SHAKE128 to expand the matrix, SHAKE256 for everything else & Stateless & Section~\ref{sec:ch7-pq-mldsa} \\ \hline
+FN-DSA (Falcon, FIPS 206 in development) & NTRU lattices & SHAKE256 to hash the message to a point & Stateless & Section~\ref{sec:ch7-pq-fndsa} \\ \hline
+LMS and HSS (SP 800-208) & Hash only & SHA-256, or SHAKE256, also truncated to 192 bits & Stateful & Section~\ref{sec:ch7-pq-stateful} \\ \hline
+XMSS and XMSS\textsuperscript{MT} (SP 800-208) & Hash only & SHA-256 or SHAKE256, also truncated to 192 bits & Stateful & Section~\ref{sec:ch7-pq-xmss} \\ \hline
+SLH-DSA (FIPS 205) & Hash only & SHA-256 (with SHA-512 in categories 3 and 5), or SHAKE256 & Stateless & Section~\ref{sec:ch7-pq-slhdsa} \\ \hline
+\end{tabular}
+\end{table}
 
 \subsection{Choosing a Function}
 

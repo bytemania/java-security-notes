@@ -573,7 +573,7 @@ Two more practical points:
     \item \textbf{Validate what you receive.} For finite-field \gls{dh}, check that $1 < B < p - 1$. For \gls{ecdh} on the \gls{nist} curves, check that the point is on the curve, or an \emph{invalid curve attack} can leak the private key. The \gls{jdk} does these checks; code written with low-level arithmetic must do them itself.
 \end{itemize}
 
-A large quantum computer would break every variant of \gls{dh}, as it breaks the signatures of this chapter. The post-quantum replacement is not a key agreement but a \gls{kem}: \gls{mlkem}, standardised in \gls{fips}~203 and in the \gls{jdk} since Java 24 as the \texttt{KEM} class. One side encapsulates a fresh random secret to the other side's public key, and only the holder of the private key can recover it. Since \gls{mlkem} is new, \gls{tls} uses it in a hybrid with X25519, X25519MLKEM768, so that the connection stays safe if either of the two is broken. Table~\ref{tab:ch7-dh} compares the options.
+A large quantum computer would break every variant of \gls{dh}, as it breaks the signatures of this chapter. The post-quantum replacement is not a key agreement but a \gls{kem}: \gls{mlkem}, standardised in \gls{fips}~203 and in the \gls{jdk} since Java 24 as the \texttt{KEM} class. One side encapsulates a fresh random secret to the other side's public key, and only the holder of the private key can recover it. Section~\ref{sec:ch5-pq-mlkem} shows how it works inside. Since \gls{mlkem} is new, \gls{tls} uses it in a hybrid with X25519, X25519MLKEM768, so that the connection stays safe if either of the two is broken. Table~\ref{tab:ch7-dh} compares the options.
 
 \begin{table}[htbp]
 \caption{Key agreement options in the JDK (sizes measured with Java 25)}
@@ -1403,8 +1403,76 @@ The \gls{jdk} gives the exact signature of the \gls{rfc}, and signing twice give
 The step from digest to number is the \emph{encoding}, or padding. Raw \gls{rsa} on a bare digest is insecure: signatures can be multiplied together to make new ones. \gls{rfc}~8017 (\gls{pkcs}~\#1 v2.2) defines two encodings.
 
 \subsubsection{PKCS\#1 v1.5}
+\label{sec:ch7-pkcs1}
 
-The older encoding, from the early 1990s, is still the most widely used, for example in most X.509 certificates. It is deterministic and simple (Figure~\ref{fig:ch7-pkcs1}): a zero byte, a byte 01, as many \texttt{0xff} bytes as needed to fill the modulus, a zero byte, and a \texttt{DigestInfo}, the \gls{der} encoding of the \gls{oid} of the digest algorithm and the digest.
+The older encoding, from the early 1990s, is still the most widely used, for example in most X.509 certificates. \gls{rfc}~8017 keeps it ``for compatibility with existing applications'' and requires \gls{pss} in new ones, while it notes that no attack on the encoding itself is known. It is deterministic: the same key and message always give the same signature. Figure~\ref{fig:ch7-pkcs1-flow} shows how a signature is made and checked.
+
+\begin{figure}[htbp]
+\caption{RSASSA-PKCS1-v1\_5: the signer encodes the digest into a block of $k$ bytes and raises it to $d$ (top); the verifier raises the signature to $e$, builds the block it expects from the message, and compares the two (bottom)}
+\label{fig:ch7-pkcs1-flow}
+\centering
+\begin{tikzpicture}[every node/.append style={font=\scriptsize},dbox/.append style={font=\footnotesize}]
+% ---------------- Panel 1: Sign ----------------
+\draw[dashed,rounded corners=6pt] (-1.15,2.25) rectangle (13.05,-1.0);
+\node[font=\small\bfseries,anchor=west] at (-0.95,1.95) {Sign};
+\node[ddata,minimum width=1.6cm] (m) at (0,0) {message $M$};
+\node[dfn,minimum width=1.5cm] (h) at (2.3,0) {SHA-256};
+\node[dgray] (enc) at (5.35,0) {EM $=$ 00 01 FF\ldots FF 00 $T$\\$T =$ DigestInfo$(H)$};
+\node[dfn] (rsa) at (9.3,0) {$s = m^d \bmod n$};
+\node[dkey] (pk) at (9.3,1.25) {private key $(n, d)$};
+\node[dout,minimum width=1.5cm] (sig) at (12.15,0) {signature $S$\\$k$ bytes};
+\draw[arr] (m) -- (h);
+\draw[arr] (h) -- node[above] {$H$} (enc);
+\draw[arr] (enc) -- node[above] {OS2IP} node[below] {$m$} (rsa);
+\draw[arr] (pk) -- (rsa);
+\draw[arr] (rsa) -- node[above] {I2OSP} (sig);
+\node at (5.35,-0.75) {$k$ bytes, the length of $n$; FF bytes fill the gap};
+% ---------------- Panel 2: Verify ----------------
+\begin{scope}[yshift=-4.0cm]
+\draw[dashed,rounded corners=6pt] (-1.15,2.25) rectangle (13.05,-1.75);
+\node[font=\small\bfseries,anchor=west] at (-0.95,1.95) {Verify};
+\node[dout,minimum width=1.6cm] (s2) at (0,0.75) {signature $S$};
+\node[ddata,minimum width=1.6cm] (m2) at (0,-0.75) {message $M$};
+\node[dfn] (pub) at (3.5,0.75) {$m = s^e \bmod n$\\public key $(n, e)$};
+\node[dfn] (re) at (3.5,-0.75) {SHA-256, DigestInfo,\\padding to $k$ bytes};
+\node[dgray] (em) at (6.75,0.75) {EM from $S$};
+\node[dgray] (em2) at (6.75,-0.75) {EM$'$ rebuilt};
+\node[dfn,minimum width=1.5cm] (eq) at (9.25,0) {equal\\byte for byte?};
+\node[ddata,minimum width=1.4cm] (ok) at (11.85,0.75) {valid};
+\node[dout,minimum width=1.4cm] (bad) at (11.85,-0.75) {invalid};
+\draw[arr] (s2) -- (pub);
+\draw[arr] (m2) -- (re);
+\draw[arr] (pub) -- node[above] {I2OSP} (em);
+\draw[arr] (re) -- (em2);
+\draw[arr] (em.east) -- (eq);
+\draw[arr] (em2.east) -- (eq);
+\draw[arr] (eq) -- node[above,sloped] {yes} (ok.west);
+\draw[arr] (eq) -- node[below,sloped] {no} (bad.west);
+\node at (5.0,-1.45) {first: $S$ must have exactly $k$ bytes and $s < n$; the block is never parsed, only compared};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\paragraph{Signing.} Let $k$ be the length of the modulus $n$ in bytes: 256 for a 2048-bit key. \gls{rfc}~8017 signs a message $M$ in four steps:
+
+\begin{enumerate}
+    \item \textbf{Hash.} $H = \mathrm{Hash}(M)$, for example 32 bytes of SHA-256.
+    \item \textbf{DigestInfo.} $T$ is the \gls{der} encoding of a \texttt{DigestInfo}: the \gls{oid} of the hash function and $H$. Its length is $t_{\mathrm{Len}}$, 51 bytes for SHA-256.
+    \item \textbf{Padding.} $\mathrm{EM} = \texttt{00} \,\|\, \texttt{01} \,\|\, \mathrm{PS} \,\|\, \texttt{00} \,\|\, T$, where PS is $k - t_{\mathrm{Len}} - 3$ bytes of \texttt{0xff}. PS must have at least 8 bytes, so $k \ge t_{\mathrm{Len}} + 11$; a shorter modulus is refused.
+    \item \textbf{RSA.} $m = \mathrm{OS2IP}(\mathrm{EM})$ reads the $k$ bytes as one big-endian number, $s = m^d \bmod n$, and $S = \mathrm{I2OSP}(s, k)$ writes the result back as exactly $k$ bytes, with leading zero bytes if needed.
+\end{enumerate}
+
+\paragraph{Verifying.} The verifier first checks that $S$ has exactly $k$ bytes and that $s < n$. It computes $m = s^e \bmod n$ and writes it as $k$ bytes, EM. Then it repeats steps 1 to 3 on the message to build EM$'$, the block it expects, and compares the two. Nothing in EM is parsed: the verifier never reads the hash out of the block, it only compares whole blocks. This rule looks like a detail, but the forgery below shows why it matters.
+
+\paragraph{The block.} Figure~\ref{fig:ch7-pkcs1} shows EM for a 2048-bit key and SHA-256. Each part has a purpose:
+
+\begin{itemize}
+    \item \textbf{The first byte 00} makes the number smaller than $n$, whose first byte is never zero.
+    \item \textbf{The byte 01} is the block type for signatures. The encryption padding of PKCS~\#1 v1.5 uses block type 02 and random bytes instead of \texttt{0xff} (see the end of this section).
+    \item \textbf{The FF bytes} give every valid block the same large, fixed shape. Raw \gls{rsa} is multiplicative: the signatures of $m_1$ and $m_2$ multiply to a signature of $m_1 m_2$. The product of two valid blocks is not a valid block, so this does not help a forger, and a short digest is never signed as a small number.
+    \item \textbf{The byte 00} ends the padding.
+    \item \textbf{DigestInfo} names the hash function inside the signature. A verifier that expects SHA-256 builds a block with the SHA-256 \gls{oid}, so a signature made with another hash function of the same length does not match.
+\end{itemize}
 
 \begin{figure}[htbp]
 \caption{The PKCS 1 v1.5 encoding for a 2048-bit key and SHA-256: the signature is this 256-byte block raised to the private exponent}
@@ -1425,7 +1493,64 @@ The older encoding, from the early 1990s, is still the most widely used, for exa
 \end{tikzpicture}
 \end{figure}
 
-Listing~\ref{lst:ch7-pkcs1} signs with the \gls{jdk} and then undoes the signature with the public key, to show this block.
+\paragraph{DigestInfo.} $T$ is a small \gls{der} structure, in the tag-length-value format of Section~\ref{sec:asn1-ber}: a SEQUENCE that holds an AlgorithmIdentifier, with the \gls{oid} and a NULL parameter, and an OCTET STRING with the hash. Figure~\ref{fig:ch7-pkcs1-digestinfo} takes it apart byte by byte. Everything before the hash depends only on the hash function, so an implementation can store these bytes as a constant and append $H$. Table~\ref{tab:ch7-digestinfo} lists the constants.
+
+\begin{figure}[htbp]
+\caption{The DER encoding $T$ of DigestInfo for SHA-256, byte by byte: 19 fixed bytes, then the 32 bytes of the hash. Blue bytes are tags, orange bytes lengths, green bytes values}
+\label{fig:ch7-pkcs1-digestinfo}
+\centering
+\begin{tikzpicture}[every node/.append style={font=\scriptsize},
+  by/.style={draw,minimum width=0.6cm,minimum height=0.65cm,inner sep=0pt,font=\ttfamily\scriptsize,anchor=west},
+  br/.style={decorate,decoration={brace,amplitude=4pt}},
+  bm/.style={decorate,decoration={brace,mirror,amplitude=4pt}}]
+\foreach \v [count=\i from 0] in {30,31,30,0d,06,09,60,86,48,01,65,03,04,02,01,05,00,04,20} {
+  \pgfmathsetmacro{\x}{0.6*\i}
+  \node[by] (b\i) at (\x,0) {\v};
+}
+\foreach \i in {0,2,4,15,17} \node[by,fill=tcol] at (b\i.west) {\ttfamily\scriptsize\phantom{0}};
+\foreach \i/\v in {0/30,2/30,4/06,15/05,17/04} \node[by,fill=tcol] at (b\i.west) {\v};
+\foreach \i/\v in {1/31,3/0d,5/09,16/00,18/20} \node[by,fill=lcol] at (b\i.west) {\v};
+\foreach \i/\v in {6/60,7/86,8/48,9/01,10/65,11/03,12/04,13/02,14/01} \node[by,fill=vcol] at (b\i.west) {\v};
+\node[by,fill=orange!25,minimum width=2.4cm] (hh) at (b18.east) {\normalfont SHA-256 hash $H$};
+% braces above, outermost first
+\draw[br] ([yshift=1.55cm]b2.north west) -- ([yshift=1.55cm]hh.north east)
+  node[midway,above=5pt] {DigestInfo SEQUENCE: \texttt{30}, length \texttt{0x31} $= 49$ bytes};
+\draw[br] ([yshift=0.75cm]b4.north west) -- ([yshift=0.75cm]b16.north east)
+  node[midway,above=5pt] {AlgorithmIdentifier SEQUENCE: \texttt{30}, length \texttt{0x0d} $= 13$ bytes};
+\draw[br] ([yshift=0.1cm]b17.north west) -- ([yshift=0.1cm]hh.north east)
+  node[midway,above=5pt] {OCTET STRING, 32 bytes};
+\draw[br] ([yshift=0.1cm]b6.north west) -- ([yshift=0.1cm]b14.north east)
+  node[midway,above=5pt] {OID 2.16.840.1.101.3.4.2.1};
+\draw[br] ([yshift=0.1cm]b15.north west) -- ([yshift=0.1cm]b16.north east)
+  node[midway,above=5pt] {NULL};
+% tags named below
+\foreach \i/\t in {0/SEQ,2/SEQ,4/OID,15/NULL,17/OCTET} \node[below=1pt,font=\tiny] at (b\i.south) {\t};
+\draw[bm] ([yshift=-0.4cm]b0.south west) -- ([yshift=-0.4cm]b18.south east)
+  node[midway,below=5pt] {the same 19 bytes in every SHA-256 signature};
+\draw[bm] ([yshift=-0.4cm]hh.south west) -- ([yshift=-0.4cm]hh.south east)
+  node[midway,below=5pt] {changes with the message};
+\end{tikzpicture}
+\end{figure}
+
+\begin{table}[H]
+\caption{DigestInfo prefixes for PKCS 1 v1.5 (RFC 8017, Section 9.2; SHA3-256 from the JDK), checked by opening JDK signatures. $T$ is the prefix followed by the hash}
+\label{tab:ch7-digestinfo}
+\centering
+\small
+\begin{tabular}{p{2.1cm}p{6.9cm}p{1.6cm}p{2.6cm}}
+\hline
+\textbf{Hash} & \textbf{DigestInfo prefix (hex)} & \textbf{$t_{\mathrm{Len}}$} & \textbf{Smallest $k$} \\ \hline\hline
+SHA-1 (legacy) & \texttt{3021300906052b0e03021a05000414} & 35 & 46 bytes \\ \hline
+SHA-224 & \texttt{302d300d06096086480165030402040500041c} & 47 & 58 bytes \\ \hline
+SHA-256 & \texttt{3031300d060960864801650304020105000420} & 51 & 62 bytes \\ \hline
+SHA-384 & \texttt{3041300d060960864801650304020205000430} & 67 & 78 bytes \\ \hline
+SHA-512 & \texttt{3051300d060960864801650304020305000440} & 83 & 94 bytes \\ \hline
+SHA-512/256 & \texttt{3031300d060960864801650304020605000420} & 51 & 62 bytes \\ \hline
+SHA3-256 & \texttt{3031300d060960864801650304020805000420} & 51 & 62 bytes \\ \hline
+\end{tabular}
+\end{table}
+
+The smallest modulus is $t_{\mathrm{Len}} + 11$ bytes, far below any key in use today: a 2048-bit key leaves 202 bytes of padding for SHA-256. Some old signers left out the NULL parameter. The \gls{jdk} accepts that form too, but without parsing: when the first comparison fails, it builds the block a second time without the NULL and compares again. Listing~\ref{lst:ch7-pkcs1} signs with the \gls{jdk} and then undoes the signature with the public key, to show the block.
 
 \captionof{listing}{Opening a PKCS 1 v1.5 signature with the public key}
 \label{lst:ch7-pkcs1}
@@ -1490,7 +1615,330 @@ hash matches : true
 \end{minted}
 \end{listing}
 
-The \texttt{DigestInfo} header \texttt{3031300d0609608648016503040201 0500 0420} is the \gls{der} of the \gls{oid} 2.16.840.1.101.3.4.2.1 (SHA-256), a NULL parameter, and the start of a 32-byte OCTET STRING. The encoding is safe if the verifier checks the \emph{whole} block. Verifiers that parsed it loosely, for example by skipping the padding without checking its length, could be fooled: with $e = 3$, Bleichenbacher showed in 2006 how to build a number whose cube starts with a valid-looking header, and so forge signatures without the key. The safe way to verify is the one \gls{rfc}~8017 recommends: build the expected block from the digest and compare it byte for byte.
+The \texttt{DigestInfo} prefix in the output is the one in Table~\ref{tab:ch7-digestinfo}, and the 32 bytes after it are the SHA-256 hash of the message.
+
+\paragraph{The RSA step with the Chinese remainder theorem.} A \gls{jdk} private key is an \texttt{RSAPrivateCrtKey}. Besides $n$ and $d$, it holds the primes $p$ and $q$, the exponents $d_P = d \bmod (p - 1)$ and $d_Q = d \bmod (q - 1)$, and $q_{\mathrm{inv}} = q^{-1} \bmod p$. With them, $s = m^d \bmod n$ is computed with the \gls{crt}, as \gls{rfc}~8017 describes:
+\[
+s_p = m^{d_P} \bmod p, \qquad s_q = m^{d_Q} \bmod q, \qquad h = q_{\mathrm{inv}} (s_p - s_q) \bmod p, \qquad s = s_q + q\,h.
+\]
+The last two steps are Garner's formula. The result is right modulo $q$, because $q\,h$ vanishes, and modulo $p$, because $q \, q_{\mathrm{inv}} \equiv 1$ leaves $s_q + (s_p - s_q) = s_p$. A number below $n$ with these two remainders is unique, so it is $m^d \bmod n$. Each power uses a modulus and an exponent of half the size, which makes it about eight times cheaper, so the two together are about four times faster than one full exponentiation.
+
+A small example uses the textbook key $p = 61$, $q = 53$, $n = 3233$, $e = 17$, $d = 2753$, so $d_P = 53$, $d_Q = 49$ and $q_{\mathrm{inv}} = 38$, because $53 \cdot 38 = 2014 = 33 \cdot 61 + 1$. For $m = 65$:
+\begin{gather*}
+s_p = 65^{53} \bmod 61 = 39, \qquad s_q = 65^{49} \bmod 53 = 5, \\
+h = 38 \cdot (39 - 5) \bmod 61 = 1292 \bmod 61 = 11,
+\end{gather*}
+and $s = 5 + 53 \cdot 11 = 588$, which is indeed $65^{2753} \bmod 3233$.
+
+\paragraph{A fault gives away the key.} Boneh, DeMillo and Lipton showed in 1997 that the \gls{crt} has a dangerous failure mode (Figure~\ref{fig:ch7-rsa-crt}). If a hardware fault, a glitch or a bug spoils $s_p$ but not $s_q$, the faulty signature $s'$ is still right modulo $q$ and wrong modulo $p$. Then $s'^{\,e} - m$ is a multiple of $q$ but not of $p$, and
+\[
+\gcd(s'^{\,e} - m, \; n) = q.
+\]
+One faulty signature and the message are enough to factor $n$. With the toy key, $s_p' = 40$ gives $h' = 49$ and $s' = 2602$; then $2602^{17} \bmod 3233 = 1496$, and $\gcd(1496 - 65, 3233) = \gcd(1431, 3233) = 53$. PKCS~\#1 v1.5 makes this easy, because it is deterministic: the attacker computes $m$ from the message alone. The defence is to check every signature before releasing it. The \gls{jdk} does this: its \texttt{RSACore} recomputes $s^e \bmod n$ after every signature made with the \gls{crt} and throws an exception if it differs from $m$. It also \emph{blinds} the input, multiplying $m$ by $r^e$ for a random $r$ before the exponentiation and dividing by $r$ afterwards, so that the time taken does not depend on $m$.
+
+\begin{figure}[htbp]
+\caption{Signing with the Chinese remainder theorem: two exponentiations modulo the primes, joined by Garner's formula (top). If a fault spoils the half modulo $p$, the signature is still right modulo $q$, and a greatest common divisor gives away the factor $q$ (bottom)}
+\label{fig:ch7-rsa-crt}
+\centering
+\begin{tikzpicture}[every node/.append style={font=\scriptsize},dbox/.append style={font=\footnotesize}]
+% ---------------- Panel 1 ----------------
+\draw[dashed,rounded corners=6pt] (-1.15,1.95) rectangle (13.05,-1.75);
+\node[font=\small\bfseries,anchor=west] at (-0.95,1.65) {Sign with the CRT};
+\node[ddata,minimum width=1.4cm] (m) at (0,0) {block $m$};
+\node[dfn] (sp) at (3.0,0.7) {$s_p = m^{d_P} \bmod p$};
+\node[dfn] (sq) at (3.0,-0.7) {$s_q = m^{d_Q} \bmod q$};
+\node[dfn] (ga) at (6.85,0) {$h = q_{\mathrm{inv}} (s_p - s_q) \bmod p$\\$s = s_q + q\,h$};
+\node[dfn,minimum width=1.6cm] (ck) at (9.95,0) {check\\$s^e \bmod n = m$};
+\node[dout,minimum width=1.2cm] (out) at (12.4,0) {$s$};
+\draw[arr] (m) -- (sp.west);
+\draw[arr] (m) -- (sq.west);
+\draw[arr] (sp.east) -- (ga);
+\draw[arr] (sq.east) -- (ga);
+\draw[arr] (ga) -- (ck);
+\draw[arr] (ck) -- (out);
+\node at (5.4,-1.4) {toy key $p = 61$, $q = 53$, $m = 65$: $s_p = 39$, $s_q = 5$, $h = 11$, $s = 5 + 53 \cdot 11 = 588$};
+% ---------------- Panel 2 ----------------
+\begin{scope}[yshift=-4.0cm]
+\draw[dashed,rounded corners=6pt] (-1.15,1.95) rectangle (13.05,-1.75);
+\node[font=\small\bfseries,anchor=west] at (-0.95,1.65) {A fault in one half};
+\node[dout,fill=red!15] (bp) at (0.3,0.7) {wrong $s_p'$};
+\node[dfn] (bq) at (0.3,-0.7) {right $s_q$};
+\node[dgray] (bs) at (3.75,0) {$s'$: right mod $q$,\\wrong mod $p$};
+\node[dfn] (pw) at (7.2,0) {$s'^{\,e} - m$: divisible\\by $q$, not by $p$};
+\node[dfn] (gcd) at (10.25,0) {$\gcd(s'^{\,e} - m, n)$};
+\node[dkey,minimum width=1.2cm] (q) at (12.4,0) {$q$};
+\draw[arr] (bp.east) -- (bs);
+\draw[arr] (bq.east) -- (bs);
+\draw[arr] (bs) -- (pw);
+\draw[arr] (pw) -- (gcd);
+\draw[arr] (gcd) -- (q);
+\node at (5.4,-1.4) {toy key: $s_p' = 40$ gives $s' = 2602$, $s'^{17} \bmod 3233 = 1496$, $\gcd(1496 - 65, 3233) = 53 = q$};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Listing~\ref{lst:ch7-pkcs1-hand} builds the block and the signature by hand, from the parts of the \gls{jdk} key, and compares the result with \texttt{SHA256withRSA}. Because the encoding is deterministic, the two must be identical, byte for byte. It then injects a fault into the half modulo $p$ and recovers $q$ with a greatest common divisor.
+
+\needspace{6\baselineskip}
+\captionof{listing}{RSASSA-PKCS1-v1\_5 by hand with the CRT, compared with the JDK, and a CRT fault}
+\label{lst:ch7-pkcs1-hand}
+\begin{minted}{java}
+package com.crypto.ch7;
+
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.Signature;
+import java.security.interfaces.RSAPrivateCrtKey;
+import java.util.Arrays;
+import java.util.HexFormat;
+
+/** RSASSA-PKCS1-v1_5 by hand with the CRT, against the JDK; then a fault. */
+public class Pkcs1ByHand {
+    // DER of DigestInfo for SHA-256, up to the 32 bytes of the hash (RFC 8017, 9.2)
+    static final byte[] PREFIX = HexFormat.of().parseHex(
+        "3031300d060960864801650304020105000420");
+
+    /** EMSA-PKCS1-v1_5: EM = 00 01 FF..FF 00 || DigestInfo prefix || H */
+    static byte[] encode(byte[] message, int k) throws Exception {
+        byte[] h = MessageDigest.getInstance("SHA-256").digest(message);
+        int tLen = PREFIX.length + h.length;
+        if (k < tLen + 11) throw new IllegalArgumentException("modulus too short");
+        byte[] em = new byte[k];
+        em[1] = 0x01;
+        Arrays.fill(em, 2, k - tLen - 1, (byte) 0xff);  // then one 00 byte
+        System.arraycopy(PREFIX, 0, em, k - tLen, PREFIX.length);
+        System.arraycopy(h, 0, em, k - h.length, h.length);
+        return em;
+    }
+
+    /** RSASP1 with the CRT: two half-size powers joined by Garner's formula. */
+    static BigInteger signCrt(BigInteger m, RSAPrivateCrtKey key, boolean fault) {
+        BigInteger p = key.getPrimeP();
+        BigInteger q = key.getPrimeQ();
+        BigInteger sp = m.modPow(key.getPrimeExponentP(), p);
+        BigInteger sq = m.modPow(key.getPrimeExponentQ(), q);
+        if (fault) sp = sp.flipBit(0);                   // one bit goes wrong
+        BigInteger h = sp.subtract(sq).multiply(key.getCrtCoefficient()).mod(p);
+        return sq.add(q.multiply(h));
+    }
+
+    /** I2OSP: the integer as exactly k big-endian bytes. */
+    static byte[] i2osp(BigInteger x, int k) {
+        byte[] num = x.toByteArray();
+        byte[] out = new byte[k];
+        int len = Math.min(num.length, k);
+        System.arraycopy(num, num.length - len, out, k - len, len);
+        return out;
+    }
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair pair = generator.generateKeyPair();
+        RSAPrivateCrtKey key = (RSAPrivateCrtKey) pair.getPrivate();
+        BigInteger n = key.getModulus();
+        int k = (n.bitLength() + 7) / 8;
+        byte[] data = "hello".getBytes();
+
+        BigInteger m = new BigInteger(1, encode(data, k));   // OS2IP
+        BigInteger s = signCrt(m, key, false);
+        BigInteger d = key.getPrivateExponent();
+        System.out.println("CRT result = m^d mod n  : " + s.equals(m.modPow(d, n)));
+
+        Signature rsa = Signature.getInstance("SHA256withRSA");
+        rsa.initSign(key);
+        rsa.update(data);
+        byte[] jdk = rsa.sign();
+        boolean same = Arrays.equals(i2osp(s, k), jdk);
+        System.out.println("by hand = JDK signature : " + same);
+
+        // a fault in the half mod p: the result is still right modulo q
+        BigInteger bad = signCrt(m, key, true);
+        rsa.initVerify(pair.getPublic());
+        rsa.update(data);
+        System.out.println("faulty signature valid  : " + rsa.verify(i2osp(bad, k)));
+        BigInteger e = key.getPublicExponent();
+        BigInteger g = bad.modPow(e, n).subtract(m).gcd(n);
+        System.out.println("gcd(s'^e - m, n) = q    : " + g.equals(key.getPrimeQ()));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of Listing~\ref{lst:ch7-pkcs1-hand}}
+\label{lst:ch7-pkcs1-hand-output}
+\begin{minted}[linenos=false]{text}
+CRT result = m^d mod n  : true
+by hand = JDK signature : true
+faulty signature valid  : false
+gcd(s'^e - m, n) = q    : true
+\end{minted}
+\end{listing}
+
+The signature by hand equals the one from the \gls{jdk}, which shows that its blinding leaves the result unchanged. The faulty signature fails verification, as it should, but it has already given away $q$, and with it $p = n / q$ and the private key.
+
+\paragraph{Forging signatures for loose verifiers.} The second danger is on the verifier's side. Some verifiers did not build and compare the block. They parsed it from the left: check \texttt{00 01}, skip the \texttt{0xff} bytes, find the \texttt{00}, read the DigestInfo, compare the hash, and stop. Such a verifier never looks at what follows the hash, and does not check that the padding fills the gap. In 2006 Daniel Bleichenbacher showed how to forge signatures for it, without the private key, when $e = 3$ (Figure~\ref{fig:ch7-pkcs1-forgery}):
+
+\begin{enumerate}
+    \item Build a target $X$ of $k$ bytes: $\texttt{00 01 FF 00} \,\|\, T \,\|\, \texttt{00} \ldots \texttt{00}$. With SHA-256 and a 3072-bit key, the forger chooses the first 55 bytes, and the other 329 bytes are free.
+    \item Compute $s = \lceil \sqrt[3]{X} \, \rceil$, an ordinary integer cube root.
+    \item Then $0 \le s^3 - X < 3s^2 + 3s + 1$. Since $X < 2^{3057}$, the difference is below about $2^{2040}$, far smaller than $2^{8 \cdot 329} = 2^{2632}$. So $s^3$ starts with the same 55 bytes as $X$, and only the free bytes change. Because $s^3 < n$, the reduction modulo $n$ does nothing.
+\end{enumerate}
+
+The loose verifier computes $s^3 \bmod n = s^3$, finds \texttt{00 01}, one \texttt{0xff}, \texttt{00}, the right DigestInfo and the right hash, and accepts. A strict verifier compares $s^3$ with EM$'$, which has 330 \texttt{0xff} bytes, and rejects it at the fourth byte. The trick needs a small exponent: with $e = 65537$, no $s > 1$ has $s^e < n$, so there is no exact root to take. The flaw was real. OpenSSL had it (CVE-2006-4339), and in 2014 a variant, called BERserk, hid the garbage inside a loosely parsed DigestInfo in \gls{nss}, the cryptographic library of Firefox (CVE-2014-1568). Listing~\ref{lst:ch7-pkcs1-forgery} repeats the attack against a loose verifier and against the \gls{jdk}. The \gls{jdk} still allows $e = 3$ in \texttt{RSAKeyGenParameterSpec}, which makes the demonstration possible.
+
+\begin{figure}[htbp]
+\caption{Bleichenbacher's forgery with $e = 3$ and a 3072-bit key. Top: the block a strict verifier expects. Bottom: the forger puts the same DigestInfo and hash near the top of a number, fills the rest with garbage, and takes a cube root; a verifier that skips the FF bytes and never reads the end accepts it}
+\label{fig:ch7-pkcs1-forgery}
+\centering
+\begin{tikzpicture}[every node/.append style={font=\scriptsize},
+  fld/.style={draw,minimum height=0.7cm,font=\scriptsize,align=center,inner sep=2pt,anchor=west},
+  bm/.style={decorate,decoration={brace,mirror,amplitude=4pt}}]
+% ---------------- Panel 1 ----------------
+\draw[dashed,rounded corners=6pt] (-1.15,1.45) rectangle (13.05,-1.35);
+\node[font=\small\bfseries,anchor=west] at (-0.95,1.15) {Expected: EM$'$ built from the message};
+\node[fld,fill=gray!15,minimum width=0.6cm] (a0) at (-0.7,0) {00};
+\node[fld,fill=gray!15,minimum width=0.6cm] (a1) at (a0.east) {01};
+\node[fld,fill=yellow!20,minimum width=7.0cm] (aff) at (a1.east) {FF FF FF \ldots{} FF FF FF};
+\node[fld,fill=gray!15,minimum width=0.6cm] (a2) at (aff.east) {00};
+\node[fld,fill=blue!12,minimum width=1.6cm] (at) at (a2.east) {DigestInfo};
+\node[fld,fill=orange!20,minimum width=1.9cm] (ah) at (at.east) {$H$};
+\draw[bm] (aff.south west) -- (aff.south east) node[midway,below=5pt] {330 bytes};
+\draw[bm] (at.south west) -- (ah.south east) node[midway,below=5pt] {51 bytes};
+% ---------------- Panel 2 ----------------
+\begin{scope}[yshift=-3.3cm]
+\draw[dashed,rounded corners=6pt] (-1.15,1.75) rectangle (13.05,-2.55);
+\node[font=\small\bfseries,anchor=west] at (-0.95,1.45) {Forged: $s^3$ with $s = \lceil \sqrt[3]{\textit{target}}\, \rceil$, made without the private key};
+\node[fld,fill=gray!15,minimum width=0.6cm] (b0) at (-0.7,0) {00};
+\node[fld,fill=gray!15,minimum width=0.6cm] (b1) at (b0.east) {01};
+\node[fld,fill=yellow!20,minimum width=0.6cm] (bff) at (b1.east) {FF};
+\node[fld,fill=gray!15,minimum width=0.6cm] (b2) at (bff.east) {00};
+\node[fld,fill=blue!12,minimum width=1.6cm] (bt) at (b2.east) {DigestInfo};
+\node[fld,fill=orange!20,minimum width=1.9cm] (bh) at (bt.east) {$H$};
+\node[fld,fill=red!12,minimum width=6.4cm] (bg) at (bh.east) {garbage: whatever the cube gives};
+\draw[bm] (b0.south west) -- (bh.south east) node[midway,below=5pt] {55 bytes chosen by the forger};
+\draw[bm] (bg.south west) -- (bg.south east) node[midway,below=5pt] {329 bytes};
+\node[font=\scriptsize,align=left,anchor=north west] at (-0.95,-1.25) {\textbf{loose verifier}: skips any number of FF bytes, compares DigestInfo and $H$, stops there: \textcolor{red!70!black}{accepted}};
+\node[font=\scriptsize,align=left,anchor=north west] at (-0.95,-1.8) {\textbf{strict verifier} (RFC 8017, the JDK): compares all 384 bytes with EM$'$, differs at the fourth byte: \textcolor{green!45!black}{rejected}};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\needspace{6\baselineskip}
+\captionof{listing}{Bleichenbacher's forgery against a loose PKCS 1 v1.5 verifier, with e = 3}
+\label{lst:ch7-pkcs1-forgery}
+\begin{minted}{java}
+package com.crypto.ch7;
+
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.Signature;
+import java.security.interfaces.RSAPublicKey;
+import java.security.spec.RSAKeyGenParameterSpec;
+import java.util.Arrays;
+import java.util.HexFormat;
+
+/** Bleichenbacher's 2006 forgery: e = 3 and a verifier that skips bytes. */
+public class Pkcs1Forgery {
+    static final byte[] PREFIX = HexFormat.of().parseHex(
+        "3031300d060960864801650304020105000420");
+
+    /** A flawed check: skips the FF bytes, compares DigestInfo, ignores the rest. */
+    static boolean looseVerify(RSAPublicKey key, byte[] data, byte[] sig)
+            throws Exception {
+        BigInteger s = new BigInteger(1, sig);
+        byte[] em = i2osp(s.modPow(key.getPublicExponent(), key.getModulus()),
+            sig.length);
+        if (em[0] != 0 || em[1] != 1) return false;
+        int i = 2;
+        while (em[i] == (byte) 0xff) i++;          // how many FF? not checked
+        if (em[i++] != 0) return false;
+        int end = i + PREFIX.length;
+        if (!Arrays.equals(em, i, end, PREFIX, 0, PREFIX.length)) return false;
+        byte[] h = MessageDigest.getInstance("SHA-256").digest(data);
+        return Arrays.equals(em, end, end + 32, h, 0, 32);   // and after H?
+    }
+
+    /** The smallest r with r^3 >= x, by Newton's method. */
+    static BigInteger cubeRootUp(BigInteger x) {
+        BigInteger three = BigInteger.valueOf(3);
+        BigInteger r = BigInteger.ONE.shiftLeft(x.bitLength() / 3 + 1);
+        while (true) {
+            BigInteger next = r.shiftLeft(1).add(x.divide(r.multiply(r)))
+                .divide(three);                     // (2r + x / r^2) / 3
+            if (next.compareTo(r) >= 0) break;
+            r = next;
+        }
+        return r.pow(3).equals(x) ? r : r.add(BigInteger.ONE);
+    }
+
+    static byte[] i2osp(BigInteger x, int k) {
+        byte[] num = x.toByteArray();
+        byte[] out = new byte[k];
+        int len = Math.min(num.length, k);
+        System.arraycopy(num, num.length - len, out, k - len, len);
+        return out;
+    }
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        BigInteger three = RSAKeyGenParameterSpec.F0;       // public exponent 3
+        generator.initialize(new RSAKeyGenParameterSpec(3072, three));
+        KeyPair pair = generator.generateKeyPair();
+        RSAPublicKey pub = (RSAPublicKey) pair.getPublic();
+        int k = 384;
+        byte[] data = "Pay 1000 euros to Mallory".getBytes();
+
+        // the forger: 00 01 FF 00 || DigestInfo || H || garbage, no private key
+        byte[] em = new byte[k];
+        em[1] = 0x01;
+        em[2] = (byte) 0xff;
+        System.arraycopy(PREFIX, 0, em, 4, PREFIX.length);
+        byte[] h = MessageDigest.getInstance("SHA-256").digest(data);
+        System.arraycopy(h, 0, em, 4 + PREFIX.length, h.length);
+        int used = 4 + PREFIX.length + h.length;
+        BigInteger s = cubeRootUp(new BigInteger(1, em));
+        byte[] forged = i2osp(s, k);
+
+        BigInteger cube = s.pow(3);
+        System.out.println("e = " + pub.getPublicExponent() + ", n has "
+            + pub.getModulus().bitLength() + " bits");
+        System.out.println("s^3 < n, no reduction mod n : "
+            + (cube.compareTo(pub.getModulus()) < 0));
+        System.out.println("first " + used + " bytes of s^3 match : "
+            + Arrays.equals(i2osp(cube, k), 0, used, em, 0, used));
+        System.out.println("garbage after the hash      : " + (k - used) + " bytes");
+        System.out.println("loose verifier accepts      : "
+            + looseVerify(pub, data, forged));
+
+        Signature rsa = Signature.getInstance("SHA256withRSA");
+        rsa.initVerify(pub);
+        rsa.update(data);
+        System.out.println("JDK verifier accepts        : " + rsa.verify(forged));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of Listing~\ref{lst:ch7-pkcs1-forgery}}
+\label{lst:ch7-pkcs1-forgery-output}
+\begin{minted}[linenos=false]{text}
+e = 3, n has 3072 bits
+s^3 < n, no reduction mod n : true
+first 55 bytes of s^3 match : true
+garbage after the hash      : 329 bytes
+loose verifier accepts      : true
+JDK verifier accepts        : false
+\end{minted}
+\end{listing}
+
+The forger never touches the private key: one cube root on public numbers is enough. Two rules prevent it, and both are already the defaults in the \gls{jdk}: verify by building the expected block and comparing all $k$ bytes, as \gls{rfc}~8017 says, and use the public exponent 65537.
+
+\paragraph{PKCS 1 v1.5 encryption.} The same standard has an encryption padding, block type 02: $\texttt{00 02} \,\|\, \text{at least 8 random non-zero bytes} \,\|\, \texttt{00} \,\|\, \text{message}$. Its weakness is different. A server that reveals whether a decrypted block starts with \texttt{00 02}, by an error message or by its timing, is a padding oracle. Bleichenbacher's attack of 1998 uses about a million such queries to decrypt a message, and the ROBOT study of 2017 found the oracle still present in the \gls{tls} servers of several vendors. The chapter on key transport covers this attack and its replacement, \gls{oaep}. The signature encoding of this section does not have this weakness.
 
 \subsubsection{PSS}
 
@@ -1828,15 +2276,28 @@ Signatures face a different threat from encrypted data. A recorded ciphertext ca
     \item \textbf{Signatures that must stay valid}, such as signed contracts and archives. A timestamp from a trusted time-stamping service, renewed with post-quantum signatures, can show that a signature existed before the classical algorithm was broken.
 \end{itemize}
 
-\subsubsection{ML-DSA and SLH-DSA}
+\subsubsection{The Five Post-Quantum Signatures}
 \label{sec:ch7-pq-fips}
 
-In August 2024 \gls{nist} published the first standards for signatures that resist quantum computers. They rest on problems that Shor's algorithm does not solve:
+Five signature algorithms are standardised, or about to be, to replace those that Shor's algorithm breaks. They come from two families (Table~\ref{tab:ch7-pq-five}). Two rest on lattices: the private key is a set of small polynomials, and recovering it from the public key means finding short vectors in a lattice of high dimension, a problem for which no efficient quantum algorithm is known. The other three rest on a hash function alone and descend from the Lamport scheme of Section~\ref{sec:ch4-pq}. The sections after this one explain each algorithm in turn, with a diagram and a program that checks it against an official test vector or a computation by hand.
 
-\begin{itemize}
-    \item \textbf{\gls{mldsa}} (\gls{fips}~204), formerly CRYSTALS-Dilithium, is based on lattices: on finding short vectors in module lattices. It is fast, with keys and signatures of a few kilobytes. It is the general-purpose choice. The \gls{jdk} has included it since Java 24 (JEP 497), and \gls{bc} since version 1.79.
-    \item \textbf{\gls{slhdsa}} (\gls{fips}~205), formerly SPHINCS+, is built only from a hash function. Its security rests on the hash alone, the most conservative assumption there is, but its signatures are large and signing is slow. It is in \gls{bc} since version 1.79; the \gls{jdk} does not include it.
-\end{itemize}
+\begin{table}[H]
+\caption{The five post-quantum signature algorithms}
+\label{tab:ch7-pq-five}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{1.5cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{2.9cm}}
+\hline
+\textbf{Algorithm} & \textbf{Based on} & \textbf{State} & \textbf{Standard} & \textbf{Java support} \\ \hline\hline
+ML-DSA (CRYSTALS-Dilithium) & Module lattices & Stateless & FIPS 204, final, August 2024 & JDK 24; BC 1.79 \\ \hline
+FN-DSA (Falcon) & NTRU lattices & Stateless & FIPS 206, in development, no draft yet & BC, as the Falcon submission \\ \hline
+LMS and HSS & Hash functions & Stateful & SP 800-208 (2020), RFC 8554 & JDK 21 verifies; BC signs \\ \hline
+XMSS and XMSS\textsuperscript{MT} & Hash functions & Stateful & SP 800-208, RFC 8391 & BC \\ \hline
+SLH-DSA (SPHINCS+) & Hash functions & Stateless & FIPS 205, final, August 2024 & BC 1.79 \\ \hline
+\end{tabular}
+\end{table}
+
+\gls{mldsa} is the general-purpose choice, and the only one of the five that the \gls{jdk} can both sign and verify. \gls{fndsa} has much smaller signatures, but it is harder to implement safely and is not yet a standard. The three hash-based schemes rest on the weakest assumption of all, that the hash function is secure. \gls{lms} and \gls{xmss} are small and fast but \emph{stateful}: the signer must never use a one-time key twice. \gls{slhdsa} removes the state, at the cost of large signatures.
 
 Listing~\ref{lst:ch7-pq} makes key pairs with the three parameter sets of \gls{mldsa} from the \gls{jdk} and two of \gls{slhdsa} from \gls{bc}, and shows their sizes.
 
@@ -1902,19 +2363,683 @@ SLH-DSA-SHA2-128F  BC   public    50, signature 17088 bytes, valid true, sign 30
 
 The public keys in the output are the X.509 encodings, which add a header of about 20 bytes to the raw keys of \gls{fips}~204 (1312, 1952 and 2592 bytes). The signature sizes are those of the standards. The time is for a single signature, measured once, so it is only a rough guide. The two \gls{slhdsa} sets show its trade-off: the \texttt{S} (small) set has a 7856-byte signature and took most of a second to sign, while the \texttt{F} (fast) set signs quickly but needs 17\,088 bytes. Both have a public key of only 32 bytes plus the header.
 
-Compared with Ed25519, the 64-byte signature becomes 3309 bytes with ML-DSA-65. That matters in certificates, in \gls{tls} handshakes and on small devices. A third standard, \gls{fndsa} (Falcon), has much smaller signatures, but it will be \gls{fips}~206, which was still in development, with no draft published, when this was written. \gls{bc} already has the Falcon submission as \texttt{FALCON-512} and \texttt{FALCON-1024}, under an experimental \gls{oid}; do not use it for anything that must last until the standard is final.
+Compared with Ed25519, the 64-byte signature becomes 3309 bytes with ML-DSA-65. That matters in certificates, in \gls{tls} handshakes and on small devices, and it is the main reason for the interest in \gls{fndsa} (Section~\ref{sec:ch7-pq-fndsa}).
 
-\subsubsection{Stateful Hash-Based Signatures: LMS and XMSS}
-\label{sec:ch7-pq-stateful}
+\subsubsection{How ML-DSA Works}
+\label{sec:ch7-pq-mldsa}
 
-The Lamport scheme of Section~\ref{sec:ch4-pq} signs with a hash function alone, but each key signs only once, and its keys are kilobytes long. Two ideas turn it into a practical scheme:
+\gls{mldsa} computes with polynomials of degree less than 256 whose coefficients are integers modulo the prime $q = 8\,380\,417 = 2^{23} - 2^{13} + 1$. Polynomials are added and multiplied as usual and then reduced with the rule $x^{256} = -1$; this ring is written $R_q = \mathbb{Z}_q[x]/(x^{256} + 1)$. A vector of such polynomials is an element of a \emph{module}, and the public matrix $A$ has $k \times \ell$ of them. A polynomial is \emph{small} when all its coefficients are close to zero, for example between $-4$ and $4$, a negative value $-v$ being stored as $q - v$. The security rests on two problems that are believed to be hard, also for a quantum computer:
 
 \begin{itemize}
-    \item \textbf{Winternitz one-time keys.} Instead of revealing one of two secrets per bit, the signer signs $w$ bits at a time with a hash chain: it hashes a secret as many times as the value of those bits, and the verifier hashes the rest of the way to the end of the chain, which is the public value. A checksum, also signed, stops an attacker from moving further along a chain. With $w = 4$ and SHA-256, a one-time signature needs 67 chains of 32 bytes.
-    \item \textbf{A Merkle tree} (Appendix~\ref{app:merkle}) puts $2^h$ one-time public keys under one root. The root is the public key, only 32 bytes plus a header. A signature holds the index $q$ of the leaf it uses, the one-time signature, and the $h$ hashes of the authentication path from that leaf to the root.
+    \item \textbf{\gls{mlwe}.} Given $A$ and $t = A s_1 + s_2$, where $s_1$ and $s_2$ are small, find $s_1$. Without $s_2$ this would be a linear system, solved by Gaussian elimination; the small error turns it into a lattice problem. It protects the private key.
+    \item \textbf{\gls{msis}.} Given $A$, find a short nonzero vector $z$ with $A z = 0$. A forger has to solve a variant of it.
 \end{itemize}
 
-Figure~\ref{fig:ch7-pq-merkle} shows a tree of height 3 that has already used two leaves. To verify, the verifier finishes the hash chains to get the one-time public key, hashes it to leaf $q$, climbs to the root with the path, and compares the result with the public key. \gls{lms} (\gls{rfc}~8554) and \gls{xmss} (\gls{rfc}~8391) both work this way; they differ in how they build the hashes and encode the keys. Both have a multi-tree form for more signatures: \gls{hss} for \gls{lms}, where the root of each lower tree is signed by a leaf of the tree above, and \gls{xmss}\textsuperscript{MT} for \gls{xmss}.
+\paragraph{Key generation.} Everything comes from one random 32-byte seed $\xi$:
+
+\begin{enumerate}
+    \item SHAKE256 expands $\xi$ into three seeds, $\rho$, $\rho'$ and $K$.
+    \item SHAKE128 expands $\rho$ into the matrix $A$. The public key holds the 32-byte $\rho$ instead of the matrix, which for \gls{mldsa}-65 would take about 22\,KB.
+    \item SHAKE256 expands $\rho'$ into $s_1$ ($\ell$ polynomials) and $s_2$ ($k$ polynomials), with coefficients between $-\eta$ and $\eta$.
+    \item The signer computes $t = A s_1 + s_2$ and splits each coefficient into a high part and its 13 low bits, $t = t_1 \cdot 2^{13} + t_0$. The public key is $(\rho, t_1)$. The low bits $t_0$ go into the private key, with $s_1$, $s_2$, $K$ and $tr$, a hash of the public key. Leaving $t_0$ out makes the public key about half as large.
+\end{enumerate}
+
+\paragraph{Signing.} \gls{mldsa} follows the \emph{Fiat--Shamir with aborts} pattern. It starts from an identification protocol, in which a prover commits to a random value, receives a random challenge and answers it, and replaces the challenge with a hash of the commitment, so that no verifier has to take part:
+
+\begin{enumerate}
+    \item Hash the message: $\mu = H(tr \,\|\, M')$, where $M'$ is the message $M$ preceded by a zero byte, the length of an optional context string and the context itself, of up to 255 bytes (Section~\ref{sec:ch7-pq-composite} uses one).
+    \item Make a mask $y$, a vector of $\ell$ polynomials with coefficients up to $\gamma_1$, from $K$, $\mu$ and 32 fresh random bytes. With 32 zero bytes instead, signing becomes deterministic; the random version, called \emph{hedged}, is the default.
+    \item Commit: compute $w = A y$ and keep only its high bits, $w_1$.
+    \item Challenge: $\tilde c = H(\mu \,\|\, w_1)$, which is expanded into a polynomial $c$ with exactly $\tau$ coefficients equal to $\pm 1$ and the rest zero.
+    \item Answer: $z = y + c\, s_1$.
+    \item Reject: if a coefficient of $z$ is $\gamma_1 - \beta$ or more, or if the low bits of $w - c\, s_2$ are too close to the edge of their range, go back to step~2 with a new mask. Otherwise compute a hint $h$: a few bits that tell the verifier where the missing $t_0$ changes a carry.
+\end{enumerate}
+
+The signature is $(\tilde c, z, h)$. The rejection step is what makes the scheme secure. Since $c$ has $\tau$ coefficients of $\pm 1$ and $s_1$ has coefficients of at most $\eta$, every coefficient of $c\, s_1$ is at most $\beta = \tau \eta$. If every $z$ were published, a coefficient of $z$ close to $\gamma_1$ would give away the sign of the matching coefficient of $c\, s_1$, and many signatures together would reveal $s_1$. A $z$ is kept only when all its coefficients are below $\gamma_1 - \beta$, and in that range every value is equally likely, whatever $s_1$ is. The price is a few attempts per signature: on average 4.25, 5.1 and 3.85 for the three parameter sets.
+
+\paragraph{Verification.} The verifier rebuilds $A$ from $\rho$ and computes $A z - c\, t_1 \cdot 2^{13}$. Since $t_1 \cdot 2^{13} = t - t_0 = A s_1 + s_2 - t_0$,
+\[
+  A z - c\, t_1 \cdot 2^{13} = A y + c A s_1 - c\,(A s_1 + s_2 - t_0) = A y - c\, s_2 + c\, t_0 .
+\]
+Both $c\, s_2$ and $c\, t_0$ are small, so this is $w = A y$ plus a small error. The second rejection check makes sure that $c\, s_2$ cannot change the high bits, and the hint corrects the carries that $c\, t_0$ causes. The verifier therefore recovers $w_1$ (Figure~\ref{fig:ch7-pq-mldsa}), and accepts if $H(\mu \,\|\, w_1)$ equals $\tilde c$, $z$ is small and $h$ has at most $\omega$ ones. A forger who does not know $s_1$ must find a short $z$ that satisfies the same equation, which is the \gls{msis} problem.
+
+\begin{figure}[htbp]
+\caption{ML-DSA: signing commits to the high bits of $Ay$, answers the challenge with $z = y + c\,s_1$ and restarts if $z$ would reveal $s_1$ (left); verification recomputes the high bits from public values (right)}
+\label{fig:ch7-pq-mldsa}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+]
+% ---------------- Panel 1: Sign ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-6.0);
+\node[font=\small\bfseries] at (3.3,0.5) {Sign};
+\node[ddata,minimum width=1.7cm] (sm) at (1.35,-0.2) {message $M$};
+\node[dkey,minimum width=2.6cm] (sk) at (4.7,-0.2) {private $K, s_1, s_2, t_0$};
+\node[dfn,minimum width=2.2cm] (smu) at (1.35,-1.45) {$\mu = H(tr \,\|\, M')$};
+\node[dfn,minimum width=2.6cm] (sy) at (4.7,-1.45) {mask $y$, from $K, \mu$\\and 32 random bytes};
+\node[dfn,minimum width=2.6cm] (sw) at (4.7,-2.75) {$w_1 = \mathrm{HighBits}(A y)$};
+\node[dfn,minimum width=2.2cm] (sc) at (1.35,-2.75) {$\tilde c = H(\mu \,\|\, w_1)$};
+\node[dfn,minimum width=2.2cm] (sz) at (1.35,-4.0) {$z = y + c\, s_1$};
+\node[dfn,minimum width=2.4cm] (sr) at (1.35,-5.25) {$z$ or low bits too big?\\then restart with new $y$};
+\node[dout,minimum width=2.6cm] (so) at (5.0,-5.25) {signature $(\tilde c, z, h)$};
+\draw[ar] (sm) -- (smu);
+\draw[ar] (smu) -- (sy);
+\draw[ar] (sk) -- (sy);
+\draw[ar] (sy) -- (sw);
+\draw[ar] (sw) -- (sc);
+\draw[ar] (smu) -- (sc);
+\draw[ar] (sc) -- (sz);
+\draw[ar] (sy.east) -- ++(0.25,0) |- (sz.east);
+\draw[ar] (sz) -- (sr);
+\draw[ar] (sr) -- node[above] {no} (so);
+% ---------------- Panel 2: Verify ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-6.0);
+\node[font=\small\bfseries] at (3.3,0.5) {Verify};
+\node[ddata,minimum width=1.7cm] (vm) at (1.0,-0.2) {message $M$};
+\node[ddata,minimum width=1.6cm] (vs) at (3.3,-0.2) {$(\tilde c, z, h)$};
+\node[dkey,minimum width=1.7cm] (vk) at (5.6,-0.2) {public $\rho, t_1$};
+\node[dfn,minimum width=1.9cm] (vmu) at (1.0,-1.45) {$\mu = H(tr \,\|\, M')$};
+\node[dfn,minimum width=4.2cm] (vw) at (4.35,-2.75) {$w_1' = \mathrm{UseHint}(h,\; A z - c\, t_1 2^{13})$};
+\node[dfn,minimum width=2.2cm] (vc) at (1.0,-4.0) {$H(\mu \,\|\, w_1')$};
+\node[dout,minimum width=5.6cm] (vo) at (3.3,-5.25) {accept if $H(\mu \,\|\, w_1') = \tilde c$, $z$ is small\\and $h$ has at most $\omega$ ones};
+\draw[ar] (vm) -- (vmu);
+\draw[ar] (vs) -- (vs |- vw.north);
+\draw[ar] (vk) -- (vk |- vw.north);
+\draw[ar] (vmu) -- (vc);
+\draw[ar] (vw.south -| vc.north east) ++(0.3,0) |- (vc.east);
+\draw[ar] (vc) -- (vc |- vo.north);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Two ideas make this work, and Figures~\ref{fig:ch7-pq-mldsa-reject} and~\ref{fig:ch7-pq-mldsa-hint} show each of them for a single coefficient. The first is the rejection of $z$. The mask $y$ is uniform between $-\gamma_1$ and $\gamma_1$, and $z = y + c\, s_1$ shifts it by at most $\beta$. If the coefficient of $c\, s_1$ is $+\beta$, the values of $z$ run up to $\gamma_1 + \beta$; if it is $-\beta$, they run down to $-\gamma_1 - \beta$. A $z$ beyond $\gamma_1 - \beta$ is only possible with a positive shift, so every published value near the edge tells an observer the sign of a coefficient of $c\, s_1$, and with $c$ known from the signature, enough of them give $s_1$. Cutting both ends leaves the part that both shifts share, where every value of $z$ is equally likely, whatever $s_1$ is.
+
+\begin{figure}[H]
+\caption{Why ML-DSA rejects: without the check, a coefficient of $z = y + c\,s_1$ near the edge shows the sign of $c\,s_1$ (left); keeping only $|z| < \gamma_1 - \beta$ leaves the same uniform range whatever $s_1$ is (right)}
+\label{fig:ch7-pq-mldsa-reject}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  bar/.style={draw,minimum height=0.42cm,inner sep=0pt},
+]
+\foreach \px/\title/\fix in {0/{Without rejection: $z$ leaks}/0, 7.45/{With rejection: $z$ hides $s_1$}/1} {
+\begin{scope}[xshift=\px cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-3.75);
+\node[font=\small\bfseries] at (3.3,0.5) {\title};
+\node at (3.3,0.0) {coefficient of $c\,s_1$ is $+\beta$};
+\node at (3.3,-1.05) {coefficient of $c\,s_1$ is $-\beta$};
+% kept middle part, the same in both rows
+\fill[blue!20] (1.55,-0.62) rectangle (5.05,-0.2);
+\fill[blue!20] (1.55,-1.67) rectangle (5.05,-1.25);
+\ifnum\fix=0
+  \fill[red!35] (5.05,-0.62) rectangle (6.15,-0.2);
+  \fill[red!35] (0.45,-1.67) rectangle (1.55,-1.25);
+\else
+  \fill[green!25] (1.55,-0.62) rectangle (5.05,-0.2);
+  \fill[green!25] (1.55,-1.67) rectangle (5.05,-1.25);
+  \fill[gray!35] (5.05,-0.62) rectangle (6.15,-0.2);
+  \fill[gray!35] (0.45,-1.67) rectangle (1.55,-1.25);
+\fi
+\draw (0.45,-1.67) rectangle (5.05,-1.25);
+\draw (1.55,-0.62) rectangle (6.15,-0.2);
+\draw[dashed] (1.55,0.25) -- (1.55,-2.2);
+\draw[dashed] (5.05,0.25) -- (5.05,-2.2);
+% axis
+\draw[-{Latex[length=1.6mm]}] (0.2,-2.2) -- (6.6,-2.2) node[below] {$z$};
+\foreach \x/\l in {1.55/{$-(\gamma_1 - \beta)$}, 3.3/{$0$}, 5.05/{$\gamma_1 - \beta$}} {
+  \draw (\x,-2.12) -- (\x,-2.28) node[below] {\l};
+}
+\end{scope}
+}
+\node[align=center] at (3.3,-3.15) {red: $z$ there only for one sign,\\so many signatures reveal $s_1$};
+\node[align=center] at (10.75,-3.15) {grey: rejected, the signer starts again;\\green: uniform, the same for both signs};
+\end{tikzpicture}
+\end{figure}
+
+The second idea is the rounding. $\mathrm{HighBits}$ says in which block of width $2\gamma_2$ a coefficient lies. For \gls{mldsa}-65, $2\gamma_2 = 523\,776$, so the range from 0 to $q - 1$ holds 16 blocks and $w_1$ needs 4 bits per coefficient; \gls{mldsa}-44 has 44 blocks and 6 bits. The verifier does not see $w$ but $w - c\, s_2 + c\, t_0$, and a value close to the edge of a block moves into the next one with the smallest error, so its $w_1$, and therefore the hash, would differ. The signer prevents this in two steps:
+
+\begin{itemize}
+    \item It rejects the attempt if the low bits of $w - c\, s_2$ lie within $\beta$ of an edge. Since every coefficient of $c\, s_2$ is at most $\beta$, $w$ and $w - c\, s_2$ are then always in the same block, and the verifier never needs $s_2$.
+    \item It cannot do the same for $c\, t_0$, whose coefficients are not small compared with a block (the signer only rejects them if they reach $\gamma_2$). Instead it records in the hint $h$ which coefficients $c\, t_0$ moves into a neighbouring block. For those, the verifier's $\mathrm{UseHint}$ steps back by one block, up or down according to the sign of the low bits. Only a few coefficients need it, at most $\omega$, which is why the hint is so short.
+\end{itemize}
+
+\begin{figure}[H]
+\caption{Why ML-DSA needs the rejection on the low bits and the hint: the verifier sees $w$ moved by the small error $-c\,s_2 + c\,t_0$, which can cross into the next block of high bits (left); the signer keeps $w - c\,s_2$ away from the block edges, and the hint corrects the step that $c\,t_0$ may cause (right)}
+\label{fig:ch7-pq-mldsa-hint}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  ar/.style={-{Latex[length=1.6mm]}},
+  pt/.style={circle,fill,inner sep=0pt,minimum size=1.6mm},
+]
+\foreach \px in {0,7.45} {
+\begin{scope}[xshift=\px cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-4.05);
+\foreach \x in {0.3,2.3,4.3,6.3} { \draw[gray,dashed] (\x,-0.05) -- (\x,-2.75); }
+\node at (1.3,0.1) {block 3};
+\node at (3.3,0.1) {block 4};
+\node at (5.3,0.1) {block 5};
+\foreach \y in {-0.6,-1.4,-2.2} { \draw[gray!70] (0.1,\y) -- (6.5,\y); }
+\end{scope}
+}
+% ---------------- Panel 1: the problem ----------------
+\node[font=\small\bfseries] at (3.3,0.5) {The problem};
+\node[pt] (w) at (3.95,-0.6) {};
+\node[anchor=east,fill=white,inner sep=1pt] at (3.85,-0.6) {signer: $w = A y$};
+\node[pt,red!70!black] (r) at (4.65,-2.2) {};
+\node[anchor=west,fill=white,inner sep=1pt] at (4.75,-2.2) {verifier};
+\draw[ar,red!70!black,thick] (w) -- node[left=4pt,pos=0.5,fill=white,inner sep=1pt] {$-c\,s_2 + c\,t_0$} (r);
+\node[align=center] at (3.3,-3.35) {high bits 4 at the signer, 5 at the verifier:\\$H(\mu \,\|\, w_1)$ would not match $\tilde c$};
+% ---------------- Panel 2: the fix ----------------
+\begin{scope}[xshift=7.45cm]
+\node[font=\small\bfseries] at (3.3,0.5) {The fix};
+\fill[green!25] (2.75,-1.55) rectangle (3.85,-1.25);
+\node[pt] (w2) at (3.7,-0.6) {};
+\node[anchor=east,fill=white,inner sep=1pt] at (3.6,-0.6) {$w = A y$};
+\node[pt] (ws) at (3.45,-1.4) {};
+\node[anchor=east,fill=white,inner sep=1pt] at (2.7,-1.4) {$w - c\,s_2$};
+\node[pt,red!70!black] (r2) at (4.65,-2.2) {};
+\node[anchor=west,fill=white,inner sep=1pt] at (4.75,-2.2) {verifier};
+\draw[ar] (w2) -- (ws);
+\draw[ar,red!70!black,thick] (ws) -- node[above right,pos=0.45,inner sep=1pt] {$+\,c\,t_0$} (r2);
+\draw[ar,orange!80!black,thick] (r2.south) to[out=-110,in=-60] node[below,pos=0.5] {hint $h = 1$} (3.6,-2.3);
+\node[align=center] at (3.3,-3.6) {rejection keeps $w - c\,s_2$ in the green band, so $c\,s_2$\\never changes the block; the hint undoes the step of $c\,t_0$};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Table~\ref{tab:ch7-pq-mldsa} lists the three parameter sets. The sizes follow from them. The public key is $\rho$ and $k$ polynomials of $t_1$ with 10-bit coefficients: $32 + 6 \cdot 256 \cdot 10 / 8 = 1952$ bytes for \gls{mldsa}-65. Its signature holds $\tilde c$ (48 bytes), $z$ ($5 \cdot 256$ coefficients of 20 bits, 3200 bytes) and the hint ($\omega + k = 61$ bytes), 3309 bytes in all.
+
+\begin{table}[htbp]
+\caption{ML-DSA parameter sets (FIPS 204)}
+\label{tab:ch7-pq-mldsa}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{2.4cm}}
+\hline
+\textbf{Parameter} & \textbf{ML-DSA-44} & \textbf{ML-DSA-65} & \textbf{ML-DSA-87} \\ \hline\hline
+Size of $A$, $(k, \ell)$ & (4, 4) & (6, 5) & (8, 7) \\ \hline
+Range of $s_1, s_2$, $\eta$ & 2 & 4 & 2 \\ \hline
+Coefficients $\pm 1$ in $c$, $\tau$ & 39 & 49 & 60 \\ \hline
+Bound $\beta = \tau\eta$ & 78 & 196 & 120 \\ \hline
+Range of the mask, $\gamma_1$ & $2^{17}$ & $2^{19}$ & $2^{19}$ \\ \hline
+Low-bits range, $\gamma_2$ & $(q-1)/88$ & $(q-1)/32$ & $(q-1)/32$ \\ \hline
+Ones in the hint, $\omega$ & 80 & 55 & 75 \\ \hline
+Security category & 2 & 3 & 5 \\ \hline
+Public key, bytes & 1312 & 1952 & 2592 \\ \hline
+Signature, bytes & 2420 & 3309 & 4627 \\ \hline
+Average attempts per signature & 4.25 & 5.1 & 3.85 \\ \hline
+\end{tabular}
+\end{table}
+
+\gls{fips}~204 also defines HashML-DSA, which signs a digest of the message together with the \gls{oid} of the hash function, for messages too large to pass to the signer. \gls{bc} offers it under names such as \texttt{ML-DSA-65-WITH-SHA512}, and can also take a $\mu$ computed elsewhere (\texttt{ML-DSA-EXTERNAL-MU}). Use the pure form unless a protocol requires one of these.
+
+Key generation is deterministic: the same seed $\xi$ always gives the same keys. That makes it testable against the test vectors that \gls{nist} publishes for \gls{acvp}, the protocol used to validate implementations. The \gls{jdk} has no method that takes the seed, but its \gls{mldsa} key generator reads the 32 bytes of $\xi$ from the \texttt{SecureRandom} it is given. Listing~\ref{lst:ch7-pq-mldsa} passes a \texttt{SecureRandom} that returns the seed of test case 26 of the \gls{acvp} key generation file for \gls{mldsa}. The expected public key is 1952 bytes long, so the program holds only its SHA-256 digest, computed from the vector.
+
+\needspace{6\baselineskip}
+\captionof{listing}{ML-DSA-65 key generation in the JDK, checked against an ACVP test vector}
+\label{lst:ch7-pq-mldsa}
+\begin{minted}{java}
+package com.crypto.ch7;
+
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.security.spec.NamedParameterSpec;
+import java.util.Arrays;
+import java.util.HexFormat;
+
+/** ML-DSA-65 key generation in the JDK, checked against a NIST ACVP vector. */
+public class MlDsaKeyGen {
+    /** Hands out a fixed seed instead of random bytes. */
+    static class FixedSeed extends SecureRandom {
+        private static final long serialVersionUID = 1L;
+        private final byte[] seed;
+
+        FixedSeed(byte[] seed) { this.seed = seed; }
+
+        @Override
+        public void nextBytes(byte[] bytes) {
+            System.arraycopy(seed, 0, bytes, 0, bytes.length);
+        }
+    }
+
+    static byte[] publicKey(byte[] seed) throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("ML-DSA");
+        generator.initialize(new NamedParameterSpec("ML-DSA-65"),
+            new FixedSeed(seed));
+        byte[] x509 = generator.generateKeyPair().getPublic().getEncoded();
+        return Arrays.copyOfRange(x509, x509.length - 1952, x509.length);
+    }
+
+    public static void main(String[] args) throws Exception {
+        HexFormat hex = HexFormat.of();
+        // ACVP ML-DSA keyGen (FIPS 204), ML-DSA-65, test case 26
+        byte[] xi = hex.parseHex(
+            "89FA68C4FB91EF4B99881FEEC9C101B9B58387D20AC49067FCD0948EE63ABDF7");
+        String expected =                // SHA-256 of the vector's public key
+            "2e1ce7bf4fa9e8fe95222ee73e72656b3fda0c15b5f0fc0f5906f4a20254c9e7";
+
+        byte[] pk = publicKey(xi);
+        byte[] rho = Arrays.copyOf(pk, 32);
+        System.out.println("Public key: " + pk.length + " bytes = rho (32) + t1 ("
+            + (pk.length - 32) + " = 6 x 256 x 10 bits / 8)");
+        System.out.println("rho starts " + hex.formatHex(rho, 0, 8));
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(pk);
+        System.out.println("Matches the ACVP vector: "
+            + expected.equals(hex.formatHex(digest)));
+        System.out.println("Same seed, same key: "
+            + Arrays.equals(pk, publicKey(xi)));
+        xi[0] ^= 1;
+        System.out.println("One seed bit changed, same rho: "
+            + Arrays.equals(rho, Arrays.copyOf(publicKey(xi), 32)));
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch7-pq-mldsa} (Java 25.0.5.1)}
+\label{lst:ch7-pq-mldsa-output}
+\begin{minted}[linenos=false]{text}
+Public key: 1952 bytes = rho (32) + t1 (1920 = 6 x 256 x 10 bits / 8)
+rho starts 27e3aeb52f14ab40
+Matches the ACVP vector: true
+Same seed, same key: true
+One seed bit changed, same rho: false
+\end{minted}
+\end{listing}
+
+The key that the \gls{jdk} makes from the test seed is the one in the \gls{acvp} file (Listing~\ref{lst:ch7-pq-mldsa-output}). It starts with $\rho$, followed by $t_1$ with 10 bits per coefficient. The same seed gives the same key again, and changing one bit of the seed changes $\rho$ too, since every seed is derived from $\xi$ by SHAKE256. That the generator reads the whole seed in one call is how Java 25.0.5.1 behaves, not a promise of the \gls{api}, so use this only in tests.
+
+\subsubsection{How FN-DSA (Falcon) Works}
+\label{sec:ch7-pq-fndsa}
+
+\gls{fndsa} is the Falcon submission, which \gls{nist} selected in 2022 and is turning into \gls{fips}~206. Like \gls{mldsa} it rests on lattices, but it follows another design, \emph{hash-and-sign}: the message is hashed to a point, and the signer uses a secret to find a short vector that leads to that point. It works with polynomials in $\mathbb{Z}_q[x]/(x^n + 1)$, with $n = 512$ or $1024$ and the small prime $q = 12\,289$.
+
+\begin{itemize}
+    \item \textbf{The public key.} The private key starts with two small random polynomials $f$ and $g$, and the public key is $h = g \cdot f^{-1} \bmod q$. The pairs $(s_1, s_2)$ with $s_1 + s_2 h = 0 \bmod q$ form a lattice, and $(-g, f)$ is one of its short vectors. Finding it from $h$ is the NTRU problem, again a search for short vectors.
+    \item \textbf{The trapdoor.} Key generation also solves the \emph{NTRU equation} $f G - g F = q$ for two more small polynomials $F$ and $G$. Then $f$, $g$, $F$ and $G$ form a \emph{short basis} of the lattice. The public $h$ only gives a basis of long vectors, which does not help to find short ones.
+\end{itemize}
+
+Signing and verification work as follows (Figure~\ref{fig:ch7-pq-fndsa}):
+
+\begin{enumerate}
+    \item Choose a random 40-byte salt $r$, and hash it with the message to a point $c$, a polynomial with coefficients modulo $q$. This step, HashToPoint, reads 16-bit numbers from SHAKE256 and keeps those below $5q = 61\,445$, reduced modulo $q$.
+    \item With the short basis, find a short pair $(s_1, s_2)$ with $s_1 + s_2 h = c \bmod q$. Anyone can find \emph{some} solution, for example $s_1 = c$ and $s_2 = 0$, but its coefficients are as large as $q$; only the trapdoor gives a short one.
+    \item If $\|(s_1, s_2)\|^2$, the sum of the squares of all the coefficients, is larger than a bound $\beta^2$, start again.
+    \item The signature is $r$ and $s_2$, in a compressed encoding; the verifier computes $s_1$ itself.
+    \item To verify, hash $r$ and the message to $c$ again, compute $s_1 = c - s_2 h \bmod q$ with coefficients centred around zero, and accept if $\|(s_1, s_2)\|^2 \le \beta^2$. That needs only one product of polynomials, so verification is fast.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\caption{FN-DSA (Falcon): the signer hashes the message to a point $c$ and uses the secret short basis to find a short $(s_1, s_2)$ with $s_1 + s_2 h = c$ (left); the verifier needs only $h$ to recompute $s_1$ and check the length (right)}
+\label{fig:ch7-pq-fndsa}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+]
+% ---------------- Panel 1: Sign ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-6.0);
+\node[font=\small\bfseries] at (3.3,0.5) {Sign};
+\node[ddata,minimum width=1.7cm] (sm) at (1.2,-0.2) {message $M$};
+\node[dgray,minimum width=2.2cm] (sr) at (4.8,-0.2) {salt $r$,\\40 random bytes};
+\node[dfn,minimum width=3.2cm] (sc) at (3.1,-1.45) {$c = \mathrm{HashToPoint}(r \,\|\, M)$};
+\node[dkey,minimum width=1.8cm] (sk) at (5.6,-2.75) {basis $f, g, F, G$};
+\node[dfn,minimum width=3.4cm] (ss) at (2.0,-2.75) {ffSampling: short $(s_1, s_2)$\\with $s_1 + s_2 h = c \bmod q$};
+\node[dfn,minimum width=3.4cm] (sn) at (2.0,-4.0) {$\|(s_1, s_2)\|^2 > \beta^2$?\\then sample again};
+\node[dout,minimum width=3.4cm] (so) at (2.0,-5.25) {signature $(r, \mathrm{Compress}(s_2))$};
+\draw[ar] (sm.south) -- (sm.south |- sc.north);
+\draw[ar] (sr.south) -- (sr.south |- sc.north);
+\draw[ar] (sc.south -| ss.north) -- (ss.north);
+\draw[ar] (sk) -- (ss);
+\draw[ar] (ss) -- (sn);
+\draw[ar] (sn) -- node[right] {no} (so);
+\draw[ar] (sr.east) -- ++(0.3,0) |- (so.east);
+% ---------------- Panel 2: Verify ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-6.0);
+\node[font=\small\bfseries] at (3.3,0.5) {Verify};
+\node[ddata,minimum width=1.7cm] (vm) at (0.9,-0.2) {message $M$};
+\node[ddata,minimum width=1.4cm] (vs) at (3.9,-0.2) {$(r, s_2)$};
+\node[dkey,minimum width=1.5cm] (vk) at (6.0,-0.2) {public $h$};
+\node[dfn,minimum width=3.2cm] (vc) at (2.0,-1.45) {$c = \mathrm{HashToPoint}(r \,\|\, M)$};
+\node[dfn,minimum width=3.2cm] (v1) at (3.3,-2.75) {$s_1 = c - s_2 h \bmod q$};
+\node[dout,minimum width=3.6cm] (vo) at (3.3,-4.0) {accept if $\|(s_1, s_2)\|^2 \le \beta^2$};
+\draw[ar] (vm.south) -- (vm.south |- vc.north);
+\draw[ar] ([xshift=-3mm]vs.south) -- ([xshift=-3mm]vs.south |- vc.north);
+\draw[ar] (vc.south) -- (vc.south |- v1.north);
+\draw[ar] ([xshift=3mm]vs.south) -- ([xshift=3mm]vs.south |- v1.north);
+\draw[ar] (vk.south) |- (v1.east);
+\draw[ar] (v1) -- (vo);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+The hard part is step~2: the short vector must be found without revealing the basis. The earlier NTRUSign scheme rounded the target to the lattice deterministically. Its signatures then filled a parallelepiped spanned by the secret basis, and in 2006 Nguyen and Regev learned its shape, and with it the private key, from about 400 signatures. Falcon draws $(s_1, s_2)$ instead from a discrete Gaussian distribution around the target, which reveals nothing about the basis; this is the hash-and-sign framework of Gentry, Peikert and Vaikuntanathan. To do it quickly it uses \emph{fast Fourier sampling}, a randomised nearest-plane algorithm that works on the \gls{fft} representation of the polynomials, which gives the name: \gls{fft} over NTRU lattices.
+
+Figure~\ref{fig:ch7-pq-fndsa-leak} shows the difference in two dimensions. Each point is the difference between a hashed point and the lattice vector that the signer chose for it, which is exactly what a signature $(s_1, s_2)$ is. With rounding, that difference is always $u\, b_1 + v\, b_2$, where $b_1$ and $b_2$ are the secret basis vectors and $u$ and $v$ lie between $-\tfrac12$ and $\tfrac12$. The points therefore fill the parallelogram spanned by the secret basis, and its edges can be measured from enough signatures. With Gaussian sampling the points form a round cloud whose width does not depend on the basis, so any short basis of the same lattice gives the same picture. The points in the figure come from a small random script, not from Falcon, which works in 1024 dimensions.
+
+\begin{figure}[htbp]
+\caption{Why Falcon samples from a Gaussian, shown in two dimensions: with the deterministic rounding of NTRUSign, the differences between the hashed points and their signatures fill a parallelogram whose edges are the secret basis (left); with Gaussian sampling they form a round cloud, the same for every basis (right)}
+\label{fig:ch7-pq-fndsa-leak}
+\centering
+\begin{tikzpicture}[every node/.append style={font=\scriptsize}]
+% ---------------- Panel 1: NTRUSign ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.0);
+\node[font=\small\bfseries] at (3.3,0.5) {Rounding (NTRUSign)};
+\begin{scope}[shift={(3.3,-2.15)},scale=3]
+\foreach \p in {(-0.19,-0.22),(-0.00,-0.21),(-0.01,-0.07),(-0.27,-0.08),(-0.30,-0.12),(-0.36,-0.30),(0.03,0.17),(-0.29,-0.22),(0.18,0.27),(0.03,-0.04),(0.20,-0.16),(0.18,-0.05),(-0.30,-0.27),(-0.05,0.14),(-0.18,-0.01),(0.06,-0.05),(-0.07,-0.23),(-0.34,-0.24),(0.10,-0.01),(-0.10,0.01),(-0.07,-0.12),(0.23,0.16),(-0.14,-0.01),(0.10,0.21),(0.10,-0.08),(0.21,-0.12),(0.01,0.13),(-0.22,-0.07),(-0.25,0.01),(0.18,0.09),(0.19,-0.03),(0.14,0.09),(0.04,-0.01),(0.31,0.31),(0.02,0.09),(-0.23,0.03),(0.20,0.30),(0.15,-0.06),(-0.03,0.07),(-0.30,-0.11),(-0.29,-0.27),(-0.21,0.07),(-0.29,-0.21),(0.01,0.18),(-0.27,-0.10),(0.11,0.22),(0.28,0.26),(-0.16,-0.09),(-0.00,0.19),(0.21,-0.11),(-0.26,-0.21),(-0.17,-0.06),(0.00,-0.11),(-0.33,-0.13),(-0.07,0.01),(0.32,0.19),(0.04,0.07),(0.01,-0.21),(0.31,0.23),(0.30,0.23),(-0.09,-0.07),(-0.22,0.00),(-0.37,-0.32),(-0.25,-0.24),(-0.20,-0.27),(-0.39,-0.28),(-0.28,-0.15),(-0.21,0.12),(-0.01,-0.17),(-0.19,-0.13),(-0.17,-0.23),(0.32,0.33),(-0.02,-0.02),(-0.34,-0.29),(-0.15,-0.16),(0.13,-0.13),(-0.20,0.16),(-0.06,-0.19),(-0.08,-0.25),(0.12,0.27),(0.27,0.17),(-0.18,-0.12),(-0.15,0.09),(0.08,0.16),(-0.17,-0.18),(0.30,0.32),(0.29,0.23),(0.25,0.19),(-0.17,-0.04),(-0.19,-0.29),(-0.34,-0.21),(-0.11,0.06),(0.27,0.05),(0.38,0.35),(0.25,0.01),(-0.23,-0.20),(-0.25,-0.22),(0.16,0.24),(0.21,0.05),(0.16,0.19),(-0.22,0.01),(0.32,0.23),(0.15,0.03),(-0.14,0.10),(-0.04,0.14),(0.27,0.03),(0.04,0.23),(0.07,-0.14),(-0.31,-0.26),(0.32,0.24)} { \fill[blue!70!black] \p circle[radius=0.012]; }
+\draw[red!70!black,thick] (-0.42,-0.365) -- (0.2,-0.185) -- (0.42,0.365) -- (-0.2,0.185) -- cycle;
+\node[red!70!black,below right] at (-0.11,-0.275) {$b_1$};
+\node[red!70!black,left] at (-0.31,-0.09) {$b_2$};
+\end{scope}
+\node[align=center] at (3.3,-4.3) {the shape is the secret short basis:\\about 400 signatures gave it away};
+% ---------------- Panel 2: Falcon ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.0);
+\node[font=\small\bfseries] at (3.3,0.5) {Gaussian sampling (Falcon)};
+\begin{scope}[shift={(3.3,-2.15)},scale=3]
+\foreach \p in {(0.15,-0.30),(-0.02,-0.03),(-0.23,-0.07),(0.34,0.03),(-0.02,-0.03),(0.18,-0.08),(0.15,-0.16),(0.03,0.10),(-0.08,0.27),(-0.25,-0.15),(-0.24,0.14),(0.29,-0.18),(-0.24,0.06),(0.15,-0.10),(0.19,-0.11),(-0.20,-0.04),(0.19,0.02),(0.09,0.20),(0.17,-0.54),(-0.31,0.05),(-0.13,-0.05),(-0.25,-0.03),(0.04,-0.18),(-0.33,-0.13),(-0.05,0.28),(-0.12,-0.01),(0.01,-0.18),(-0.07,0.03),(-0.17,-0.01),(-0.07,-0.18),(-0.21,-0.04),(0.19,-0.07),(0.10,-0.10),(-0.00,0.06),(0.17,-0.06),(0.07,0.08),(-0.33,0.12),(0.02,0.39),(-0.19,-0.34),(0.09,-0.07),(-0.07,-0.32),(0.10,0.12),(0.08,-0.02),(0.28,-0.09),(-0.23,0.02),(0.01,-0.02),(-0.30,0.14),(-0.10,0.17),(-0.13,0.28),(0.14,0.02),(-0.17,0.07),(-0.24,0.42),(-0.16,-0.01),(0.40,-0.04),(0.12,-0.02),(-0.04,0.36),(0.08,-0.42),(0.19,0.20),(0.19,-0.12),(-0.01,0.11),(0.29,-0.16),(-0.06,-0.17),(0.35,0.13),(-0.13,0.07),(0.36,-0.15),(0.05,-0.15),(0.23,-0.30),(0.26,-0.30),(-0.11,0.18),(0.17,-0.08),(0.19,0.20),(0.01,0.19),(0.19,0.30),(0.12,0.40),(-0.09,0.24),(-0.03,0.12),(0.09,0.18),(0.25,0.03),(0.28,0.03),(-0.13,-0.04),(-0.31,0.05),(0.05,0.04),(-0.10,0.04),(0.10,-0.17),(-0.23,-0.01),(0.15,-0.02),(0.12,-0.22),(-0.09,-0.11),(-0.13,0.19),(0.28,0.30),(-0.02,-0.39),(0.15,0.24),(0.21,-0.32),(-0.04,-0.08),(0.01,0.27),(-0.26,0.07),(-0.31,0.11),(0.27,-0.07),(-0.04,-0.01),(0.28,-0.06),(-0.16,0.20),(-0.46,0.43),(-0.21,-0.00),(-0.30,-0.01),(-0.05,0.55),(-0.30,0.22),(0.42,0.06),(0.03,0.26),(-0.17,-0.03),(-0.07,-0.11)} { \fill[blue!70!black] \p circle[radius=0.012]; }
+\draw[green!50!black,thick,dashed] (0,0) circle[radius=0.42];
+\end{scope}
+\node[align=center] at (3.3,-4.3) {a round cloud around the hashed point:\\nothing about the basis};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Only $s_2$ is sent. Its coefficients follow a Gaussian distribution with a standard deviation of about 165 for $n = 512$, so the encoding stores the sign, the seven low bits and the remaining high bits in unary, as a few zeros and a one. A typical coefficient thus takes about nine bits, and the length of a signature varies. \gls{fndsa}-512 has a public key of 897 bytes (a header byte and 512 coefficients of 14 bits), signatures of at most 666 bytes, the bound $\beta^2 = 34\,034\,726$ and category~1. \gls{fndsa}-1024 has a public key of 1793 bytes, signatures of at most 1280 bytes, $\beta^2 = 70\,265\,242$ and category~5.
+
+The price is floating point. Fast Fourier sampling needs double-precision arithmetic, which is hard to make constant-time and is missing or emulated on many small devices, and published side-channel attacks have recovered Falcon keys from the power use or electromagnetic emissions of signing. Key generation is complex too. Verification has none of these problems. That is why \gls{mldsa} is the default, and \gls{fndsa} is meant for places where size matters most, such as certificate chains and \gls{tls} handshakes.
+
+\gls{fips}~206 had not been published, not even as a draft, when this was written (December 2026). \gls{bc} implements the Falcon submission of the third round as \texttt{FALCON-512} and \texttt{FALCON-1024}, under experimental \glspl{oid} (1.3.9999.3.11 for \texttt{FALCON-512}), and the \gls{jdk} has nothing. The standard will have its own \glspl{oid} and may change details of the hashing and the encoding, so treat Falcon signatures made today as experimental.
+
+Verification is simple enough to write by hand. Listing~\ref{lst:ch7-pq-falcon} signs 1000 times with \gls{bc}'s \texttt{FALCON-512} and checks every signature with its own verifier: HashToPoint, the decoding of $h$ and $s_2$, the product $s_2 h$ with $x^{512} = -1$, and the norm. The \gls{jdk}'s SHAKE256 has a fixed output of 64 bytes (Listing~\ref{lst:ch4-xof}), and HashToPoint needs more than a kilobyte, so the program uses \gls{bc}'s \texttt{SHAKEDigest}.
+
+\needspace{6\baselineskip}
+\captionof{listing}{Falcon-512 signatures from Bouncy Castle, verified by hand}
+\label{lst:ch7-pq-falcon}
+\begin{minted}{java}
+package com.crypto.ch7;
+
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Security;
+import java.security.Signature;
+import java.util.Arrays;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.crypto.digests.SHAKEDigest;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** Falcon-512 from Bouncy Castle, with the signature also checked by hand. */
+public class FalconByHand {
+    static final int N = 512, Q = 12289;
+    static final long BOUND = 34_034_726;       // floor(beta^2) for Falcon-512
+
+    /** HashToPoint: SHAKE256(nonce || message), 16-bit samples below 5q. */
+    static int[] hashToPoint(byte[] nonce, byte[] msg) {
+        SHAKEDigest shake = new SHAKEDigest(256);
+        shake.update(nonce, 0, nonce.length);
+        shake.update(msg, 0, msg.length);
+        int[] c = new int[N];
+        byte[] two = new byte[2];
+        for (int i = 0; i < N; ) {
+            shake.doOutput(two, 0, 2);
+            int t = ((two[0] & 0xff) << 8) | (two[1] & 0xff);
+            if (t < 5 * Q) c[i++] = t % Q;
+        }
+        return c;
+    }
+
+    /** Public key: a header byte, then 512 coefficients of 14 bits each. */
+    static int[] decodeKey(byte[] pk) {
+        int[] h = new int[N];
+        for (int i = 0; i < N; i++) h[i] = bits(pk, 8 + 14 * i, 14);
+        return h;
+    }
+
+    /** Signature: header, 40-byte nonce, then s2 compressed (sign, 7 bits, unary). */
+    static int[] decompress(byte[] sig) {
+        int[] s2 = new int[N];
+        int pos = 41 * 8;
+        for (int i = 0; i < N; i++) {
+            int negative = bits(sig, pos++, 1);
+            int value = bits(sig, pos, 7);
+            pos += 7;
+            while (bits(sig, pos++, 1) == 0) value += 128;
+            s2[i] = negative == 1 ? -value : value;
+        }
+        return s2;
+    }
+
+    static int bits(byte[] data, int start, int count) {    // big-endian bit field
+        int v = 0;
+        for (int i = start; i < start + count; i++) {
+            v = (v << 1) | ((data[i / 8] >> (7 - i % 8)) & 1);
+        }
+        return v;
+    }
+
+    /** Accepts if s1 = c - s2*h mod (q, x^512 + 1) and (s1, s2) is short. */
+    static long norm(byte[] pk, byte[] msg, byte[] sig) {
+        int[] h = decodeKey(pk), s2 = decompress(sig);
+        int[] c = hashToPoint(Arrays.copyOfRange(sig, 1, 41), msg);
+        long[] s2h = new long[N];
+        for (int i = 0; i < N; i++) {
+            for (int j = 0; j < N; j++) {
+                long p = (long) s2[i] * h[j];
+                if (i + j < N) s2h[i + j] += p;
+                else s2h[i + j - N] -= p;                 // x^512 = -1
+            }
+        }
+        long sum = 0;
+        for (int i = 0; i < N; i++) {
+            long s1 = Math.floorMod(c[i] - s2h[i], Q);
+            if (s1 > Q / 2) s1 -= Q;                      // centre around zero
+            sum += s1 * s1 + (long) s2[i] * s2[i];
+        }
+        return sum;
+    }
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        KeyPair pair = KeyPairGenerator.getInstance("FALCON-512", "BC")
+            .generateKeyPair();
+        byte[] pk = SubjectPublicKeyInfo.getInstance(pair.getPublic().getEncoded())
+            .getPublicKeyData().getOctets();
+        byte[] msg = "firmware 1.0".getBytes(StandardCharsets.UTF_8);
+        Signature signer = Signature.getInstance("FALCON-512", "BC");
+        int min = Integer.MAX_VALUE, max = 0, total = 0, accepted = 0;
+        byte[] sig = null;
+        for (int i = 0; i < 1000; i++) {
+            signer.initSign(pair.getPrivate());
+            signer.update(msg);
+            sig = signer.sign();
+            min = Math.min(min, sig.length);
+            max = Math.max(max, sig.length);
+            total += sig.length;
+            if (norm(pk, msg, sig) <= BOUND) accepted++;
+        }
+        signer.initVerify(pair.getPublic());
+        signer.update(msg);
+        System.out.println("Public key " + pk.length + " bytes; 1000 signatures: "
+            + min + " to " + max + " bytes, mean " + total / 1000);
+        System.out.println("BC verifies: " + signer.verify(sig)
+            + ", accepted by hand: " + accepted + " of 1000");
+        System.out.println("Norm^2 of the last one: " + norm(pk, msg, sig)
+            + ", bound " + BOUND);
+        byte[] other = "firmware 6.6".getBytes(StandardCharsets.UTF_8);
+        System.out.println("Same signature, other message: norm^2 "
+            + norm(pk, other, sig));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of Listing~\ref{lst:ch7-pq-falcon} (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch7-pq-falcon-output}
+\begin{minted}[linenos=false]{text}
+Public key 897 bytes; 1000 signatures: 649 to 661 bytes, mean 655
+BC verifies: true, accepted by hand: 1000 of 1000
+Norm^2 of the last one: 28712364, bound 34034726
+Same signature, other message: norm^2 6249361823
+\end{minted}
+\end{listing}
+
+All 1000 signatures pass both checks (Listing~\ref{lst:ch7-pq-falcon-output}), and their lengths, 647 to 663 bytes, stay below the limit of 666. The squared norm of a valid signature is about $2n\sigma^2 \approx 2.8 \times 10^7$ on average, a little under the bound. For another message, $s_1 = c' - s_2 h$ is a random-looking polynomial with coefficients spread over $(-q/2, q/2]$, and its squared norm is about $n q^2 / 12 \approx 6.4 \times 10^9$, almost 200 times the bound. A real verifier must also reject encodings that are not canonical, such as a header for another $n$, a negative zero, a coefficient above 2047 or padding bits that are not zero; the listing leaves these checks out.
+
+\subsubsection{How LMS and HSS Work}
+\label{sec:ch7-pq-stateful}
+
+The Lamport scheme of Section~\ref{sec:ch4-pq} signs with a hash function alone, but each key signs only once, and its keys are kilobytes long. \gls{lms} (\gls{rfc}~8554) fixes both problems with two ideas: Winternitz one-time keys, which sign several bits with one hash chain, and a Merkle tree, which puts many one-time keys under one public key.
+
+\paragraph{One-time keys.} \gls{lmots}, the one-time part, uses SHA-256 with $n = 32$ bytes and a Winternitz parameter $w$ of 1, 2, 4 or 8 bits. Its private key is $p$ random 32-byte values $x_i$, in practice derived from a seed. Hashing each of them $2^w - 1$ times gives the end of its \emph{chain}, and the hash of all $p$ chain ends is the one-time public key $K$. To sign a message $M$, the signer:
+
+\begin{enumerate}
+    \item chooses a random 32-byte value $C$ and computes $Q = H(I \,\|\, q \,\|\, \texttt{D\_MESG} \,\|\, C \,\|\, M)$, where $I$ is a 16-byte identifier of the key pair, $q$ the number of the one-time key and \texttt{D\_MESG} a constant that marks a message hash;
+    \item appends a 16-bit checksum, $\sum_i (2^w - 1 - a_i)$ over the $w$-bit digits $a_i$ of $Q$, and splits the result into $p$ digits;
+    \item for each digit $a_i$, publishes chain $i$ after $a_i$ hash steps (Figure~\ref{fig:ch7-pq-wots}).
+\end{enumerate}
+
+The verifier finishes each chain with $2^w - 1 - a_i$ more steps, hashes the ends together, and gets a candidate for $K$. Anyone can move \emph{forward} along a chain, so without the checksum an attacker could raise a digit and sign a different message. But raising any digit of $Q$ lowers the checksum, and lowering a digit means going backwards along a chain, which means inverting the hash (Figure~\ref{fig:ch7-pq-wots-checksum}). Every hash in a chain also includes $I$, $q$, the chain number $i$ and the step $j$, so no two hash calls in the whole system compute the same function, and an attacker cannot attack many of them at once.
+
+The parameter $w$ trades size for time. With $w = 1$, a one-time signature has $p = 265$ chains of one step each; with $w = 8$ it has only 34 chains, but each is 255 steps long. The common choice $w = 4$ gives 67 chains of 15 steps and a one-time signature of $4 + 32 + 67 \times 32 = 2180$ bytes.
+
+\begin{figure}[htbp]
+\caption{One Winternitz chain of LM-OTS with $w = 4$: the signer hashes the secret $x_i$ as many times as the digit $a_i$ to be signed (left), and the verifier finishes the chain to the public end, step 15 (right)}
+\label{fig:ch7-pq-wots}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+  ch/.style={draw,minimum width=0.62cm,minimum height=0.5cm,inner sep=1pt},
+  chd/.style={ch,fill=orange!35,thick},
+  chs/.style={ch,fill=yellow!30},
+  chp/.style={ch,fill=white},
+  chg/.style={ch,fill=gray!20},
+]
+% ---------------- Panel 1: Sign ----------------
+\draw[dashed,rounded corners=6pt] (-0.4,0.85) rectangle (6.8,-3.1);
+\node[font=\small\bfseries] at (3.2,0.5) {Sign digit $a_i = 5$};
+\node[chs] (a0) at (0,-0.4) {$x_i$};
+\node[chp] (a1) at (0.95,-0.4) {1};
+\node (a2) at (1.85,-0.4) {$\cdots$};
+\node[chd] (a5) at (2.75,-0.4) {5};
+\node[chg] (a6) at (3.7,-0.4) {6};
+\node (a7) at (4.6,-0.4) {$\cdots$};
+\node[chg] (a15) at (5.5,-0.4) {15};
+\draw[ar,thick] (a0) -- (a1);
+\draw[ar,thick] (a1) -- (a2);
+\draw[ar,thick] (a2) -- (a5);
+\draw[ar,gray] (a5) -- (a6);
+\draw[ar,gray] (a6) -- (a7);
+\draw[ar,gray] (a7) -- (a15);
+\node[align=center] at (1.4,-1.15) {signer: 5 hash steps};
+\node[align=center,gray] at (4.6,-1.15) {not computed};
+\node[dout,minimum width=5.6cm] at (3.0,-2.25) {signature value $y_i$ = step 5 of chain $i$};
+% ---------------- Panel 2: Verify ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.4,0.85) rectangle (6.8,-3.1);
+\node[font=\small\bfseries] at (3.2,0.5) {Verify digit $a_i = 5$};
+\node[chg] (b0) at (0,-0.4) {$x_i$};
+\node[chg] (b1) at (0.95,-0.4) {1};
+\node (b2) at (1.85,-0.4) {$\cdots$};
+\node[chd] (b5) at (2.75,-0.4) {5};
+\node[chp] (b6) at (3.7,-0.4) {6};
+\node (b7) at (4.6,-0.4) {$\cdots$};
+\node[chs] (b15) at (5.5,-0.4) {15};
+\draw[ar,gray] (b0) -- (b1);
+\draw[ar,gray] (b1) -- (b2);
+\draw[ar,gray] (b2) -- (b5);
+\draw[ar,thick] (b5) -- (b6);
+\draw[ar,thick] (b6) -- (b7);
+\draw[ar,thick] (b7) -- (b15);
+\node[align=center,gray] at (1.4,-1.15) {secret, unknown};
+\node[align=center] at (4.6,-1.15) {verifier: $15 - 5 = 10$ steps};
+\node[dout,minimum width=5.6cm] at (3.0,-2.25) {chain end, hashed with the other $p - 1$\\into the one-time public key $K$};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\begin{figure}[H]
+\caption{Why LM-OTS has a checksum, with $w = 4$: anyone can hash forward, so a signature of digit 5 gives one of digit 8 (left); raising a message digit lowers the checksum digit, which would mean going back along its chain (right)}
+\label{fig:ch7-pq-wots-checksum}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  ar/.style={-{Latex[length=1.6mm]}},
+  ch/.style={draw,minimum width=0.55cm,minimum height=0.45cm,inner sep=1pt},
+  chd/.style={ch,fill=orange!35,thick},
+  chf/.style={ch,fill=red!25,thick,draw=red!70!black},
+  chp/.style={ch,fill=white},
+  chs/.style={ch,fill=yellow!30},
+]
+% ---------------- Panel 1: no checksum ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-3.75);
+\node[font=\small\bfseries] at (3.3,0.5) {Without a checksum};
+\node[anchor=west] at (0.0,0.0) {message digit};
+\node[chs] (a0) at (0.3,-0.6) {$x$};
+\node (a1) at (1.1,-0.6) {$\cdots$};
+\node[chd] (a5) at (1.9,-0.6) {5};
+\node[chf] (a6) at (2.7,-0.6) {6};
+\node[chf] (a7) at (3.5,-0.6) {7};
+\node[chf] (a8) at (4.3,-0.6) {8};
+\node (a9) at (5.1,-0.6) {$\cdots$};
+\node[chp] (a15) at (5.9,-0.6) {15};
+\draw[ar] (a0) -- (a1); \draw[ar] (a1) -- (a5);
+\draw[ar,red!70!black,thick] (a5) -- (a6);
+\draw[ar,red!70!black,thick] (a6) -- (a7);
+\draw[ar,red!70!black,thick] (a7) -- (a8);
+\draw[ar] (a8) -- (a9); \draw[ar] (a9) -- (a15);
+\node at (1.9,-1.15) {signed};
+\node[red!70!black] at (3.9,-1.15) {anyone hashes 3 times};
+\node[dout,minimum width=5.6cm,fill=red!15] at (3.3,-2.45) {a valid value for digit 8:\\a forgery for another message};
+% ---------------- Panel 2: checksum ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-3.75);
+\node[font=\small\bfseries] at (3.3,0.5) {With the checksum $15 - a$};
+\node[anchor=west] at (0.0,0.0) {message digit: 5 signed, 8 wanted};
+\node[chs] (b0) at (0.3,-0.6) {$x$};
+\node (b1) at (1.1,-0.6) {$\cdots$};
+\node[chd] (b5) at (1.9,-0.6) {5};
+\node (b6) at (2.9,-0.6) {$\cdots$};
+\node[chf] (b8) at (3.9,-0.6) {8};
+\node (b9) at (4.9,-0.6) {$\cdots$};
+\node[chp] (b15) at (5.9,-0.6) {15};
+\draw[ar] (b0) -- (b1); \draw[ar] (b1) -- (b5);
+\draw[ar,red!70!black,thick] (b5) -- (b6);
+\draw[ar,red!70!black,thick] (b6) -- (b8);
+\draw[ar] (b8) -- (b9); \draw[ar] (b9) -- (b15);
+\node[anchor=west] at (0.0,-1.25) {checksum digit: 10 signed, 7 needed};
+\node[chs] (c0) at (0.3,-1.85) {$x'$};
+\node (c1) at (1.1,-1.85) {$\cdots$};
+\node[chf] (c7) at (1.9,-1.85) {7};
+\node (c8) at (2.9,-1.85) {$\cdots$};
+\node[chd] (c10) at (3.9,-1.85) {10};
+\node (c11) at (4.9,-1.85) {$\cdots$};
+\node[chp] (c15) at (5.9,-1.85) {15};
+\draw[ar] (c0) -- (c1); \draw[ar] (c1) -- (c7);
+\draw[ar] (c7) -- (c8); \draw[ar] (c8) -- (c10);
+\draw[ar] (c10) -- (c11); \draw[ar] (c11) -- (c15);
+\draw[ar,red!70!black,thick,dashed] (c10.south) to[out=-150,in=-30] node[below] {back 3 steps: invert the hash} (c7.south);
+\node[align=center] at (3.3,-3.25) {every forgery must go back in some chain};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+The same picture shows why a one-time key must never sign twice. Two signatures reveal up to two positions in every chain, and a forger can start from the lower one. A message whose digits are all at least the lower of the two values in each chain, checksum digits included, can then be signed by hashing forward. With $w = 4$, a random message passes this test for the 64 message digits with a probability of about $2^{-33}$, so a forger finds one after a few billion tries. The state of \gls{lms} and \gls{xmss} exists to prevent this.
+
+\paragraph{The tree.} A Merkle tree (Appendix~\ref{app:merkle}) puts $2^h$ one-time public keys under one root. The nodes are numbered from 1 at the root, so the leaves are $2^h$ to $2^{h+1} - 1$. Node $r$ is the hash of $I$, $r$, a constant and either a one-time public key (for a leaf) or its two children. The public key is the root with $I$ and the two parameter types, 56 bytes. A signature holds the index $q$ of the leaf it uses, the one-time signature and the $h$ hashes of the authentication path from that leaf to the root.
+
+Figure~\ref{fig:ch7-pq-merkle} shows a tree of height 3 that has already used two leaves. To verify, the verifier finishes the hash chains to get the one-time public key, hashes it to leaf $q$, climbs to the root with the path, and compares the result with the public key.
+
+\gls{hss} stacks up to eight levels of \gls{lms} trees: each tree signs the public key of a tree on the level below, and only the bottom tree signs messages. The number of signatures is the product of the leaves on all levels, but key generation needs only the first tree of each level. An \gls{hss} public key is the number of levels followed by the \gls{lms} public key of the top tree, 60 bytes. An \gls{hss} signature holds the number of signed public keys, each signature with the public key it signs, and finally the signature of the message.
 
 \begin{figure}[htbp]
 \caption{LMS signing with a Merkle tree of height 3, after two signatures, and verification}
@@ -2092,6 +3217,564 @@ Signatures made: 32, then InvalidKeyException: private key exhausted
 
 Listing~\ref{lst:ch7-pq-lms-output} shows the output with Java 25.0.5.1 and Bouncy Castle 1.87. The sizes follow from \gls{rfc}~8554. The raw public key is 60 bytes: the number of \gls{hss} levels, the two parameter types, a 16-byte identifier and the 32-byte root; the X.509 header brings it to 80. The one-time signature is $4 + 32 + 67 \times 32 = 2180$ bytes, the \gls{lms} signature adds the index, a type and five path hashes, $4 + 2180 + 4 + 5 \times 32 = 2348$ bytes, and the \gls{hss} signature that the \gls{jdk} expects adds 4 bytes for the number of signed lower trees. \gls{bc} counts the leaves in the private key object: after the first signature 31 are left. The copy saved before that signature still holds index 0, so it signs a second message with leaf 0, the very mistake SP~800-208 guards against. After 32 signatures the key refuses to sign.
 
+Verification needs nothing but SHA-256. Listing~\ref{lst:ch7-pq-lms-hand} implements it from \gls{rfc}~8554: \texttt{verifyLms} recomputes the one-time key from the chains and climbs to the root, and \texttt{verifyHss} walks down the levels, each verifying the public key of the next. The program signs with \gls{bc}, first with one level and then with two, and compares its result with the \gls{jdk}.
+
+\needspace{6\baselineskip}
+\captionof{listing}{HSS/LMS verification by hand, compared with the JDK}
+\label{lst:ch7-pq-lms-hand}
+\begin{minted}{java}
+package com.crypto.ch7;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PublicKey;
+import java.security.Security;
+import java.security.Signature;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.crypto.params.LMOtsParameters;
+import org.bouncycastle.crypto.params.LMSigParameters;
+import org.bouncycastle.jcajce.spec.LMSHSSKeyGenParameterSpec;
+import org.bouncycastle.jcajce.spec.LMSKeyGenParameterSpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** HSS/LMS verification by hand (RFC 8554), compared with the JDK. */
+public class LmsByHand {
+    static final int D_PBLC = 0x8080, D_MESG = 0x8181, D_LEAF = 0x8282,
+        D_INTR = 0x8383;
+    // LM-OTS types 1-4 (SHA-256, n = 32): Winternitz w, chains p, shift ls
+    static final int[] W = {0, 1, 2, 4, 8}, P = {0, 265, 133, 67, 34},
+        LS = {0, 7, 6, 4, 0};
+    static final int[] H = {0, 0, 0, 0, 0, 5, 10, 15, 20, 25};   // LMS types 5-9
+
+    static byte[] hash(byte[]... parts) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        for (byte[] part : parts) md.update(part);
+        return md.digest();
+    }
+
+    static byte[] u32(int x) { return ByteBuffer.allocate(4).putInt(x).array(); }
+
+    static byte[] u16(int x) { return new byte[] {(byte) (x >> 8), (byte) x}; }
+
+    static int coef(byte[] s, int i, int w) {                // i-th w-bit digit
+        return (s[i * w / 8] >> (8 - w * (i % (8 / w)) - w)) & ((1 << w) - 1);
+    }
+
+    /** One LMS signature over msg, checked against an LMS public key. */
+    static boolean verifyLms(byte[] key, byte[] msg, byte[] sig) throws Exception {
+        ByteBuffer k = ByteBuffer.wrap(key), s = ByteBuffer.wrap(sig);
+        int lmsType = k.getInt(), otsType = k.getInt();
+        byte[] id = new byte[16], root = new byte[32], c = new byte[32];
+        k.get(id).get(root);
+        int q = s.getInt();
+        if (s.getInt() != otsType || q >= 1 << H[lmsType]) return false;
+        s.get(c);
+        int w = W[otsType], max = (1 << w) - 1;
+
+        // LM-OTS: digest of the message, then w-bit digits and a checksum
+        byte[] qc = Arrays.copyOf(hash(id, u32(q), u16(D_MESG), c, msg), 34);
+        int sum = 0;
+        for (int i = 0; i < 256 / w; i++) sum += max - coef(qc, i, w);
+        sum <<= LS[otsType];
+        qc[32] = (byte) (sum >> 8);
+        qc[33] = (byte) sum;
+        MessageDigest otsKey = MessageDigest.getInstance("SHA-256");
+        otsKey.update(id);
+        otsKey.update(u32(q));
+        otsKey.update(u16(D_PBLC));
+        for (int i = 0; i < P[otsType]; i++) {         // finish every chain
+            byte[] y = new byte[32];
+            s.get(y);
+            for (int j = coef(qc, i, w); j < max; j++) {
+                y = hash(id, u32(q), u16(i), new byte[] {(byte) j}, y);
+            }
+            otsKey.update(y);
+        }
+
+        // LMS: hash the one-time key into leaf q and climb to the root
+        if (s.getInt() != lmsType) return false;
+        int node = (1 << H[lmsType]) + q;
+        byte[] t = hash(id, u32(node), u16(D_LEAF), otsKey.digest());
+        while (node > 1) {
+            byte[] sibling = new byte[32];
+            s.get(sibling);
+            t = (node & 1) == 1
+                ? hash(id, u32(node / 2), u16(D_INTR), sibling, t)
+                : hash(id, u32(node / 2), u16(D_INTR), t, sibling);
+            node /= 2;
+        }
+        return !s.hasRemaining() && MessageDigest.isEqual(t, root);
+    }
+
+    static int lmsSigLength(byte[] sig, int off) {
+        int p = P[ByteBuffer.wrap(sig).getInt(off + 4)];
+        int lmsType = ByteBuffer.wrap(sig).getInt(off + 40 + p * 32);
+        return 44 + p * 32 + H[lmsType] * 32;
+    }
+
+    /** HSS: each level signs the public key of the level below it. */
+    static boolean verifyHss(byte[] pub, byte[] msg, byte[] sig) throws Exception {
+        int levels = ByteBuffer.wrap(pub).getInt();
+        if (ByteBuffer.wrap(sig).getInt() != levels - 1) return false;   // Nspk
+        byte[] key = Arrays.copyOfRange(pub, 4, pub.length);
+        int off = 4;
+        for (int i = 0; i < levels; i++) {
+            int len = lmsSigLength(sig, off);
+            byte[] lmsSig = Arrays.copyOfRange(sig, off, off + len);
+            off += len;
+            byte[] signed = msg;
+            if (i < levels - 1) {                        // a signed public key
+                signed = Arrays.copyOfRange(sig, off, off + 56);
+                off += 56;
+            }
+            if (!verifyLms(key, signed, lmsSig)) return false;
+            key = signed;
+        }
+        return off == sig.length;
+    }
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        LMSKeyGenParameterSpec h5 = new LMSKeyGenParameterSpec(
+            LMSigParameters.lms_sha256_n32_h5, LMOtsParameters.sha256_n32_w4);
+        KeyPairGenerator lms = KeyPairGenerator.getInstance("LMS", "BC");
+        for (int levels = 1; levels <= 2; levels++) {
+            if (levels == 1) lms.initialize(h5);
+            else lms.initialize(new LMSHSSKeyGenParameterSpec(h5, h5));
+            KeyPair pair = lms.generateKeyPair();
+            byte[] msg = "firmware 1.0".getBytes(StandardCharsets.UTF_8);
+            Signature signer = Signature.getInstance("LMS", "BC");
+            signer.initSign(pair.getPrivate());
+            signer.update(msg);
+            byte[] sig = signer.sign();
+
+            byte[] pub = SubjectPublicKeyInfo.getInstance(pair.getPublic()
+                .getEncoded()).getPublicKeyData().getOctets();
+            PublicKey jdkKey = KeyFactory.getInstance("HSS/LMS")
+                .generatePublic(new X509EncodedKeySpec(pair.getPublic()
+                    .getEncoded()));
+            Signature jdk = Signature.getInstance("HSS/LMS");
+            jdk.initVerify(jdkKey);
+            jdk.update(msg);
+            byte[] other = "firmware 6.6".getBytes(StandardCharsets.UTF_8);
+            System.out.printf("%d level(s): signature %d bytes, by hand %b, JDK %b,"
+                + " other message %b%n", levels, sig.length, verifyHss(pub, msg, sig),
+                jdk.verify(sig), verifyHss(pub, other, sig));
+        }
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of Listing~\ref{lst:ch7-pq-lms-hand} (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch7-pq-lms-hand-output}
+\begin{minted}[linenos=false]{text}
+1 level(s): signature 2352 bytes, by hand true, JDK true, other message false
+2 level(s): signature 4756 bytes, by hand true, JDK true, other message false
+\end{minted}
+\end{listing}
+
+The verifier by hand and the \gls{jdk} agree (Listing~\ref{lst:ch7-pq-lms-hand-output}). The two-level signature is $4 + 2348 + 56 + 2348 = 4756$ bytes: the number of signed keys, the signature of the top tree, the public key of the lower tree it signs, and the signature of the message. In a separate run, the same \texttt{verifyHss} and the \gls{jdk} both accepted Test Case~1 of Appendix~F of \gls{rfc}~8554, a key with two levels and $w = 8$, and both rejected it after one bit of the message was changed.
+
+
+\subsubsection{How XMSS Works}
+\label{sec:ch7-pq-xmss}
+
+\gls{xmss} (\gls{rfc}~8391) has the same structure as \gls{lms}: Winternitz one-time keys under a Merkle tree, the leaf index as state, and a multi-tree form. It was designed so that its security proof needs weaker properties of the hash function than collision resistance, and that changes how it hashes:
+
+\begin{itemize}
+    \item \textbf{Masked chains.} Its one-time scheme, \gls{wots}, uses $w = 16$, which for $n = 32$ gives 67 chains. Each chain step computes $F(\mathit{KEY}, t \oplus \mathit{BM})$: the value is first XORed with a bitmask and then hashed with a key (Figure~\ref{fig:ch7-pq-xmss}). A \gls{prf} makes both from a public seed and the \emph{address} of the step: the tree, the leaf, the chain and the step number.
+    \item \textbf{L-trees.} The 67 chain ends of a one-time key are combined into a leaf by a small binary tree, the L-tree, instead of one long hash.
+    \item \textbf{Masked trees.} Every node of the trees is $H(\mathit{KEY}, (\mathit{left} \oplus \mathit{BM}_0) \,\|\, (\mathit{right} \oplus \mathit{BM}_1))$, with a key and masks for each position.
+    \item \textbf{A randomised message hash.} The signer computes $r = \mathrm{PRF}(\mathit{SK\_PRF}, \mathit{idx})$ from the index and hashes the message with $r$, the root and the index, so a collision of the hash function found in advance is of no use.
+\end{itemize}
+
+\begin{figure}[htbp]
+\caption{XMSS: each WOTS+ chain step masks its input and uses a key, both derived from the public seed and the address of the step (left); XMSS\textsuperscript{MT} with $d = 2$ layers, where a leaf of the top tree signs the root of a tree below (right)}
+\label{fig:ch7-pq-xmss}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+  lf/.style={draw,circle,inner sep=0pt,minimum size=2.2mm,fill=white},
+  lfu/.style={lf,fill=gray!40},
+  lfc/.style={lf,fill=orange!50,thick},
+]
+% ---------------- Panel 1: one WOTS+ step ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.2);
+\node[font=\small\bfseries] at (3.3,0.5) {One WOTS+ chain step};
+\node[ddata,minimum width=1.9cm] (xin) at (1.3,-0.3) {value $t$ at step $j$};
+\node[dgray,minimum width=2.9cm] (xad) at (4.9,-0.3) {SEED and address\\(chain $i$, step $j$, ...)};
+\node[dfn,minimum width=2.9cm] (xprf) at (4.9,-1.7) {PRF: key $\mathit{KEY}$\\and bitmask $\mathit{BM}$};
+\node[dxor] (xx) at (1.3,-1.7) {};
+\node[dfn,minimum width=2.2cm] (xf) at (1.3,-3.0) {$F(\mathit{KEY}, \cdot)$};
+\node[dout,minimum width=2.2cm] (xo) at (1.3,-4.3) {value at step $j + 1$};
+\draw[ar] (xin) -- (xx);
+\draw[ar] (xad) -- (xprf);
+\draw[ar] (xprf) -- node[above] {$\mathit{BM}$} (xx);
+\draw[ar] (xprf.south) |- node[pos=0.75,above] {$\mathit{KEY}$} (xf.east);
+\draw[ar] (xx) -- (xf);
+\draw[ar] (xf) -- (xo);
+% ---------------- Panel 2: XMSS^MT ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.2);
+\node[font=\small\bfseries] at (3.3,0.5) {XMSS\textsuperscript{MT}, $d = 2$};
+% top tree
+\draw[fill=blue!8] (3.3,-0.1) -- (1.5,-1.6) -- (5.1,-1.6) -- cycle;
+\node[dkey,minimum width=1.3cm,minimum height=0.45cm] (root) at (3.3,0.05) {root = public};
+\node at (3.3,-1.1) {layer 1};
+\foreach \x in {1.75,2.25,2.75,3.25,3.75,4.25,4.85} { \node[lf] at (\x,-1.6) {}; }
+\node[lfu] at (1.75,-1.6) {};
+\node[lfc] (top) at (2.25,-1.6) {};
+% bottom trees
+\draw[fill=blue!8] (1.5,-2.8) -- (0.2,-4.1) -- (2.8,-4.1) -- cycle;
+\draw[fill=blue!8] (5.1,-2.8) -- (3.8,-4.1) -- (6.4,-4.1) -- cycle;
+\node at (1.5,-3.6) {layer 0};
+\node at (5.1,-3.6) {layer 0};
+\foreach \x in {0.45,0.85,1.25,1.65,2.05,2.55} { \node[lfu] at (\x,-4.1) {}; }
+\node[lfc] (cur) at (2.55,-4.1) {};
+\foreach \x in {4.05,4.45,4.85,5.25,5.65,6.15} { \node[lf] at (\x,-4.1) {}; }
+\node[lf] at (2.05,-4.1) {};
+\draw[ar,orange!70!black,thick] (top) -- node[right,black,pos=0.4] {signs its root} (1.5,-2.8);
+\node at (5.1,-2.4) {next tree, made later};
+\node[align=center] (msg) at (2.55,-4.75) {signs the message};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+The public key is a 4-byte code for the parameter set, the root and the public seed: $4 + 32 + 32 = 68$ bytes. A signature holds the index (4 bytes), $r$, the 67 chain values and the authentication path: $4 + 32 + 67 \times 32 + 10 \times 32 = 2500$ bytes for a tree of height 10. \gls{xmss}\textsuperscript{MT} splits a tree of height $h$ into $d$ layers of trees of height $h/d$, like \gls{hss}, and its signature holds $d$ one-time signatures with their paths.
+
+\gls{rfc}~8391 defines sets with SHA-256, SHA-512, SHAKE128 and SHAKE256, with tree heights of 10, 16 and 20 for \gls{xmss} and 20 to 60 for \gls{xmss}\textsuperscript{MT}. SP~800-208 approves only those with SHA-256 or SHAKE256 and $n = 32$, and adds sets with $n = 24$ bytes; the same holds for \gls{lms}, where \gls{rfc}~9858 adds the matching sets. Compared with \gls{lms}, \gls{xmss} needs more hash calls for its masks and keys, for signatures of about the same size. \gls{lms} is simpler, and it is the one the \gls{jdk} verifies; \gls{xmss} is only in \gls{bc}, in both of its providers. Both have the same problem with state.
+
+Listing~\ref{lst:ch7-pq-xmss} makes \gls{xmss} keys with trees of height 10 and 16, and \gls{xmss}\textsuperscript{MT} keys with $2^{20}$ leaves in 2 and 4 layers. Then it shows how the index moves. \gls{bc} can also split off a \emph{shard}: a separate private key that owns a range of indices, so that two signers never share one.
+
+\needspace{6\baselineskip}
+\captionof{listing}{XMSS and XMSS\textsuperscript{MT} keys and signatures from Bouncy Castle}
+\label{lst:ch7-pq-xmss}
+\begin{minted}{java}
+package com.crypto.ch7;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Security;
+import java.security.Signature;
+import java.security.spec.AlgorithmParameterSpec;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.jcajce.interfaces.XMSSMTPrivateKey;
+import org.bouncycastle.jcajce.interfaces.XMSSPrivateKey;
+import org.bouncycastle.jcajce.spec.XMSSMTParameterSpec;
+import org.bouncycastle.jcajce.spec.XMSSParameterSpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** XMSS and XMSS^MT from Bouncy Castle: sizes, key generation time and state. */
+public class XmssSignature {
+    static final byte[] MSG = "firmware 1.0".getBytes(StandardCharsets.UTF_8);
+
+    static KeyPair show(String alg, AlgorithmParameterSpec spec, String name)
+            throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance(alg, "BC");
+        generator.initialize(spec);
+        long start = System.nanoTime();
+        KeyPair pair = generator.generateKeyPair();
+        long ms = (System.nanoTime() - start) / 1_000_000;
+
+        Signature signer = Signature.getInstance(alg, "BC");
+        signer.initSign(pair.getPrivate());
+        signer.update(MSG);
+        byte[] sig = signer.sign();
+        signer.initVerify(pair.getPublic());
+        signer.update(MSG);
+        int pub = SubjectPublicKeyInfo.getInstance(pair.getPublic().getEncoded())
+            .getPublicKeyData().getOctets().length;
+        long left = pair.getPrivate() instanceof XMSSPrivateKey k
+            ? k.getUsagesRemaining() : ((XMSSMTPrivateKey) pair.getPrivate())
+                .getUsagesRemaining();
+        System.out.printf("%-20s keys %6d ms, pub %d, sig %d, valid %b, left %d%n",
+            name, ms, pub, sig.length, signer.verify(sig), left);
+        return pair;
+    }
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        KeyPair small = show("XMSS", XMSSParameterSpec.SHA2_10_256,
+            "XMSS-SHA2_10_256");
+        show("XMSS", XMSSParameterSpec.SHA2_16_256, "XMSS-SHA2_16_256");
+        show("XMSSMT", XMSSMTParameterSpec.XMSSMT_SHA2_20d2_256,
+            "XMSSMT-SHA2_20/2_256");
+        show("XMSSMT", XMSSMTParameterSpec.XMSSMT_SHA2_20d4_256,
+            "XMSSMT-SHA2_20/4_256");
+
+        // The index is the first field of the signature; a shard takes a range
+        XMSSPrivateKey key = (XMSSPrivateKey) small.getPrivate();
+        Signature signer = Signature.getInstance("XMSS", "BC");
+        signer.initSign(key);
+        signer.update(MSG);
+        int index = ByteBuffer.wrap(signer.sign()).getInt();
+        XMSSPrivateKey shard = key.extractKeyShard(100);
+        System.out.println("Second signature uses index " + index
+            + "; shard of 100 starts at " + shard.getIndex());
+        System.out.println("The key now starts at " + key.getIndex() + " with "
+            + key.getUsagesRemaining() + " left");
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch7-pq-xmss} on a laptop (Java 25, Apple M1 Pro, Bouncy Castle 1.87); the times change from run to run}
+\label{lst:ch7-pq-xmss-output}
+\begin{minted}[linenos=false]{text}
+XMSS-SHA2_10_256     keys   1775 ms, pub 68, sig 2500, valid true, left 1023
+XMSS-SHA2_16_256     keys 114748 ms, pub 68, sig 2692, valid true, left 65535
+XMSSMT-SHA2_20/2_256 keys   1853 ms, pub 68, sig 4963, valid true, left 1048575
+XMSSMT-SHA2_20/4_256 keys     54 ms, pub 68, sig 9251, valid true, left 1048575
+Second signature uses index 1; shard of 100 starts at 2
+The key now starts at 102 with 922 left
+\end{minted}
+\end{listing}
+
+Key generation must compute every leaf of the tree, so its time grows with $2^h$: 1.8 seconds for 1024 leaves and almost two minutes for 65\,536 (Listing~\ref{lst:ch7-pq-xmss-output}). The multi-tree keys allow a million signatures each, but compute only one tree per layer at the start: two trees of $2^{10}$ leaves take as long as the small \gls{xmss} key, and four trees of $2^5$ leaves take 54 milliseconds. In return, the signature grows with every layer, to 4963 bytes with two and 9251 with four. The index is the first field of the signature, and the second signature uses index 1. The shard takes the next 100 indices, so it starts at 2 and the original key moves on to 102, with $1024 - 102 = 922$ left.
+
+\subsubsection{How SLH-DSA Works}
+\label{sec:ch7-pq-slhdsa}
+
+\gls{slhdsa} (\gls{fips}~205, the SPHINCS+ submission) is a hash-based signature without state. Instead of counting its one-time keys, it has so many that the signer can pick one by hashing the message, and at the bottom it uses a \emph{few-time} scheme, which an occasional second use does not break. It combines four parts, each built on the one before:
+
+\begin{itemize}
+    \item \textbf{\gls{wots} one-time keys} with $w = 16$, as in \gls{xmss}: $2n + 3$ chains for an $n$-byte hash, 35 for $n = 16$.
+    \item \textbf{\gls{xmss} trees} of height $h'$, whose leaves are \gls{wots} public keys.
+    \item A \textbf{hypertree} of $d$ layers of such trees. The single tree at the top has the public root, PK.root, and every \gls{wots} key of a tree signs the root of one tree in the layer below. The bottom layer has $2^h$ leaves in all, with $h = d \cdot h'$.
+    \item \textbf{\gls{fors} keys} below the leaves of the bottom layer. A \gls{fors} key has $k$ Merkle trees of height $a$, whose leaves are secret values. To sign, the signer splits a digest into $k$ numbers of $a$ bits, and reveals in each tree the leaf with that number and its path; the $k$ roots are hashed into the \gls{fors} public key. One use reveals $k$ of the $k \cdot 2^a$ secrets, and a few uses still reveal too few for a forger to cover a new digest.
+\end{itemize}
+
+Every secret is computed from a seed with a \gls{prf}, so the private key is only four $n$-byte values: SK.seed, SK.prf, PK.seed and PK.root. The public key is PK.seed and PK.root. As in \gls{lms} and \gls{xmss}, each hash call includes PK.seed and a 32-byte address of its exact place: the layer, the tree, the leaf, the chain and the step. Signing goes as follows:
+
+\begin{enumerate}
+    \item $R = \mathrm{PRF}_{\mathrm{msg}}(\mathrm{SK.prf}, \mathit{opt\_rand}, M)$, where $\mathit{opt\_rand}$ is fresh randomness, or PK.seed for deterministic signing.
+    \item $H_{\mathrm{msg}}(R, \mathrm{PK.seed}, \mathrm{PK.root}, M)$ gives the digest to sign, and selects a tree in the bottom layer and a leaf in it.
+    \item The \gls{fors} key below that leaf signs the digest, and the signer computes its public key.
+    \item The hypertree signs the \gls{fors} public key: the \gls{wots} key of the selected leaf signs it, a key in the tree above signs the root of that tree, and so on through the $d$ layers.
+\end{enumerate}
+
+The signature is $R$, the \gls{fors} signature, and the $d$ \gls{wots} signatures with their paths. The verifier recomputes everything from the bottom up and compares the last root with PK.root (Figure~\ref{fig:ch7-pq-slhdsa}). The size follows from the parameters,
+\[
+  |\sigma| = n \bigl(1 + k(a + 1) + h + d\,(2n + 3)\bigr),
+\]
+which for SLH-DSA-SHA2-128s gives $16 \cdot (1 + 14 \cdot 13 + 63 + 7 \cdot 35) = 7856$ bytes.
+
+\begin{figure}[htbp]
+\caption{SLH-DSA: a FORS key chosen by the message digest signs the digest, and a hypertree of $d$ layers of XMSS trees links its public key to PK.root (left); verification recomputes the chain of roots from the bottom up (right)}
+\label{fig:ch7-pq-slhdsa}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+  lf/.style={draw,circle,inner sep=0pt,minimum size=2.2mm,fill=white},
+  lfc/.style={lf,fill=orange!50,thick},
+]
+% ---------------- Panel 1: structure ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-6.9);
+\node[font=\small\bfseries] at (3.3,0.5) {Sign};
+% layer d-1
+\draw[fill=blue!8] (3.3,-0.1) -- (2.1,-1.2) -- (4.5,-1.2) -- cycle;
+\node[dkey,minimum width=1.2cm,minimum height=0.45cm] at (3.3,0.05) {PK.root};
+\node at (3.3,-0.85) {layer $d - 1$};
+\node[lfc] (l2) at (2.6,-1.2) {};
+% dots
+\node (dots) at (2.25,-1.75) {$\vdots$};
+\draw[ar,orange!70!black,thick] (l2) -- (dots);
+% layer 1
+\draw[fill=blue!8] (2.1,-2.3) -- (0.9,-3.4) -- (3.3,-3.4) -- cycle;
+\node at (2.1,-3.05) {layer 1};
+\node[lfc] (l1) at (2.9,-3.4) {};
+% layer 0
+\draw[fill=blue!8] (3.3,-3.95) -- (2.1,-5.05) -- (4.5,-5.05) -- cycle;
+\node at (3.3,-4.7) {layer 0};
+\node[lfc] (l0) at (2.4,-5.05) {};
+\draw[ar,orange!70!black,thick] (l1) -- (3.3,-3.95);
+% FORS
+\foreach \x in {0.4,1.3,3.1,4.0} {
+  \draw[fill=green!12] (\x,-5.55) -- (\x-0.35,-6.15) -- (\x+0.35,-6.15) -- cycle;
+}
+\node at (2.2,-5.9) {$\cdots$};
+\node[draw,rounded corners=2pt,fill=yellow!25,minimum width=1.0cm] (fpk) at (2.4,-5.45) {};
+\node[anchor=west,align=left] at (4.55,-5.85) {FORS: $k$ trees\\of height $a$};
+\draw[ar,orange!70!black,thick] (l0) -- (fpk);
+\node[anchor=west,align=left] at (4.65,-1.0) {each marked\\WOTS+ leaf\\signs the root\\below it};
+\node[anchor=west,align=left] at (4.65,-4.35) {leaf chosen by\\the digest};
+\node[anchor=east,align=right] at (1.85,-5.45) {$\mathit{PK}_{\mathrm{FORS}}$};
+% ---------------- Panel 2: Verify ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-6.9);
+\node[font=\small\bfseries] at (3.3,0.5) {Verify};
+\node[ddata,minimum width=1.6cm] (vm) at (1.0,-0.2) {message $M$};
+\node[ddata,minimum width=3.6cm] (vs) at (4.6,-0.2) {$R$, FORS signature,\\$d$ WOTS+ signatures and paths};
+\node[dfn,minimum width=5.0cm] (vh) at (3.3,-1.45) {$H_{\mathrm{msg}}(R, \mathrm{PK.seed}, \mathrm{PK.root}, M)$\\gives the digest, the tree and the leaf};
+\node[dfn,minimum width=5.0cm] (vf) at (3.3,-2.6) {FORS: revealed secrets and paths\\give $\mathit{PK}_{\mathrm{FORS}}$};
+\node[dfn,minimum width=5.0cm] (v0) at (3.3,-3.75) {layer 0: WOTS+ public key, leaf,\\path to the root};
+\node[dfn,minimum width=5.0cm] (vd) at (3.3,-4.9) {layers 1 to $d - 1$: the same,\\each from the root below};
+\node[dout,minimum width=3.6cm] (vo) at (3.3,-6.05) {accept if the last root $=$ PK.root};
+\draw[ar] (vm.south) -- (vm.south |- vh.north);
+\draw[ar] (vs.south) -- (vs.south |- vh.north);
+\draw[ar] (vh) -- (vf);
+\draw[ar] (vf) -- (v0);
+\draw[ar] (v0) -- (vd);
+\draw[ar] (vd) -- (vo);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+A \gls{fors} key, unlike a one-time key, can sign a few times (Figure~\ref{fig:ch7-pq-fors}). Each signature reveals one of the $2^a$ secret leaves in each of the $k$ trees. To sign a new digest without the secret, a forger needs a revealed leaf at the chosen position in every tree; anywhere else, it would have to find a preimage of the hash of a leaf. After two signatures with the same key of SLH-DSA-SHA2-128s ($a = 12$, $k = 14$), at most two of 4096 leaves are known in each tree, so a random digest can be forged with a probability of at most $(2/4096)^{14} = 2^{-154}$. The forger can only try one digest after another, by choosing a new $R$ or a new message, so the margin shrinks slowly with each further use.
+
+\begin{figure}[H]
+\caption{Why FORS survives a few uses, with $k = 3$ trees of height $a = 3$: a signature reveals one secret leaf per tree, chosen by the digest (left); after two signatures, a forger can sign a new digest only if every one of its leaves has already been revealed (right)}
+\label{fig:ch7-pq-fors}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  ar/.style={-{Latex[length=1.6mm]}},
+  lv/.style={draw,minimum width=0.2cm,minimum height=0.28cm,inner sep=0pt,fill=white},
+  lvr/.style={lv,fill=orange!50},
+  lvx/.style={lv,draw=red!70!black,very thick,fill=white},
+]
+\foreach \px/\title/\k in {0/{One signature, digest $(2, 5, 7)$}/a, 7.45/{Two signatures, then a forgery}/b} {
+\begin{scope}[xshift=\px cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-3.45);
+\node[font=\small\bfseries] at (3.3,0.5) {\title};
+\node[dkey,minimum width=2.4cm,minimum height=0.5cm] (pk\k) at (3.3,-0.1) {$\mathit{PK}_{\mathrm{FORS}} = H(\text{roots})$};
+\foreach \c in {1.1,3.3,5.5} {
+  \draw[fill=green!12] (\c,-0.85) -- (\c-1.0,-1.85) -- (\c+1.0,-1.85) -- cycle;
+  \draw[-{Latex[length=1.6mm]}] (\c,-0.85) -- ($(pk\k.south)+({(\c-3.3)*0.4},0)$);
+  \foreach \i in {0,...,7} { \node[lv] at (\c+\i*0.25-0.875,-2.05) {}; }
+}
+\end{scope}
+}
+% left: indices 2, 5, 7
+\foreach \c/\i in {1.1/2, 3.3/5, 5.5/7} {
+  \node[lvr] at (\c+\i*0.25-0.875,-2.05) {};
+  \node at (\c+\i*0.25-0.875,-2.4) {\i};
+}
+\node[align=center] at (3.3,-2.95) {each tree: the leaf chosen by $a$ bits of the digest,\\with its path to the root};
+% right: (2,5,7) and (6,5,1) revealed; forger wants (6,5,3)
+\begin{scope}[xshift=7.45cm]
+\foreach \c/\i in {1.1/2, 1.1/6, 3.3/5, 5.5/7, 5.5/1} {
+  \node[lvr] at (\c+\i*0.25-0.875,-2.05) {};
+}
+\node[lvx] at (5.5+3*0.25-0.875,-2.05) {};
+\node at (1.1+6*0.25-0.875,-2.4) {6};
+\node at (3.3+5*0.25-0.875,-2.4) {5};
+\node[red!70!black] at (5.5+3*0.25-0.875,-2.4) {3};
+\node[align=center] at (3.3,-2.95) {new digest $(6, 5, 3)$: leaf 3 is still secret,\\so the forger needs a preimage};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Because the leaf is chosen by a hash, two signatures sometimes use the same \gls{fors} key. The parameters are chosen so that this stays safe up to $2^{64}$ signatures per key, the limit in \gls{fips}~205. The \texttt{s} sets use few, tall trees ($d = 7$ layers of height 9 for 128s): small signatures but slow signing, since every signature computes $d$ trees of $2^{h'}$ leaves. The \texttt{f} sets use many short trees, for fast signing and signatures more than twice as large (Table~\ref{tab:ch7-pq-slhdsa}). Each set exists with SHA-2 and with SHAKE, with the same sizes.
+
+\begin{table}[H]
+\caption{SLH-DSA parameter sets with SHA-2 (FIPS 205); the SHAKE sets have the same sizes}
+\label{tab:ch7-pq-slhdsa}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{0.6cm}>{\raggedright\arraybackslash}p{0.6cm}>{\raggedright\arraybackslash}p{0.6cm}>{\raggedright\arraybackslash}p{0.6cm}>{\raggedright\arraybackslash}p{0.6cm}>{\raggedright\arraybackslash}p{0.6cm}>{\raggedright\arraybackslash}p{1.5cm}>{\raggedright\arraybackslash}p{1.6cm}}
+\hline
+\textbf{Parameter set} & \textbf{$n$} & \textbf{$h$} & \textbf{$d$} & \textbf{$h'$} & \textbf{$a$} & \textbf{$k$} & \textbf{Category} & \textbf{Signature} \\ \hline\hline
+SLH-DSA-SHA2-128s & 16 & 63 & 7 & 9 & 12 & 14 & 1 & 7856 \\ \hline
+SLH-DSA-SHA2-128f & 16 & 66 & 22 & 3 & 6 & 33 & 1 & 17\,088 \\ \hline
+SLH-DSA-SHA2-192s & 24 & 63 & 7 & 9 & 14 & 17 & 3 & 16\,224 \\ \hline
+SLH-DSA-SHA2-192f & 24 & 66 & 22 & 3 & 8 & 33 & 3 & 35\,664 \\ \hline
+SLH-DSA-SHA2-256s & 32 & 64 & 8 & 8 & 14 & 22 & 5 & 29\,792 \\ \hline
+SLH-DSA-SHA2-256f & 32 & 68 & 17 & 4 & 9 & 35 & 5 & 49\,856 \\ \hline
+\end{tabular}
+\end{table}
+
+In April 2026 \gls{nist} published a draft, SP~800-230, with six more parameter sets that allow only $2^{24}$ signatures per key, in return for smaller signatures and faster verification. They are meant for signing software, firmware and certificates, and the draft does not approve them for general use; they were still a draft when this was written. \gls{bc} has \gls{slhdsa} since version 1.79, with all twelve sets of \gls{fips}~205 and the HashSLH-DSA variants, such as \texttt{SLH-DSA-SHA2-128S-WITH-SHA256}. Java 25 does not include it.
+
+Key generation is deterministic in the three seeds, and \gls{acvp} has test vectors for it. Listing~\ref{lst:ch7-pq-slhdsa} gives \gls{bc} a \texttt{SecureRandom} that returns SK.seed, SK.prf and PK.seed from the first SLH-DSA-SHA2-128s test case, in that order, and compares the public key with the vector.
+
+\needspace{6\baselineskip}
+\captionof{listing}{SLH-DSA key generation in Bouncy Castle, checked against an ACVP test vector}
+\label{lst:ch7-pq-slhdsa}
+\begin{minted}{java}
+package com.crypto.ch7;
+
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
+import java.security.Security;
+import java.util.Arrays;
+import java.util.HexFormat;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.jcajce.spec.SLHDSAParameterSpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** SLH-DSA key generation in Bouncy Castle, checked against a NIST ACVP vector. */
+public class SlhDsaKeyGen {
+    /** Hands out SK.seed, SK.prf and PK.seed in turn instead of random bytes. */
+    static class FixedSeeds extends SecureRandom {
+        private static final long serialVersionUID = 1L;
+        private final byte[][] seeds;
+        private int next;
+
+        FixedSeeds(byte[]... seeds) { this.seeds = seeds; }
+
+        @Override
+        public void nextBytes(byte[] bytes) {
+            System.arraycopy(seeds[next++], 0, bytes, 0, bytes.length);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        HexFormat hex = HexFormat.of();
+        // ACVP SLH-DSA keyGen (FIPS 205), SLH-DSA-SHA2-128s, test case 1
+        byte[] skSeed = hex.parseHex("1010A04FBDBBE331EF54E52B4E58BCB0");
+        byte[] skPrf = hex.parseHex("0A7334AC5998AF386CD155D989D6246C");
+        byte[] pkSeed = hex.parseHex("50DB57E8F03F02B7C670E4611F07C8CF");
+        byte[] pkRoot = hex.parseHex("3C91E93CD3E8586312337465D64B2056");
+
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("SLH-DSA", "BC");
+        generator.initialize(SLHDSAParameterSpec.slh_dsa_sha2_128s,
+            new FixedSeeds(skSeed, skPrf, pkSeed));
+        long start = System.nanoTime();
+        KeyPair pair = generator.generateKeyPair();
+        long ms = (System.nanoTime() - start) / 1_000_000;
+        byte[] pk = SubjectPublicKeyInfo.getInstance(pair.getPublic().getEncoded())
+            .getPublicKeyData().getOctets();
+
+        System.out.println("Public key: " + pk.length + " bytes = PK.seed + PK.root");
+        System.out.println("PK.seed is the input seed: "
+            + Arrays.equals(pkSeed, Arrays.copyOf(pk, 16)));
+        System.out.println("PK.root matches the ACVP vector: "
+            + Arrays.equals(pkRoot, Arrays.copyOfRange(pk, 16, 32)));
+        System.out.println("Private key: " + pair.getPrivate().getEncoded().length
+            + " bytes encoded; key generation " + ms + " ms");
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Listing~\ref{lst:ch7-pq-slhdsa} (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch7-pq-slhdsa-output}
+\begin{minted}[linenos=false]{text}
+Public key: 32 bytes = PK.seed + PK.root
+PK.seed is the input seed: true
+PK.root matches the ACVP vector: true
+Private key: 84 bytes encoded; key generation 107 ms
+\end{minted}
+\end{listing}
+
+The public key is PK.seed followed by the computed PK.root, and the root matches the vector (Listing~\ref{lst:ch7-pq-slhdsa-output}). Computing it means building the top tree: $2^9 = 512$ \gls{wots} keys of 35 chains with 15 steps each, about 270\,000 hash calls, which took about a tenth of a second. The encoded private key is the four 16-byte values with a 20-byte \gls{pkcs}~\#8 header.
+
 \subsubsection{Hybrid and Composite Signatures}
 \label{sec:ch7-pq-composite}
 
@@ -2106,7 +3789,47 @@ Composite \gls{mldsa} is standardised in \gls{rfc}~10073 (Proposed Standard, Nov
 \[
   M' = \textit{Prefix} \,\|\, \textit{Label} \,\|\, \mathrm{len}(\textit{ctx}) \,\|\, \textit{ctx} \,\|\, \mathrm{PH}(M),
 \]
-where the prefix is the \gls{ascii} string \texttt{CompositeAlgorithmSignatures2025}, the label names the combination (for example \texttt{COMPSIG-MLDSA65-Ed25519-SHA512}), \textit{ctx} is an optional application context of up to 255 bytes, and PH is the pre-hash, SHA-512 here. The \gls{mldsa} part also gets the label as its own \gls{fips}~204 context string. The prefix and the label bind each part to the composite: an \gls{mldsa} signature taken out of a composite does not verify as a plain \gls{mldsa} signature of $M$, which stops the stripping attack. The public key and the signature are simple concatenations, the \gls{mldsa} part first.
+where the prefix is the \gls{ascii} string \texttt{CompositeAlgorithmSignatures2025}, the label names the combination (for example \texttt{COMPSIG-MLDSA65-Ed25519-SHA512}), \textit{ctx} is an optional application context of up to 255 bytes, and PH is the pre-hash, SHA-512 here. The \gls{mldsa} part also gets the label as its own \gls{fips}~204 context string. The prefix and the label bind each part to the composite: an \gls{mldsa} signature taken out of a composite does not verify as a plain \gls{mldsa} signature of $M$, which stops the stripping attack (Figure~\ref{fig:ch7-pq-strip}). The public key and the signature are simple concatenations, the \gls{mldsa} part first.
+
+\begin{figure}[H]
+\caption{Why composite signatures bind their parts: with two separate signatures, an attacker who can forge one deletes the other (left); a composite signature is one value over $M'$, and each part verifies only as part of the whole (right)}
+\label{fig:ch7-pq-strip}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+]
+% ---------------- Panel 1: two signatures ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-4.75);
+\node[font=\small\bfseries] at (3.3,0.5) {Two separate signatures};
+\node[ddata,minimum width=1.8cm] (m) at (3.3,-0.2) {message $M$};
+\node[dgray,minimum width=2.4cm] (s1) at (1.6,-1.45) {ECDSA signature\\(forged by Shor)};
+\node[dgray,minimum width=2.4cm,draw=red!70!black,dashed] (s2) at (5.0,-1.45) {ML-DSA signature};
+\draw[ar] (m) -- (s1);
+\draw[ar] (m) -- (s2);
+\node[red!70!black,align=center] at (5.0,-2.3) {deleted by\\the attacker};
+\node[dfn,minimum width=3.2cm] (v) at (1.6,-2.95) {verifier: one valid\\signature is enough};
+\draw[ar] (s1) -- (v);
+\node[dout,minimum width=5.6cm,fill=red!15] at (3.3,-4.1) {forgery accepted: a stripping attack};
+% ---------------- Panel 2: composite ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-4.75);
+\node[font=\small\bfseries] at (3.3,0.5) {Composite (RFC 10073)};
+\node[ddata,minimum width=5.8cm] (mp) at (3.3,-0.2) {$M' = \mathit{Prefix} \,\|\, \mathit{Label} \,\|\, \mathrm{len}(\mathit{ctx}) \,\|\, \mathit{ctx} \,\|\, \mathrm{SHA512}(M)$};
+\node[dfn,minimum width=2.4cm] (p1) at (1.6,-1.45) {ML-DSA-65\\context $\mathit{Label}$};
+\node[dfn,minimum width=2.4cm] (p2) at (4.6,-1.45) {Ed25519};
+\draw[ar] (mp.south -| p1) -- (p1);
+\draw[ar] (mp.south -| p2) -- (p2);
+\node[cell,fill=orange!20,minimum width=3.4cm] (c1) at (2.0,-2.7) {ML-DSA part, 3309 bytes};
+\node[cell,fill=orange!20,minimum width=1.8cm,anchor=west] (c2) at (c1.east) {Ed25519, 64};
+\draw[ar] (p1) -- (p1 |- c1.north);
+\draw[ar] (p2) -- (p2 |- c2.north);
+\node[below,inner sep=2pt] at (c1.south east) {one signature of 3373 bytes};
+\node[dout,minimum width=5.6cm,align=center] at (3.3,-4.05) {valid only if both parts verify;\\the ML-DSA part alone is no signature of $M$};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
 
 The \gls{jdk} has no composite algorithms; \gls{bc} has them under names such as \texttt{MLDSA65-Ed25519-SHA512}. Listing~\ref{lst:ch7-pq-composite} signs with \gls{bc}, then rebuilds $M'$ by hand, splits the key and the signature, and verifies the Ed25519 part with the \gls{jdk} and the \gls{mldsa} part with \gls{bc}, which takes the context through \texttt{ContextParameterSpec}.
 
@@ -2198,7 +3921,7 @@ public class CompositeSignature {
 }
 \end{minted}
 
-\begin{listing}[H]
+\begin{listing}[htbp]
 \caption{Output of Listing~\ref{lst:ch7-pq-composite}}
 \label{lst:ch7-pq-composite-output}
 \begin{minted}[linenos=false]{text}
@@ -2369,8 +4092,8 @@ Whatever the algorithm, the same rules apply:
     \item \gls{dsa} and \gls{ecdsa} need a fresh secret nonce $k$ for each signature. Two signatures with the same $k$ reveal the private key, as Listing~\ref{lst:ch7-dsa} shows. Use a good random generator or deterministic $k$ (\gls{rfc}~6979). \gls{dsa} is no longer approved for new signatures.
     \item \gls{ecdsa} signatures come in \gls{der} or P1363 format, and are malleable: $(r, n - s)$ is valid too.
     \item Ed25519 is deterministic, uses a fixed hash, has 32-byte keys and 64-byte signatures, and matches the test vectors of \gls{rfc}~8032 in the \gls{jdk}.
-    \item \gls{rsa} signs an encoded digest. \gls{pkcs}~\#1 v1.5 is deterministic and widespread but must be checked strictly; \gls{pss} is randomised, has a proof, and is the choice for new designs.
-    \item Shor's algorithm breaks every classical signature in this chapter, so long-lived and built-in keys must move first. \gls{mldsa} (\gls{jdk} 24, \gls{bc} 1.79) and \gls{slhdsa} (\gls{bc}) resist quantum computers, at the cost of kilobyte-sized signatures. \gls{lms} and \gls{xmss} are small and fast but keep state, so they belong in a hardware module; the \gls{jdk} verifies \gls{hss}/\gls{lms} since Java 21. Composite \gls{mldsa} (\gls{rfc}~10073, in \gls{bc}) puts a classical and a post-quantum signature in one, bound together by a prefix and a label.
+    \item \gls{rsa} signs an encoded digest. \gls{pkcs}~\#1 v1.5 is deterministic and widespread. It must be verified by building the expected block and comparing all of it: a verifier that parses the block can be fooled by a cube root when $e = 3$. Signing with the \gls{crt} must be checked before the signature is released, because one faulty signature factors the modulus; the \gls{jdk} does both. \gls{pss} is randomised, has a proof, and is the choice for new designs.
+    \item Shor's algorithm breaks every classical signature in this chapter, so long-lived and built-in keys must move first. Five post-quantum signatures replace them. \gls{mldsa} (\gls{jdk} 24, \gls{bc} 1.79) hides small secrets behind a module-lattice equation and rejects any signature that would leak them; it is the general choice. \gls{fndsa} (Falcon, \gls{fips}~206 still in development) has the smallest signatures, found with a secret short basis and Gaussian sampling, but needs floating point. \gls{lms}/\gls{hss} and \gls{xmss} put Winternitz one-time keys under Merkle trees: small and fast, but stateful, so they belong in a hardware module; the \gls{jdk} verifies \gls{hss}/\gls{lms} since Java 21. \gls{slhdsa} (\gls{bc}) removes the state with a hypertree and few-time \gls{fors} keys, at the cost of large signatures. Composite \gls{mldsa} (\gls{rfc}~10073, in \gls{bc}) puts a classical and a post-quantum signature in one, bound together by a prefix and a label.
     \item The \gls{bc} operator interfaces \texttt{ContentSigner} and \texttt{ContentVerifierProvider} carry the algorithm identifier with the signature, which is what certificates and \gls{cms} need.
 \end{itemize}
 
@@ -2387,10 +4110,18 @@ Documentation, specifications and articles:
     \item \href{https://weakdh.org/}{Weak Diffie-Hellman and the Logjam Attack}, the site of the 2015 research
     \item \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KeyAgreement.html}{Java 25 API: \texttt{KeyAgreement}} and \href{https://openjdk.org/jeps/510}{JEP 510: Key Derivation Function API} (Java 25)
     \item \href{https://www.rfc-editor.org/rfc/rfc8017}{RFC 8017: PKCS \#1: RSA Cryptography Specifications Version 2.2}, with \gls{pkcs}~\#1 v1.5 and \gls{pss}
+    \item \href{https://doi.org/10.1007/3-540-69053-0_4}{D. Boneh, R. A. DeMillo and R. J. Lipton: On the Importance of Checking Cryptographic Protocols for Faults (EUROCRYPT '97)}, the fault attack on \gls{crt} signing
+    \item \href{https://nvd.nist.gov/vuln/detail/CVE-2006-4339}{CVE-2006-4339}, the OpenSSL forgery of \gls{pkcs}~\#1 v1.5 signatures with $e = 3$, and \href{https://kb.cert.org/vuls/id/772676}{CERT/CC note VU\#772676} on BERserk in \gls{nss} (CVE-2014-1568)
+    \item \href{https://robotattack.org/}{The ROBOT Attack: Return of Bleichenbacher's Oracle Threat}, the padding oracle of v1.5 encryption in \gls{tls}
     \item \href{https://www.rfc-editor.org/rfc/rfc8032}{RFC 8032: Edwards-Curve Digital Signature Algorithm (EdDSA)}, with the test vectors used in Listing~\ref{lst:ch7-ed25519}
     \item \href{https://www.rfc-editor.org/rfc/rfc6979}{RFC 6979: Deterministic Usage of the Digital Signature Algorithm (DSA) and Elliptic Curve Digital Signature Algorithm (ECDSA)}
     \item \href{https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final}{NIST SP 800-57 Part 1 Rev. 5: Recommendation for Key Management}, with the table of security strengths
     \item \href{https://csrc.nist.gov/pubs/fips/204/final}{FIPS 204: Module-Lattice-Based Digital Signature Standard} and \href{https://csrc.nist.gov/pubs/fips/205/final}{FIPS 205: Stateless Hash-Based Digital Signature Standard}
+    \item \href{https://csrc.nist.gov/pubs/sp/800/230/ipd}{NIST SP 800-230 (initial public draft): Additional SLH-DSA Parameter Sets for Limited Signature Use Cases}, the sets limited to $2^{24}$ signatures
+    \item \href{https://pq-crystals.org/dilithium/}{CRYSTALS-Dilithium}, \href{https://falcon-sign.info/}{Falcon} and \href{https://sphincs.org/}{SPHINCS+}: the sites of the submissions behind \gls{mldsa}, \gls{fndsa} and \gls{slhdsa}, with their specifications and papers
+    \item \href{https://csrc.nist.gov/pubs/ir/8610/final}{NIST IR 8610: Status Report on the Second Round of the Additional Digital Signature Schemes for the NIST Post-Quantum Cryptography Standardization Process}, on the further signatures that \gls{nist} is evaluating
+    \item \href{https://github.com/usnistgov/ACVP-Server}{NIST ACVP-Server}, whose \texttt{gen-val/json-files} folder holds the test vectors used in Listings~\ref{lst:ch7-pq-mldsa} and~\ref{lst:ch7-pq-slhdsa}
+    \item P. Q. Nguyen and O. Regev, \href{https://cims.nyu.edu/~regev/papers/gghattack.pdf}{Learning a Parallelepiped: Cryptanalysis of GGH and NTRU Signatures} (EUROCRYPT 2006), and C. Gentry, C. Peikert and V. Vaikuntanathan, \href{https://eprint.iacr.org/2007/432}{Trapdoors for Hard Lattices and New Cryptographic Constructions} (STOC 2008): why Falcon samples from a Gaussian
     \item \href{https://csrc.nist.gov/pubs/ir/8547/final}{NIST IR 8547: Transition to Post-Quantum Cryptography Standards}, with the dates for deprecating and disallowing classical signatures
     \item \href{https://csrc.nist.gov/pubs/sp/800/208/final}{NIST SP 800-208: Recommendation for Stateful Hash-Based Signature Schemes}, \href{https://www.rfc-editor.org/rfc/rfc8554}{RFC 8554: Leighton-Micali Hash-Based Signatures}, \href{https://www.rfc-editor.org/rfc/rfc8391}{RFC 8391: XMSS: eXtended Merkle Signature Scheme} and \href{https://www.rfc-editor.org/rfc/rfc9858}{RFC 9858: Additional Parameter Sets for HSS/LMS Hash-Based Signatures}
     \item \href{https://www.rfc-editor.org/rfc/rfc10033}{RFC 10033: Hash-Based Signatures: State and Backup Management}, and \href{https://www.rfc-editor.org/rfc/rfc9802}{RFC 9802: Use of the HSS and XMSS Hash-Based Signature Algorithms in Internet X.509 Public Key Infrastructure}
@@ -2437,7 +4168,11 @@ Documentation, specifications and articles:
     \item Write a converter between the \gls{der} and P1363 formats of an \gls{ecdsa} signature, and check it against Listing~\ref{lst:ch7-ecdsa}.
     \item Make Listing~\ref{lst:ch7-ecdsa} reject high-$s$ signatures: normalise $s$ when signing and refuse $s > n/2$ when verifying.
     \item Verify all the test vectors of Section~7.1 of \gls{rfc}~8032 with Listing~\ref{lst:ch7-ed25519}.
-    \item Write a strict \gls{pkcs}~\#1 v1.5 verifier that builds the expected block and compares it, and test it against Listing~\ref{lst:ch7-pkcs1}.
+    \item Write a strict \gls{pkcs}~\#1 v1.5 verifier that builds the expected block and compares it, and test it against Listing~\ref{lst:ch7-pkcs1} and the forged signature of Listing~\ref{lst:ch7-pkcs1-forgery}.
+    \item Extend Listing~\ref{lst:ch7-pq-mldsa} to read the \gls{acvp} key generation file and check every test case of the three \gls{mldsa} parameter sets.
+    \item Compute the signature sizes in Table~\ref{tab:ch7-pq-slhdsa} from the formula of Section~\ref{sec:ch7-pq-slhdsa}, and check two of them with \gls{bc}.
+    \item Verify Test Case~1 of Appendix~F of \gls{rfc}~8554 with Listing~\ref{lst:ch7-pq-lms-hand}. Then change one byte in each part of the signature (the value $C$, a chain value, a path hash, the signed public key) and find which check fails each time.
+    \item Make Listing~\ref{lst:ch7-pq-falcon} reject signatures that are not canonical (a wrong header, a negative zero, a coefficient above 2047, nonzero padding), and extend it to \texttt{FALCON-1024}, with $\beta^2 = 70\,265\,242$.
     \item Sign a file with both Ed25519 and ML-DSA-65 and accept it only if both signatures verify: a simple hybrid signature. Then compare it with the composite of Listing~\ref{lst:ch7-pq-composite}: what stops an attacker from removing one of your two signatures?
 \end{itemize}
 
