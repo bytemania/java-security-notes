@@ -244,7 +244,7 @@ public class Pbkdf2Demo {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch6-pbkdf2}}
+\caption{Output of Pbkdf2Demo}
 \label{lst:ch6-pbkdf2-output}
 \begin{minted}[linenos=false]{text}
 JDK       : e515070e0353a7db013961984b87babb9edccff4aadff4d081a0cfffc316e8bf
@@ -318,7 +318,7 @@ public class CostDemo {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch6-cost}}
+\caption{Output of CostDemo}
 \label{lst:ch6-cost-output}
 \begin{minted}[linenos=false]{text}
 PBKDF2-HMAC-SHA256, c = 1000            3 ms
@@ -390,7 +390,7 @@ public class PasswordBytes {
 \end{listing}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch6-bytes}}
+\caption{Output of PasswordBytes}
 \label{lst:ch6-bytes-output}
 \begin{minted}[linenos=false]{text}
 UTF-8        : 70c3a47373
@@ -516,7 +516,7 @@ public class PasswordBox {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch6-box}}
+\caption{Output of PasswordBox}
 \label{lst:ch6-box-output}
 \begin{minted}[linenos=false]{text}
 box size  : 64 bytes (33 header + 15 data + 16 tag)
@@ -798,7 +798,7 @@ public class MemoryHard {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch6-memory}}
+\caption{Output of MemoryHard}
 \label{lst:ch6-memory-output}
 \begin{minted}[linenos=false]{text}
 scrypt RFC 7914 : true
@@ -888,7 +888,7 @@ public class PasswordStore {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch6-store}}
+\caption{Output of PasswordStore}
 \label{lst:ch6-store-output}
 \begin{minted}[linenos=false]{text}
 stored : argon2id$19456$2$1$fJBShbUMv/AmIFdyrCNvGw$tzl4XRG4WJkTg+A3GvpTkYKWJk+CfbGohTZcueqjDko
@@ -1026,7 +1026,7 @@ public class XorSplit {
 \end{listing}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch6-xor}}
+\caption{Output of XorSplit}
 \label{lst:ch6-xor-output}
 \begin{minted}[linenos=false]{text}
 all 3 shares : true
@@ -1289,7 +1289,7 @@ public class Shamir {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch6-shamir}}
+\caption{Output of Shamir}
 \label{lst:ch6-shamir-output}
 \begin{minted}[linenos=false]{text}
 small example     : 11
@@ -1380,7 +1380,7 @@ public class BcShamir {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch6-bcshamir}}
+\caption{Output of BcShamir}
 \label{lst:ch6-bcshamir-output}
 \begin{minted}[linenos=false]{text}
 share 1      : f7dd2f2c25aa33c3189959a0db3c92f28463ff67eb6406b4f3130afae34ff48e
@@ -1651,7 +1651,7 @@ public class FeldmanVss {
 The output (Listing~\ref{lst:ch6-feldman-output}) shows the cost of a 2048-bit group: each share and each commitment takes 256 bytes, to share a 32-byte key. The wrong share fails its check, and the PIN is found by trying values from 0 upwards; the number of guesses changes from run to run.
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch6-feldman} (Java 25.0.5.1)}
+\caption{Output of FeldmanVss (Java 25.0.5.1)}
 \label{lst:ch6-feldman-output}
 \begin{minted}[linenos=false]{text}
 p 2048 bits, q prime: true, g^q = 1: true
@@ -1727,7 +1727,7 @@ public class FeldmanEc {
 On the curve, shares are 32 bytes and each commitment is a compressed point of 33 bytes (Listing~\ref{lst:ch6-feldman-ec-output}).
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch6-feldman-ec} (Java 25.0.5.1, Bouncy Castle 1.87)}
+\caption{Output of FeldmanEc (Java 25.0.5.1, Bouncy Castle 1.87)}
 \label{lst:ch6-feldman-ec-output}
 \begin{minted}[linenos=false]{text}
 shares 32 bytes, commitments 3 x 33 bytes
@@ -1762,9 +1762,7 @@ XOR splitting and Shamir's scheme are \emph{information-theoretically} secure: f
     \item \textbf{Verifiable secret sharing.} Feldman's scheme (Section~\ref{sec:ch6-feldman}) publishes commitments $C_j = g^{a_j} \bmod p$ to the coefficients of the polynomial, so that each holder can check a share $f(i)$ by testing $g^{f(i)} = \prod_j C_j^{\,i^j}$. The first commitment is $C_0 = g^{a_0}$, and $a_0$ is the secret. Its protection is the discrete logarithm problem, which Shor's algorithm solves: a quantum attacker recovers the secret from the public commitments alone, without a single share. Pedersen's scheme hides the secret with a second random polynomial, so its commitments reveal nothing even to an unlimited attacker; a quantum computer only lets a dishonest dealer cheat the checks.
 \end{itemize}
 
-Figure~\ref{fig:ch6-pq-sharing} shows both sides. In the top panel, two of the five shares travel over \gls{tls} with \gls{ecdh}. An attacker records them today and decrypts them once a quantum computer can break \gls{ecdh}, but two shares are fewer than the threshold of three, and a parabola passes through them for every possible secret. The attacker learns nothing until a third share is exposed, so every share needs the same protection. In the bottom panel, the attacker needs no share at all: Shor's algorithm turns Feldman's $C_0$ into the secret, while Pedersen's $C_0$ fits every secret equally well.
-
-\begin{figure}[htbp]
+\begin{figure}[H]
 \caption{Secret sharing and a quantum attacker. Top: shares sent over ECDH can be recorded and decrypted later, but fewer than $t$ of them still fit every secret (the curves are drawn over the real numbers for clarity). Bottom: Feldman's public commitment $C_0$ gives the secret to Shor's algorithm, Pedersen's does not}
 \label{fig:ch6-pq-sharing}
 \centering
@@ -1825,6 +1823,8 @@ Figure~\ref{fig:ch6-pq-sharing} shows both sides. In the top panel, two of the f
 \end{scope}
 \end{tikzpicture}
 \end{figure}
+
+Figure~\ref{fig:ch6-pq-sharing} shows both sides. In the top panel, two of the five shares travel over \gls{tls} with \gls{ecdh}. An attacker records them today and decrypts them once a quantum computer can break \gls{ecdh}, but two shares are fewer than the threshold of three, and a parabola passes through them for every possible secret. The attacker learns nothing until a third share is exposed, so every share needs the same protection. In the bottom panel, the attacker needs no share at all: Shor's algorithm turns Feldman's $C_0$ into the secret, while Pedersen's $C_0$ fits every secret equally well.
 
 Listing~\ref{lst:ch6-pq-feldman} shows the problem with Feldman's commitments in a group small enough to search. It shares a secret 3-of-5, publishes the commitments, checks every share against them, and then finds the discrete logarithm of $C_0$ by trying every exponent. In a real group of 256 bits or more, this search is impossible on a classical computer, but Shor's algorithm would take its place.
 
@@ -1901,7 +1901,7 @@ public class FeldmanCommitments {
 The output (Listing~\ref{lst:ch6-pq-feldman-output}) is the same on every run, although the secret and the coefficients are random: all five shares verify, and the discrete logarithm of $C_0$ is the secret.
 
 \begin{listing}[H]
-\caption{Output of the Feldman commitment program}
+\caption{Output of FeldmanCommitments}
 \label{lst:ch6-pq-feldman-output}
 \begin{minted}[linenos=false]{text}
 group order q: 21 bits

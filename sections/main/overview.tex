@@ -109,7 +109,7 @@ public class PrecedenceAndSelectionDemo {
 Running Listing~\ref{lst:ch1-precedence} with the default \gls{jdk} configuration prints the output in Listing~\ref{lst:ch1-precedence-output}.
 
 \begin{listing}[htbp]
-\caption{Output of the Precedence and Selection Demo}
+\caption{Output of PrecedenceAndSelectionDemo}
 \label{lst:ch1-precedence-output}
 \begin{minted}[linenos=false]{text}
 Default SHA-256 Provider : SUN
@@ -165,7 +165,7 @@ export JDK_JAVA_OPTIONS="-Djava.security.properties=examples/custom.security"
 With the example file, the same demo now prints the output in Listing~\ref{lst:ch1-override-output}.
 
 \begin{listing}[H]
-\caption{Output with the Example Security File}
+\caption{Output of PrecedenceAndSelectionDemo with custom.security}
 \label{lst:ch1-override-output}
 \begin{minted}[linenos=false]{text}
 Default SHA-256 Provider : BC
@@ -349,7 +349,7 @@ public class CustomProviderDemo {
 Running Listing~\ref{lst:ch1-custom-provider} prints the output in Listing~\ref{lst:ch1-custom-output}.
 
 \begin{listing}[H]
-\caption{Output of the Custom Provider}
+\caption{Output of CustomProviderDemo}
 \label{lst:ch1-custom-output}
 \begin{minted}[linenos=false]{text}
 Provider : Study
@@ -978,7 +978,7 @@ public class ShorSimulation {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch1-shor}}
+\caption{Output of ShorSimulation}
 \label{lst:ch1-shor-output}
 \begin{minted}[linenos=false]{text}
 N = 15, a = 7, 8 counting qubits (Q = 256)
@@ -1179,7 +1179,7 @@ public class GroverSimulation {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch1-grover}}
+\caption{Output of GroverSimulation}
 \label{lst:ch1-grover-output}
 \begin{minted}[linenos=false]{text}
 Keys: 65536, matching: 1, classical average: 32768 tries, Grover: 201
@@ -1256,7 +1256,7 @@ To be named & HQC & Key encapsulation & Codes & Selected Mar.\ 2025 \\ \hline
 \end{table}
 
 \begin{itemize}
-    \item \textbf{\gls{mlkem}} replaces \gls{dh} and \gls{rsa} key transport. It is a \gls{kem}: the sender gets a fresh shared secret and a ciphertext that only the holder of the private key can turn back into the same secret. Section~\ref{sec:ch5-pq-mlkem} explains how \gls{mlkem} works inside; the chapter on key transport and key agreement covers the \gls{kem} interface and hybrids.
+    \item \textbf{\gls{mlkem}} replaces \gls{dh} and \gls{rsa} key transport. It is a \gls{kem}: the sender gets a fresh shared secret and a ciphertext that only the holder of the private key can turn back into the same secret. Section~\ref{sec:ch5-pq-mlkem} explains how \gls{mlkem} works inside; Section~\ref{sec:ch8-pq} covers the \gls{kem} interface and hybrids.
     \item \textbf{\gls{mldsa}} is the general-purpose signature. \textbf{\gls{slhdsa}} rests on hash functions alone, which makes it the conservative choice, at the cost of large and slow signatures. Both are covered in Section~\ref{sec:ch7-pq}.
     \item \textbf{\gls{lms}, \gls{hss} and \gls{xmss}} are also hash-based, with small signatures, but they are \emph{stateful}: the signer must never use a one-time key twice. SP 800-208 limits them to uses where the state can be managed, such as signing firmware in a hardware module.
     \item \textbf{\gls{fndsa}} has the smallest lattice signatures, but its signing uses floating-point arithmetic that is hard to implement in constant time. \gls{nist} was still developing FIPS 206 when this was written.
@@ -1363,31 +1363,9 @@ Two practices make the transition safer:
 
 Table~\ref{tab:ch1-pq-java} shows which provider offers each algorithm, in \gls{jdk} 25 and in Bouncy Castle 1.87. The \gls{jdk} has the two general-purpose standards, and Bouncy Castle has all of them, together with the hybrids and some algorithms that \gls{nist} has not yet standardised. The \texttt{BCPQC} provider holds the post-quantum algorithms that are not, or not yet, in the main \texttt{BC} provider.
 
-\begin{table}[htbp]
-\caption{Post-quantum algorithms in JDK 25 and Bouncy Castle 1.87}
-\label{tab:ch1-pq-java}
-\centering
-\small
-\begin{tabular}{>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{4.8cm}}
-\hline
-\textbf{Algorithm} & \textbf{JDK (provider, since)} & \textbf{Bouncy Castle} \\ \hline\hline
-\texttt{KEM} API & \texttt{javax.crypto}, Java 21 (JEP 452) & Implements it for its KEMs \\ \hline
-ML-KEM & SunJCE, Java 24 (JEP 496) & BC, since 1.79 \\ \hline
-ML-DSA & SUN, Java 24 (JEP 497) & BC, since 1.79 \\ \hline
-SLH-DSA & -- & BC, since 1.79 \\ \hline
-LMS and HSS & SUN, Java 21, verification only & BC and BCPQC, keys and signing too \\ \hline
-XMSS, XMSS\textsuperscript{MT} & -- & BC and BCPQC \\ \hline
-Falcon (FN-DSA) & -- & BC and BCPQC, before the standard \\ \hline
-HQC & -- & BCPQC, before the standard \\ \hline
-Hybrid ML-KEM & -- & BC, for example \texttt{MLKEM768-ECDH-P256-SHA3-256} \\ \hline
-Composite ML-DSA & -- & BC, for example \texttt{MLDSA44-Ed25519-SHA512} \\ \hline
-\end{tabular}
-\end{table}
-
 Listing~\ref{lst:ch1-pq-services} checks this on the running \gls{jvm}. It adds both Bouncy Castle providers and then asks every provider which services it offers for each post-quantum family, matching the algorithm names with a regular expression.
 
-\begin{listing}[htbp]
-\caption{Listing the post-quantum services of every installed provider}
+\captionof{listing}{Listing the post-quantum services of every installed provider}
 \label{lst:ch1-pq-services}
 \begin{minted}{java}
 package com.crypto.ch1;
@@ -1438,12 +1416,13 @@ public class PqServices {
     }
 }
 \end{minted}
-\end{listing}
 
 Listing~\ref{lst:ch1-pq-services-output} shows the output on Java 25.0.5.1 with Bouncy Castle 1.87. Two details stand out. The \texttt{SUN} provider offers \gls{hss}/\gls{lms} only as \texttt{KeyFactory} and \texttt{Signature}, with no \texttt{KeyPairGenerator}: the \gls{jdk} verifies these signatures but cannot create them. And the hybrid \glspl{kem} and composite signatures appear only in \texttt{BC}.
 
-\begin{listing}[htbp]
-\caption{Output of the post-quantum service listing}
+For new code, use the \gls{jdk} for \gls{mlkem} and \gls{mldsa} where Java 24 or later is available, and Bouncy Castle for everything else: \gls{slhdsa}, the stateful signatures, the hybrids, and older Java releases. The Bouncy Castle \gls{fips} distribution of Section~\ref{sec:ch1-fips} follows its own certified releases; check its security policy before relying on a post-quantum algorithm in it.
+
+\begin{listing}[H]
+\caption{Output of PqServices}
 \label{lst:ch1-pq-services-output}
 \begin{minted}[linenos=false]{text}
 Provider Family      Services
@@ -1465,7 +1444,26 @@ BCPQC    HQC         Cipher, KEM, KeyFactory, KeyGenerator, KeyPairGenerator
 \end{minted}
 \end{listing}
 
-For new code, use the \gls{jdk} for \gls{mlkem} and \gls{mldsa} where Java 24 or later is available, and Bouncy Castle for everything else: \gls{slhdsa}, the stateful signatures, the hybrids, and older Java releases. The Bouncy Castle \gls{fips} distribution of Section~\ref{sec:ch1-fips} follows its own certified releases; check its security policy before relying on a post-quantum algorithm in it.
+\begin{table}[H]
+\caption{Post-quantum algorithms in JDK 25 and Bouncy Castle 1.87}
+\label{tab:ch1-pq-java}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{4.8cm}}
+\hline
+\textbf{Algorithm} & \textbf{JDK (provider, since)} & \textbf{Bouncy Castle} \\ \hline\hline
+\texttt{KEM} API & \texttt{javax.crypto}, Java 21 (JEP 452) & Implements it for its KEMs \\ \hline
+ML-KEM & SunJCE, Java 24 (JEP 496) & BC, since 1.79 \\ \hline
+ML-DSA & SUN, Java 24 (JEP 497) & BC, since 1.79 \\ \hline
+SLH-DSA & -- & BC, since 1.79 \\ \hline
+LMS and HSS & SUN, Java 21, verification only & BC and BCPQC, keys and signing too \\ \hline
+XMSS, XMSS\textsuperscript{MT} & -- & BC and BCPQC \\ \hline
+Falcon (FN-DSA) & -- & BC and BCPQC, before the standard \\ \hline
+HQC & -- & BCPQC, before the standard \\ \hline
+Hybrid ML-KEM & -- & BC, for example \texttt{MLKEM768-ECDH-P256-SHA3-256} \\ \hline
+Composite ML-DSA & -- & BC, for example \texttt{MLDSA44-Ed25519-SHA512} \\ \hline
+\end{tabular}
+\end{table}
 
 \subsubsection{Post-Quantum Cryptography in These Notes}
 
@@ -1481,7 +1479,7 @@ Each chapter ends its main text with a post-quantum section for its own topic, b
     \item common errors with post-quantum algorithms (Section~\ref{sec:app-pq}).
 \end{itemize}
 
-Section~\ref{sec:ch5-pq-mlkem} explains how \gls{mlkem} works, the chapter on key transport and key agreement covers its use and hybrids, and the later chapters cover post-quantum certificates, \gls{cms} messages and \gls{tls}.
+Section~\ref{sec:ch5-pq-mlkem} explains how \gls{mlkem} works, Section~\ref{sec:ch8-pq} covers its use and hybrids, and the later chapters cover post-quantum certificates, \gls{cms} messages and \gls{tls}.
 
 \subsection{Summary}
 

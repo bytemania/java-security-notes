@@ -2065,15 +2065,7 @@ KMAC & A sponge (SHA-3) & \texttt{KMAC128} in Bouncy Castle & NIST SP~800-185; d
 
 It is natural to build a \gls{mac} from a digest, and the result is called an \gls{hmac}, a \emph{hash-based message authentication code}. A first idea is to digest the key followed by the message, $H(K \| m)$. That does not work for the length extension reason above: a digest of this kind lets an attacker who has seen one tag, but does not know $K$, add data to the message and calculate a new valid tag. The reverse, $H(m \| K)$, has other weaknesses, and when the digest has collisions, so does this \gls{mac}.
 
-\gls{hmac}, specified in \gls{rfc}~2104 and \gls{fips}~198-1, avoids these problems by hashing twice (Figure~\ref{fig:ch4-hmac}):
-
-\begin{enumerate}
-    \item The key is made exactly as long as the block of the digest. A key that is too long is hashed first, and one that is too short is padded with zeros.
-    \item The \emph{inner} digest is calculated over the key \gls{xor}ed with a constant \texttt{0x36} repeated (the \emph{ipad}), followed by the message.
-    \item The \emph{outer} digest is calculated over the key \gls{xor}ed with a different constant, \texttt{0x5c} repeated (the \emph{opad}), followed by the inner digest. This is the tag.
-\end{enumerate}
-
-\begin{figure}[htbp]
+\begin{figure}[H]
 \caption{HMAC: two nested digests with two different versions of the key}
 \label{fig:ch4-hmac}
 \centering
@@ -2092,6 +2084,14 @@ It is natural to build a \gls{mac} from a digest, and the result is called an \g
 \draw[arr] (k.west) -- ++(-0.6,0) |- (b.west);
 \end{tikzpicture}
 \end{figure}
+
+\gls{hmac}, specified in \gls{rfc}~2104 and \gls{fips}~198-1, avoids these problems by hashing twice (Figure~\ref{fig:ch4-hmac}):
+
+\begin{enumerate}
+    \item The key is made exactly as long as the block of the digest. A key that is too long is hashed first, and one that is too short is padded with zeros.
+    \item The \emph{inner} digest is calculated over the key \gls{xor}ed with a constant \texttt{0x36} repeated (the \emph{ipad}), followed by the message.
+    \item The \emph{outer} digest is calculated over the key \gls{xor}ed with a different constant, \texttt{0x5c} repeated (the \emph{opad}), followed by the inner digest. This is the tag.
+\end{enumerate}
 
 The inner digest is hidden inside the outer one, so an attacker never sees a value from which they could continue the chain, and length extension is of no use. \gls{hmac} stays secure even when the digest under it is no longer collision resistant, which is why HMAC-SHA-1 and even HMAC-MD5 are not broken. They should still be avoided in new designs.
 
@@ -2164,6 +2164,7 @@ equal  : true
 In practice, use \texttt{HmacSHA256} unless a protocol asks for another. The key should be as random as the digest is long, and the tag must be verified with a constant time comparison.
 
 \subsection{Key Derivation Functions}
+\label{sec:ch4-kdf}
 
 \subsubsection{Why Keys Need Deriving}
 
@@ -3294,7 +3295,7 @@ public class LamportSignature {
 Listing~\ref{lst:ch4-pq-lamport-output} shows the output. The signature verifies, and it does not verify for another message. After eight signatures with the same key, both secrets are known for 253 of the 256 bits. A new message can then be signed whenever its digest has the already revealed value at the other three bits, which happens for one message in eight; here the second message tried was enough. The numbers do not change from run to run, because they depend only on the digests of the messages, not on the random keys.
 
 \begin{listing}[htbp]
-\caption{Output of the Lamport signature program}
+\caption{Output of LamportSignature}
 \label{lst:ch4-pq-lamport-output}
 \begin{minted}[linenos=false]{text}
 Public key: 16384 bytes, signature: 8192 bytes
@@ -3305,16 +3306,9 @@ Forgery after 2 tries, verifies: true
 \end{minted}
 \end{listing}
 
-The standardised schemes keep the idea and fix its two problems:
-
-\begin{itemize}
-    \item \textbf{Smaller one-time keys.} The Winternitz scheme signs several bits at once with a hash chain: the signer hashes a secret a number of times that depends on the bits, and the verifier finishes the chain. This trades key size for hashing time.
-    \item \textbf{Many messages per public key.} A Merkle tree (Appendix~\ref{app:merkle}) joins many one-time public keys under a single root, which becomes the public key. A signature then holds a one-time signature and the path to the root. \gls{lms} and \gls{xmss} work this way; they are \emph{stateful}, because the signer must remember which one-time keys are used. \gls{slhdsa} avoids the state with a large tree of trees and few-time signatures at the bottom, at the cost of larger signatures.
-\end{itemize}
-
 Table~\ref{tab:ch4-pq-sigs} lists all five post-quantum signature algorithms and the hash functions inside them. Three are built from nothing but a hash function; the two lattice-based ones use SHAKE to expand seeds and to hash the message. Section~\ref{sec:ch7-pq} explains how each one works, with its support in the \gls{jdk} and Bouncy Castle.
 
-\begin{table}[htbp]
+\begin{table}[H]
 \caption{The post-quantum signatures and the hash functions they use}
 \label{tab:ch4-pq-sigs}
 \centering
@@ -3330,11 +3324,18 @@ SLH-DSA (FIPS 205) & Hash only & SHA-256 (with SHA-512 in categories 3 and 5), o
 \end{tabular}
 \end{table}
 
+The hash-based schemes keep the Lamport idea and fix its two problems:
+
+\begin{itemize}
+    \item \textbf{Smaller one-time keys.} The Winternitz scheme signs several bits at once with a hash chain: the signer hashes a secret a number of times that depends on the bits, and the verifier finishes the chain. This trades key size for hashing time.
+    \item \textbf{Many messages per public key.} A Merkle tree (Appendix~\ref{app:merkle}) joins many one-time public keys under a single root, which becomes the public key. A signature then holds a one-time signature and the path to the root. \gls{lms} and \gls{xmss} work this way; they are \emph{stateful}, because the signer must remember which one-time keys are used. \gls{slhdsa} avoids the state with a large tree of trees and few-time signatures at the bottom, at the cost of larger signatures.
+\end{itemize}
+
 \subsection{Choosing a Function}
 
 Table~\ref{tab:ch4-choose} gives a short guide.
 
-\begin{table}[htbp]
+\begin{table}[H]
 \caption{Which function to use}
 \label{tab:ch4-choose}
 \centering

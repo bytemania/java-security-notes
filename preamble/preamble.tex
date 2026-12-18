@@ -79,6 +79,9 @@
 
 \setlength{\parskip}{8pt}
 \setlength{\parindent}{0pt}
+% The float package sets \parskip to 0 in the List of Listings; space its
+% entries like the table of contents and the lists of figures and tables
+\AtBeginDocument{\addtocontents{lol}{\protect\setlength{\protect\parskip}{8pt}}}
 % Let lines stretch rather than run into the margin (long acronym expansions)
 \setlength{\emergencystretch}{4em}
 

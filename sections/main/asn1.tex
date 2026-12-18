@@ -1087,7 +1087,7 @@ public class PqKeyFormats {
 Listing~\ref{lst:asn1-pq-formats-output} shows the output. Both libraries produce the same public key encoding, but they store private keys differently: the \gls{jdk} writes the seed form, 54 bytes for \gls{mldsa}-65, and Bouncy Castle writes the both form, 4,098 bytes. Each library also reads the other's private keys, in both directions; this was checked separately for both algorithms. The last two lines show that the \gls{rfc} test vector matches, and that a key in seed form works the same in both libraries.
 
 \begin{listing}[H]
-\caption{Output of the key encoding program}
+\caption{Output of PqKeyFormats}
 \label{lst:asn1-pq-formats-output}
 \begin{minted}[linenos=false]{text}
 JDK ML-DSA-65, OID 2.16.840.1.101.3.4.3.18, parameters absent

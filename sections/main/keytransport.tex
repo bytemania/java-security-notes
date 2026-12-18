@@ -1,0 +1,2257 @@
+\clearpage
+% ---- Styles for the diagrams of this chapter ----
+\tikzset{
+  dbox/.style={draw,rounded corners=2pt,minimum height=0.75cm,minimum width=1.9cm,align=center,font=\small},
+  ddata/.style={dbox,fill=green!15},
+  dkey/.style={dbox,fill=yellow!30},
+  dfn/.style={dbox,fill=blue!15,thick},
+  dout/.style={dbox,fill=orange!20},
+  dgray/.style={dbox,fill=gray!15},
+  dxor/.style={circle,draw,thick,fill=white,inner sep=0pt,minimum size=5mm,path picture={
+    \draw (path picture bounding box.north) -- (path picture bounding box.south)
+          (path picture bounding box.west) -- (path picture bounding box.east);}},
+  dmul/.style={circle,draw,thick,fill=white,inner sep=0pt,minimum size=5mm,path picture={
+    \draw (path picture bounding box.north west) -- (path picture bounding box.south east)
+          (path picture bounding box.south west) -- (path picture bounding box.north east);}},
+  cell/.style={draw,minimum height=0.6cm,font=\scriptsize,align=center,inner sep=2pt},
+}
+
+
+\section{Key Transport, Key Agreement and Key Exchange}
+\label{sec:kex}
+
+Symmetric encryption needs a key on both sides. Earlier chapters covered keys that are already shared: wrapped under another key (Section~\ref{sec:ch5-wrap}) or derived from a password (Section~\ref{sec:pbkdf}). This chapter is about the step before: how two parties who share nothing secret end up with the same key, using public-key cryptography. There are three ways to do it, and Java has an \gls{api} for each:
+
+\begin{itemize}
+    \item \textbf{Key transport.} One side makes the key and encrypts it with the other side's public key: \gls{rsa} with \gls{pkcs}~\#1 v1.5 padding, \gls{rsaoaep} or \gls{rsa}-\gls{kem}, through the \texttt{Cipher} class.
+    \item \textbf{Key agreement.} Both sides contribute a key pair, and each combines its private key with the other's public key to compute the same secret: \gls{dh}, \gls{ecdh} and X25519, through the \texttt{KeyAgreement} class.
+    \item \textbf{Key encapsulation.} A \gls{kem} is a form of key transport in which the mechanism itself makes the key. It is the shape of the post-quantum algorithms, and the \texttt{KEM} class of Java~21 offers it.
+\end{itemize}
+
+Section~\ref{sec:ch7-dh} already introduced \gls{dh}, X25519, the man in the middle and the use of \gls{hkdf} on a shared secret, and Section~\ref{sec:ch5-pq-mlkem} explained how \gls{mlkem} works inside. This chapter builds on both. It shows why \gls{rsa} encryption needs careful padding, with a working padding-oracle attack against the \gls{jdk}; it explains \gls{oaep}, \gls{rsa}-\gls{kem} and the \texttt{KEM} class, checked against official test vectors; it covers the key agreement schemes of \gls{nist} SP~800-56A with static and ephemeral keys, the Unified Model, \gls{mqv} and key confirmation; and it ends with the post-quantum and hybrid methods that are replacing all of them.
+
+\subsection{Three Ways to Share a Key}
+\label{sec:ch8-kinds}
+
+Figure~\ref{fig:ch8-kinds} compares the two classic methods. In key transport, the sender alone chooses the key, so the recipient must trust the sender to choose it well; in key agreement, both key pairs influence the result, and neither side can force a particular key. Key exchange is the general term for a protocol that uses either method, usually with authentication and other steps around it, as \gls{tls} does.
+
+\begin{figure}[H]
+\caption{Key transport: the sender chooses the key and encrypts it to the recipient's public key (left). Key agreement: each side combines its private key with the other's public key, and both derive the same key (right)}
+\label{fig:ch8-kinds}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+]
+% ---------------- Panel 1: key transport ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-4.75);
+\node[font=\small\bfseries] at (3.3,0.5) {Key transport};
+\node at (1.3,0.05) {sender};
+\node at (5.3,0.05) {recipient};
+\node[dkey,minimum width=2.4cm] (tk) at (1.3,-0.6) {random key $K$};
+\node[dkey,minimum width=2.2cm] (tpk) at (5.3,-0.6) {public key};
+\node[dfn,minimum width=2.4cm] (tenc) at (1.3,-1.9) {encrypt $K$ with\\the public key};
+\node[dfn,minimum width=2.2cm] (tdec) at (5.3,-3.1) {decrypt with\\the private key};
+\node[dkey,minimum width=2.4cm] (tk2) at (1.3,-4.15) {key $K$};
+\node[dkey,minimum width=2.2cm] (tk3) at (5.3,-4.15) {the same $K$};
+\draw[ar] (tk) -- (tenc);
+\draw[ar] (tpk) -- (tenc.east);
+\draw[ar] (tenc.south) |- node[above,pos=0.75] {ciphertext} (tdec.west);
+\draw[ar] (tdec) -- (tk3);
+\draw[ar] (tk.west) -- ++(-0.35,0) |- (tk2.west);
+% ---------------- Panel 2: key agreement ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-4.75);
+\node[font=\small\bfseries] at (3.3,0.5) {Key agreement};
+\node at (1.3,0.05) {Alice};
+\node at (5.3,0.05) {Bob};
+\node[dkey,minimum width=1.9cm] (aa) at (1.3,-0.6) {private $a$};
+\node[dkey,minimum width=1.9cm] (bb) at (5.3,-0.6) {private $b$};
+\node[dfn,minimum width=1.9cm] (pa) at (1.3,-1.9) {$A = g^a$};
+\node[dfn,minimum width=1.9cm] (pb) at (5.3,-1.9) {$B = g^b$};
+\node[dfn,minimum width=2.2cm] (za) at (1.3,-3.1) {$Z = B^a$, KDF};
+\node[dfn,minimum width=2.2cm] (zb) at (5.3,-3.1) {$Z = A^b$, KDF};
+\node[dkey,minimum width=1.9cm] (ka) at (1.3,-4.15) {key $K$};
+\node[dkey,minimum width=1.9cm] (kb) at (5.3,-4.15) {the same $K$};
+\draw[ar] (aa) -- (pa);
+\draw[ar] (bb) -- (pb);
+\draw[ar] (pa.east) -- node[above,pos=0.25] {$A$} (zb.north west);
+\draw[ar] (pb.west) -- node[above,pos=0.25] {$B$} (za.north east);
+\draw[ar] (aa.west) -- ++(-0.35,0) |- (za.west);
+\draw[ar] (bb.east) -- ++(0.35,0) |- (zb.east);
+\draw[ar] (za) -- (ka);
+\draw[ar] (zb) -- (kb);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+The difference matters in three ways:
+
+\begin{itemize}
+    \item \textbf{Forward secrecy.} If the recipient's long-term private key leaks, every key ever transported to it can be decrypted from recordings. Key agreement with \emph{ephemeral} key pairs, made for one exchange and then destroyed, does not have this problem (Section~\ref{sec:ch8-schemes}). This is why \gls{tls}~1.3 removed \gls{rsa} key transport.
+    \item \textbf{Number of messages.} Key transport needs one message to a recipient whose public key is known, which suits email, files and the \gls{cms} of a later chapter. Key agreement with fresh keys on both sides needs a message in each direction.
+    \item \textbf{Post-quantum algorithms.} \gls{mlkem}, like the other post-quantum candidates, is a \gls{kem}, not a key agreement. Protocols built around \gls{dh} have to be adapted to send a public key one way and a ciphertext back (Section~\ref{sec:ch8-pq}).
+\end{itemize}
+
+The security strengths are those of the signature chapter. \gls{rsa} and finite-field \gls{dh} need 3072 bits for 128-bit strength, and elliptic curves 256 bits (Table~\ref{tab:ch7-strength}); \gls{mlkem}-512, -768 and -1024 aim at the \gls{nist} categories 1, 3 and 5 (Table~\ref{tab:ch1-pq-categories}). The key that is delivered must be at least as strong: transporting an \gls{aes}-256 key with \gls{rsa}-2048 gives 112 bits, not 256. So must the \gls{kdf} and any key wrap that follows, which are symmetric and lose only to Grover's search (Section~\ref{sec:ch2-pq}).
+
+\subsection{Key Transport with RSA}
+\label{sec:ch8-rsa}
+
+\gls{rsa} encrypts a number $m < n$ as $c = m^e \bmod n$, and the holder of $d$ recovers $m = c^d \bmod n$, the same operation as a signature with the keys swapped (Section~\ref{sec:ch7-rsa}). Used directly, this \emph{textbook} \gls{rsa} is not a safe way to send a key:
+
+\begin{itemize}
+    \item \textbf{It is deterministic.} The same key always gives the same ciphertext, so an attacker who guesses the plaintext can check the guess by encrypting it.
+    \item \textbf{It is malleable.} Multiplying $c$ by $s^e$ gives the encryption of $m s$: $(c \cdot s^e)^d = m s \bmod n$. An attacker can change the plaintext in a predictable way without knowing it, the property that the attack of Section~\ref{sec:ch8-bleichenbacher} exploits.
+    \item \textbf{Small messages leak.} A 32-byte key is a 256-bit number. With $e = 3$, $m^3$ has only 768 bits, less than a 3072-bit $n$, so no reduction takes place and the cube root of $c$ is the key.
+\end{itemize}
+
+A \emph{padding} scheme fixes these problems: it turns the key into a block as long as the modulus, with random bytes in it, before the \gls{rsa} operation. \gls{pkcs}~\#1 defines two such schemes, v1.5 and \gls{oaep}, and the next sections show why only the second one should be used.
+
+\subsubsection{PKCS\#1 v1.5 Encryption}
+\label{sec:ch8-pkcs1}
+
+The older padding is block type 02 of \gls{pkcs}~\#1 v1.5, also described in \gls{rfc}~8017 (Section~7.2), shown in Figure~\ref{fig:ch8-pkcs1}. For a modulus of $k$ bytes, the block is
+\[
+  \mathrm{EM} = \texttt{00} \,\|\, \texttt{02} \,\|\, \mathit{PS} \,\|\, \texttt{00} \,\|\, M ,
+\]
+where $\mathit{PS}$ is at least 8 random bytes, none of them zero, which fill the block. The zero byte after them marks where the key $M$ starts, which is why $\mathit{PS}$ may not contain one. The \gls{jdk} uses this padding for \texttt{RSA/ECB/PKCS1Padding}, the default when only \texttt{RSA} is named. The name \texttt{ECB} is only for compatibility: \gls{rsa} processes a single block, and \gls{bc} also accepts the more honest \texttt{NONE}.
+
+The decryption has to check the structure: the first two bytes must be \texttt{00 02}, and a zero byte must follow at least 8 nonzero bytes. A block that fails is a \emph{padding error}. That check is the weakness. If an attacker can learn, from any behaviour of the server, whether a ciphertext of its choice has valid padding, it can decrypt any ciphertext, without the private key.
+
+\gls{nist} deprecated this padding for key transport and disallowed it after 31~December~2023 (SP~800-131A Rev.~2), and \gls{tls}~1.3 no longer has \gls{rsa} key transport at all. It survives in older \gls{tls} versions, in \gls{cms} and S/MIME messages, in JSON Web Encryption with the \texttt{RSA1\_5} algorithm, and in many hardware tokens.
+
+\begin{figure}[H]
+\caption{PKCS\#1 v1.5 encryption: the block type 02 and the checks of its decryption (left); Bleichenbacher's attack, which turns a server that reveals padding errors into a decryption oracle (right)}
+\label{fig:ch8-pkcs1}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+]
+% ---------------- Panel 1: the block ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.35);
+\node[font=\small\bfseries] at (3.3,0.5) {The block, type 02};
+\node[cell,minimum width=0.5cm,fill=gray!15] (b0) at (0.45,-0.6) {00};
+\node[cell,minimum width=0.5cm,fill=gray!15,anchor=west] (b1) at (b0.east) {02};
+\node[cell,minimum width=3.2cm,fill=yellow!30,anchor=west] (bps) at (b1.east) {$\mathit{PS}$: random nonzero bytes};
+\node[cell,minimum width=0.5cm,fill=gray!15,anchor=west] (b2) at (bps.east) {00};
+\node[cell,minimum width=1.6cm,fill=green!15,anchor=west] (bm) at (b2.east) {$M$, the key};
+\draw[decorate,decoration={brace,mirror,amplitude=4pt}] (bps.south west) -- node[below=4pt] {at least 8 bytes} (bps.south east);
+\draw[decorate,decoration={brace,amplitude=4pt}] (b0.north west) -- node[above=4pt] {$k$ bytes, the length of $n$} (bm.north east);
+\node[dfn,minimum width=3.0cm] (enc) at (3.3,-1.95) {$c = \mathrm{EM}^e \bmod n$};
+\node[dfn,minimum width=3.0cm] (dec) at (3.3,-3.05) {$\mathrm{EM} = c^d \bmod n$};
+\node[dout,minimum width=5.8cm,align=left] (chk) at (3.3,-4.4) {does EM start with \texttt{00 02}?\\is there a \texttt{00} after 8 or more nonzero bytes?\\no: a padding error, which must not be seen};
+\draw[ar] (enc) -- node[right] {sent} (dec);
+\draw[ar] (dec) -- (chk);
+% ---------------- Panel 2: the oracle ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.35);
+\node[font=\small\bfseries] at (3.3,0.5) {Bleichenbacher's attack};
+\node[ddata,minimum width=3.0cm] (rec) at (2.3,-0.25) {recorded $c$};
+\node[dgray,minimum width=3.0cm] (pick) at (2.3,-1.5) {choose $s$, send\\$c' = c \cdot s^e \bmod n$};
+\node[dfn,minimum width=2.3cm] (srv) at (5.55,-1.5) {server decrypts\\$m s \bmod n$};
+\node[dgray,minimum width=3.0cm] (narrow) at (2.3,-3.0) {padding valid: $m s \bmod n$\\starts \texttt{00 02}, so $m$\\lies in fewer intervals};
+\node[dout,minimum width=3.0cm] (done) at (2.3,-4.6) {one value left: $m$};
+\draw[ar] (rec) -- (pick);
+\draw[ar] (pick) -- node[above] {$c'$} (srv);
+\draw[ar] (srv.south) |- node[right,pos=0.25,align=left] {error\\or not} (narrow.east);
+\draw[ar] (narrow) -- (done);
+\draw[ar] (narrow.west) -- ++(-0.3,0) coordinate (loop) |- (pick.west);
+\node[rotate=90,anchor=south] at ($(loop)!0.5!(loop |- pick.west)$) {repeat};
+\node[align=left] at (5.3,-4.4) {about $10^5$ to $10^6$\\queries in all};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\subsubsection{Bleichenbacher's Padding Oracle}
+\label{sec:ch8-bleichenbacher}
+
+In 1998 Daniel Bleichenbacher showed how to exploit such an \emph{oracle}, as the server is called when it answers a question that it should not. Let $B = 2^{8(k-2)}$. A block that starts with \texttt{00 02} is a number between $2B$ and $3B - 1$. The attacker has a recorded ciphertext $c$ of an unknown block $m$, which is in that range, and uses the malleability of \gls{rsa}:
+
+\begin{enumerate}
+    \item It chooses a number $s$, sends $c' = c \cdot s^e \bmod n$, and watches whether the server reports a padding error. The server decrypts $c'$ to $m s \bmod n$.
+    \item If the padding is valid, then $2B \le m s - r n < 3B$ for some integer $r$. Each possible $r$ gives an interval for $m$, and only a few of them overlap the interval that $m$ is known to be in.
+    \item It keeps the intersection, chooses a new $s$ that splits the remaining interval, and repeats.
+\end{enumerate}
+
+Finding the first valid $s$ is slow, because only a small fraction of random blocks have valid padding. Once a single interval is left, a good $s$ is found after a few queries, and each round halves the interval. After about as many rounds as $m$ has bits, one value is left, the padded block, and the key at its end. The attacker never sees the private key: it only needs the server to answer one yes-or-no question per query.
+
+Figure~\ref{fig:ch8-bleichenbacher-steps} shows one round in detail. On the left, the attacker does not know $m s$, but a valid answer says that $m s - r n$ falls in the window $[2B, 3B)$ for some whole number $r$, the number of times $n$ was subtracted. Dividing each window by $s$ gives a narrow slot of possible values of $m$, and only the slots inside the current interval $[a, b]$ are kept. On the right are the steps of the algorithm, in the numbering of the 1998 paper:
+
+\begin{itemize}
+    \item \textbf{Step 2a} looks for the first valid $s$, starting at $n/3B$. Any smaller $s \ge 2$ is useless: $m s$ then lies between $4B$ and $n$, so nothing is subtracted and the block starts with a byte above \texttt{02}. The search tries $s$, $s + 1$, \ldots{} until the oracle says yes, and since only a small fraction of all blocks have valid padding, this step takes most of the queries.
+    \item \textbf{Step 2b} runs while several intervals are left, and continues the same blind search from the last $s$.
+    \item \textbf{Step 2c} takes over when one interval $[a, b]$ is left, and stops guessing blindly. For a chosen $r$, only the values of $s$ from $(2B + r n)/b$ to $(3B + r n)/a$ can put $m s - r n$ in the window, so it tries those, a handful at most. Starting $r$ at $2(b s_{i-1} - 2B)/n$ makes the new $s$ about twice the previous one, so the slot, whose width is about $B/s$, is half as wide.
+    \item \textbf{Step 3} intersects each current interval with the slots of the new $s$, and \textbf{step 4} stops when a single value is left.
+\end{itemize}
+
+\begin{figure}[H]
+\caption{Bleichenbacher's attack in detail: one valid answer confines $m$ to a few narrow slots, and only those inside the current interval are kept (left); the steps of the algorithm, which repeat until one value is left (right)}
+\label{fig:ch8-bleichenbacher-steps}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\scriptsize},
+  ar/.style={-{Latex[length=1.6mm]}},
+  win/.style={draw=green!50!black,fill=green!30,minimum height=0.2cm,inner sep=0pt},
+  slot/.style={draw=blue!60!black,fill=blue!25,minimum height=0.2cm,inner sep=0pt},
+]
+% ---------------- Panel 1: one valid answer ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-6.75);
+\node[font=\small\bfseries] at (3.3,0.5) {What one valid answer tells};
+% axis of m s
+\draw[ar] (0.6,-0.9) -- (6.5,-0.9);
+\node[anchor=east] at (0.55,-0.9) {$m s$};
+\foreach \x/\l in {0.6/0, 2.0/n, 3.4/2n, 4.8/3n} {
+  \draw (\x,-0.82) -- (\x,-0.98) node[below] {$\l$};
+}
+\foreach \x/\r in {2.3/1, 3.7/2, 5.1/3} {
+  \draw[win] (\x,-0.98) rectangle (\x+0.3,-0.82);
+  \node[above] at (\x+0.15,-0.8) {$r = \r$};
+}
+\node[anchor=west,align=left] at (4.0,0.05) {green: $[2B, 3B) + r n$};
+% axis of m
+\draw[ar] (0.6,-2.7) -- (6.5,-2.7);
+\node[anchor=east] at (0.55,-2.7) {$m$};
+\fill[gray!45] (1.0,-2.76) rectangle (4.8,-2.64);
+\node[below] at (1.0,-2.78) {$a$};
+\node[below] at (4.8,-2.78) {$b$};
+\draw[slot] (1.6,-2.8) rectangle (1.75,-2.6);
+\draw[slot] (3.2,-2.8) rectangle (3.35,-2.6);
+\draw[slot] (5.4,-2.8) rectangle (5.55,-2.6);
+% division by s
+\foreach \w/\s in {2.3/1.6, 3.7/3.2, 5.1/5.4} {
+  \draw[gray,dashed] (\w,-1.3) -- (\s,-2.55);
+  \draw[gray,dashed] (\w+0.3,-1.3) -- (\s+0.15,-2.55);
+}
+\node[fill=white,inner sep=1pt] at (1.05,-1.85) {$\div\, s$};
+\node[align=center] at (5.85,-3.25) {outside:\\dropped};
+% the new intervals
+\draw[ar] (0.6,-4.1) -- (6.5,-4.1);
+\node[anchor=east] at (0.55,-4.1) {$M_i$};
+\draw[slot] (1.6,-4.2) rectangle (1.75,-4.0);
+\draw[slot] (3.2,-4.2) rectangle (3.35,-4.0);
+\draw[gray,dotted] (1.675,-2.95) -- (1.675,-3.95);
+\draw[gray,dotted] (3.275,-2.95) -- (3.275,-3.95);
+\node[anchor=north west,text width=6.5cm,align=left] at (-0.1,-4.55) {Each slot runs from \mbox{$\lceil (2B + r n)/s \rceil$} to \mbox{$\lfloor (3B - 1 + r n)/s \rfloor$} and is about $B/s$ wide. Early on, several slots survive (four in the first round of Listing~\ref{lst:ch8-bleichenbacher-output}). In step 2c, $s$ is chosen so that a single slot falls inside $[a, b]$, about half as wide as $[a, b]$: one bit per round.};
+% ---------------- Panel 2: the steps ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-6.75);
+\node[font=\small\bfseries] at (3.3,0.5) {The steps};
+\node[ddata,text width=5.6cm,align=left] (s1) at (3.55,-0.3) {\textbf{1.} the recorded $c$ is already valid:\\$M_0 = \{[2B, 3B - 1]\}$, $s_0 = 1$, $i = 1$};
+\node[dgray,text width=5.6cm,align=left] (s2) at (3.55,-1.95) {\textbf{2.} find the next $s_i$; each try is one query:\\
+\textbf{2a} first round: $s = n/3B$, $n/3B + 1$, \ldots\\
+\textbf{2b} several intervals: $s = s_{i-1} + 1$, \ldots\\
+\textbf{2c} one interval $[a, b]$: $r \ge 2(b s_{i-1} - 2B)/n$,\\
+\quad $(2B + r n)/b \le s < (3B + r n)/a$};
+\node[dfn,text width=5.6cm,align=left] (s3) at (3.55,-3.75) {\textbf{3.} for each $[a, b]$ in $M_{i-1}$ and each $r$, keep\\$[\max(a, \lceil\frac{2B + r n}{s_i}\rceil), \min(b, \lfloor\frac{3B - 1 + r n}{s_i}\rfloor)]$};
+\node[dfn,text width=5.6cm,align=left] (s4) at (3.55,-5.0) {\textbf{4.} one interval with $a = b$?};
+\node[dout,minimum width=3.0cm] (m) at (3.55,-6.15) {$m = a$: the padded key};
+\draw[ar] (s1) -- (s2);
+\draw[ar] (s2) -- node[right] {valid $s_i$} (s3);
+\draw[ar] (s3) -- (s4);
+\draw[ar] (s4) -- node[right] {yes} (m);
+\draw[ar] (s4.west) -- ++(-0.25,0) coordinate (lp) |- (s2.west);
+\node[rotate=90,anchor=south] at ($(lp)!0.5!(lp |- s2.west)$) {no: $i \leftarrow i + 1$};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Listing~\ref{lst:ch8-bleichenbacher} runs the attack against the \gls{jdk}. The \emph{server} is a \texttt{Cipher} in \texttt{RSA/ECB/PKCS1Padding} mode, and the oracle is simply whether its \texttt{doFinal} throws a \texttt{BadPaddingException}. A server that turns that exception into a different error message, a different \gls{tls} alert, or even a different response time, gives the attacker the same answer. The program wraps an \gls{aes}-128 key with a 1024-bit key, then recovers it from the ciphertext alone. The search follows the four steps of the 1998 paper: find the first $s$ (step 2a), search while several intervals are left (2b), search near the expected value when one is left (2c), and narrow the intervals after each valid answer (3).
+
+\captionof{listing}{Bleichenbacher's attack against the JDK's PKCS\#1 v1.5 decryption}
+\label{lst:ch8-bleichenbacher}
+\begin{minted}{java}
+package com.crypto.ch8;
+
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPublicKey;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import javax.crypto.BadPaddingException;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+
+/** Bleichenbacher's 1998 attack, with the JDK's PKCS#1 v1.5 decryption as oracle. */
+public class Bleichenbacher {
+    static Cipher server;                       // holds the private key
+    static BigInteger n, e;
+    static int k;                               // modulus length in bytes
+    static long queries;
+
+    /** The oracle: does the block decrypt to valid PKCS#1 v1.5 padding? */
+    static boolean oracle(BigInteger c) throws Exception {
+        queries++;
+        try {
+            server.doFinal(toBytes(c));
+            return true;
+        } catch (BadPaddingException ex) {
+            return false;                       // the error a server must not reveal
+        }
+    }
+
+    static boolean tryS(BigInteger c0, BigInteger s) throws Exception {
+        return oracle(c0.multiply(s.modPow(e, n)).mod(n));
+    }
+
+    static BigInteger ceil(BigInteger a, BigInteger b) {
+        BigInteger[] qr = a.divideAndRemainder(b);
+        return qr[1].signum() > 0 ? qr[0].add(BigInteger.ONE) : qr[0];
+    }
+
+    static byte[] toBytes(BigInteger x) {
+        byte[] raw = x.toByteArray(), out = new byte[k];
+        int len = Math.min(raw.length, k);
+        System.arraycopy(raw, raw.length - len, out, k - len, len);
+        return out;
+    }
+
+    static BigInteger attack(BigInteger c0) throws Exception {
+        BigInteger one = BigInteger.ONE, two = BigInteger.TWO;
+        BigInteger b = one.shiftLeft(8 * (k - 2));
+        BigInteger b2 = b.multiply(two), b3 = b.multiply(BigInteger.valueOf(3));
+        List<BigInteger[]> m = new ArrayList<>();
+        m.add(new BigInteger[] {b2, b3.subtract(one)});
+        BigInteger s = ceil(n, b3);                      // step 2a
+        while (!tryS(c0, s)) s = s.add(one);
+        int round = 1;
+        while (true) {
+            List<BigInteger[]> next = new ArrayList<>();     // step 3: narrow
+            for (BigInteger[] ab : m) {
+                BigInteger rLo = ceil(ab[0].multiply(s).subtract(b3).add(one), n);
+                BigInteger rHi = ab[1].multiply(s).subtract(b2).divide(n);
+                for (BigInteger r = rLo; r.compareTo(rHi) <= 0; r = r.add(one)) {
+                    BigInteger lo = ab[0].max(ceil(b2.add(r.multiply(n)), s));
+                    BigInteger hi = ab[1].min(
+                        b3.subtract(one).add(r.multiply(n)).divide(s));
+                    if (lo.compareTo(hi) <= 0) next.add(new BigInteger[] {lo, hi});
+                }
+            }
+            m = next;
+            if (round == 1 || round % 200 == 0 || m.size() == 1
+                    && m.get(0)[1].subtract(m.get(0)[0]).bitLength() < 2) {
+                BigInteger w = m.get(0)[1].subtract(m.get(0)[0]);
+                System.out.printf("round %4d: %,9d queries, %d interval(s),"
+                    + " width %4d bits%n", round, queries, m.size(), w.bitLength());
+            }
+            if (m.size() == 1 && m.get(0)[0].equals(m.get(0)[1])) {
+                return m.get(0)[0];                      // step 4: done
+            }
+            if (m.size() > 1) {                          // step 2b
+                s = s.add(one);
+                while (!tryS(c0, s)) s = s.add(one);
+            } else {                                     // step 2c
+                BigInteger a = m.get(0)[0], bb = m.get(0)[1];
+                BigInteger r = ceil(two.multiply(bb.multiply(s).subtract(b2)), n);
+                search:
+                for (;; r = r.add(one)) {
+                    BigInteger sLo = ceil(b2.add(r.multiply(n)), bb);
+                    BigInteger sHi = b3.add(r.multiply(n)).divide(a);
+                    for (s = sLo; s.compareTo(sHi) <= 0; s = s.add(one)) {
+                        if (tryS(c0, s)) break search;
+                    }
+                }
+            }
+            round++;
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
+        gen.initialize(1024);
+        KeyPair pair = gen.generateKeyPair();
+        n = ((RSAPublicKey) pair.getPublic()).getModulus();
+        e = ((RSAPublicKey) pair.getPublic()).getPublicExponent();
+        k = (n.bitLength() + 7) / 8;
+        server = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+        server.init(Cipher.DECRYPT_MODE, pair.getPrivate());
+
+        // the victim wraps an AES key; the attacker records the ciphertext
+        KeyGenerator aes = KeyGenerator.getInstance("AES");
+        aes.init(128);
+        byte[] key = aes.generateKey().getEncoded();
+        Cipher client = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+        client.init(Cipher.ENCRYPT_MODE, pair.getPublic());
+        BigInteger c0 = new BigInteger(1, client.doFinal(key));
+
+        long start = System.nanoTime();
+        byte[] block = toBytes(attack(c0));
+        long secs = (System.nanoTime() - start) / 1_000_000_000L;
+        byte[] found = Arrays.copyOfRange(block, k - 16, k);
+        System.out.printf("block starts %02x %02x, AES key recovered: %b%n",
+            block[0], block[1], Arrays.equals(found, key));
+        System.out.printf("%,d oracle queries in %d s%n", queries, secs);
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of Bleichenbacher on a laptop (Java 25, Apple M1 Pro); the counts change from run to run}
+\label{lst:ch8-bleichenbacher-output}
+\begin{minted}[linenos=false]{text}
+round    1:   164,462 queries, 4 interval(s), width  991 bits
+round  200:   219,281 queries, 1 interval(s), width  792 bits
+round  400:   220,489 queries, 1 interval(s), width  591 bits
+round  600:   221,651 queries, 1 interval(s), width  392 bits
+round  800:   222,816 queries, 1 interval(s), width  192 bits
+round  991:   224,032 queries, 1 interval(s), width    1 bits
+round  992:   224,037 queries, 1 interval(s), width    0 bits
+block starts 00 02, AES key recovered: true
+224,037 oracle queries in 40 s
+\end{minted}
+\end{listing}
+
+The attack recovered the key after 224\,037 queries and 40 seconds (Listing~\ref{lst:ch8-bleichenbacher-output}). Figure~\ref{fig:ch8-bleichenbacher-run} plots the progress of that run. Almost three quarters of the queries went into finding the first valid $s$, and the next 199 rounds took another 55\,000. After that, each round cost about six queries and removed one bit, so the 992 rounds match the 1008 bits of the starting interval, from $2B$ to $3B$. With a 2048-bit key the number of queries is similar and each one takes several times longer: the attack takes minutes, not years.
+
+\begin{figure}[H]
+\caption{Progress of the attack in Listing~\ref{lst:ch8-bleichenbacher-output}, from the points that it printed: the width of the interval left for $m$ against the number of queries (left) and against the rounds of narrowing (right)}
+\label{fig:ch8-bleichenbacher-run}
+\centering
+\begin{tikzpicture}[every node/.append style={font=\scriptsize}]
+% ---------------- Panel 1: queries ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.3);
+\node[font=\small\bfseries] at (3.3,0.5) {Against the queries};
+\begin{scope}[shift={(0.8,-4.3)},x=0.0235cm,y=0.0037cm]
+\draw[-{Latex[length=1.6mm]}] (0,0) -- (240,0);
+\node at (120,-150) {queries};
+\draw[-{Latex[length=1.6mm]}] (0,0) -- (0,1100) node[above right] {bits};
+\foreach \x/\l in {0/0, 50/50k, 100/100k, 150/150k, 200/200k} {
+  \draw (\x,0) -- (\x,-25) node[below] {\l};
+}
+\foreach \y in {0, 250, 500, 750, 1000} {
+  \draw (0,\y) -- (-4,\y) node[left] {\y};
+}
+\draw[gray,dashed] (0,1008) -- (164.462,991);
+\draw[gray,dotted,thick] (164.462,991) -- (219.281,792);
+\draw[blue!70!black,thick] (219.281,792) -- (220.489,591) -- (221.651,392)
+  -- (222.816,192) -- (224.032,1) -- (224.037,0);
+\foreach \p in {(164.462,991),(219.281,792),(220.489,591),(221.651,392),
+  (222.816,192),(224.032,1)} { \fill[blue!70!black] \p circle[radius=0.6mm]; }
+\node[align=center,fill=white,inner sep=1pt] at (85,880) {first valid $s$:\\164\,462 queries};
+\node[align=right,anchor=east,fill=white,inner sep=1pt] at (205,450) {then about 6 queries\\per bit};
+\end{scope}
+% ---------------- Panel 2: rounds ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.3);
+\node[font=\small\bfseries] at (3.3,0.5) {Against the rounds};
+\begin{scope}[shift={(0.8,-4.3)},x=0.0054cm,y=0.0037cm]
+\draw[-{Latex[length=1.6mm]}] (0,0) -- (1050,0);
+\node at (525,-150) {rounds};
+\draw[-{Latex[length=1.6mm]}] (0,0) -- (0,1100) node[above right] {bits};
+\foreach \x in {0, 250, 500, 750, 1000} {
+  \draw (\x,0) -- (\x,-25) node[below] {\x};
+}
+\foreach \y in {0, 250, 500, 750, 1000} {
+  \draw (0,\y) -- (-15,\y) node[left] {\y};
+}
+\draw[blue!70!black,thick] (1,991) -- (200,792) -- (400,591) -- (600,392)
+  -- (800,192) -- (991,1) -- (992,0);
+\foreach \p in {(1,991),(200,792),(400,591),(600,392),(800,192),(991,1)} {
+  \fill[blue!70!black] \p circle[radius=0.6mm];
+}
+\node[align=left,anchor=west] at (560,760) {one bit per round:\\each valid answer\\halves the interval};
+\end{scope}
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+The attack is not only of historical interest:
+
+\begin{itemize}
+    \item \textbf{1998:} the original attack against \gls{ssl}~3.0 servers, which reported padding errors with a specific alert. The fix in \gls{tls}~1.0 to~1.2 (\gls{rfc}~5246, Section~7.4.7.1) was to hide the error: on bad padding the server continues with a random premaster secret, and the handshake fails later, in the same way as for a wrong key.
+    \item \textbf{2017:} the ROBOT study found that hiding the error had failed in products from several vendors, including F5, Citrix and Cisco, and in Facebook's own servers. The oracle came back through different alerts, closed connections or timeouts.
+    \item \textbf{2023:} the Marvin attack measured response times precisely and found the oracle in the timing of many libraries, Java's among them; Bouncy Castle fixed its \gls{rsa} decryption in 2024 (CVE-2024-30171). Constant-time padding checks turn out to be very hard to get right in a language with exceptions and garbage collection.
+\end{itemize}
+
+The lesson is that v1.5 decryption cannot be made safe in practice by the code around it. New designs must not use it, and code that has to read old messages should not let any error from it reach the other side, not even through timing. Prefer \gls{oaep}, \gls{rsa}-\gls{kem}, or, better, elliptic-curve or post-quantum methods.
+
+\subsubsection{RSA-OAEP}
+\label{sec:ch8-oaep}
+
+\gls{oaep}, introduced by Mihir Bellare and Phillip Rogaway in 1994 and part of \gls{pkcs}~\#1 since version~2.0, replaces the fixed bytes of v1.5 with randomness spread over the whole block. It uses a hash function $H$ of $h$ bytes and \gls{mgfone}, the \emph{mask generation function} of \gls{pkcs}~\#1, which stretches a seed to any length by hashing it with a counter: $\mathrm{MGF1}(x, \ell)$ is the first $\ell$ bytes of $H(x \,\|\, 0) \,\|\, H(x \,\|\, 1) \,\|\, \ldots$, with a 4-byte counter. To encrypt a key $M$ with an optional label $L$ (Figure~\ref{fig:ch8-oaep}):
+
+\begin{enumerate}
+    \item Build the data block $\mathit{DB} = H(L) \,\|\, \mathit{PS} \,\|\, \texttt{01} \,\|\, M$, of $k - h - 1$ bytes, where $\mathit{PS}$ is as many zero bytes as needed.
+    \item Choose a random $\mathit{seed}$ of $h$ bytes.
+    \item Mask the data: $\mathit{maskedDB} = \mathit{DB} \oplus \mathrm{MGF1}(\mathit{seed}, k - h - 1)$.
+    \item Mask the seed with the result: $\mathit{maskedSeed} = \mathit{seed} \oplus \mathrm{MGF1}(\mathit{maskedDB}, h)$.
+    \item Encrypt $\mathrm{EM} = \texttt{00} \,\|\, \mathit{maskedSeed} \,\|\, \mathit{maskedDB}$ with \gls{rsa}.
+\end{enumerate}
+
+The two masking steps form a two-round Feistel network. Every bit of EM depends on the seed, so the same key gives a different ciphertext each time, and a change to any bit of the ciphertext scrambles the whole decoded block. Decryption reverses the masks and then checks three things: the first byte is zero, the block starts with $H(L)$, and a \texttt{01} byte follows the zero padding. A key of up to $k - 2h - 2$ bytes fits: 318 bytes for a 3072-bit modulus and SHA-256.
+
+\begin{figure}[H]
+\caption{RSA-OAEP: two rounds of masking with MGF1 turn the key and a random seed into a block in which every bit depends on the seed (left); decoding removes the masks in reverse order and checks the result (right)}
+\label{fig:ch8-oaep}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+]
+% ---------------- Panel 1: encode ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.0);
+\node[font=\small\bfseries] at (3.3,0.5) {Encode, then encrypt};
+\node[dkey,minimum width=1.7cm] (seed) at (1.15,-0.2) {$\mathit{seed}$, random};
+\node[ddata,minimum width=3.6cm] (db) at (4.45,-0.2) {$\mathit{DB} = H(L) \,\|\, \mathit{PS} \,\|\, \texttt{01} \,\|\, M$};
+\node[dxor] (x1) at (4.45,-1.3) {};
+\node[dfn,minimum width=1.1cm,minimum height=0.55cm] (m1) at (2.8,-1.3) {MGF1};
+\node[dfn,minimum width=1.1cm,minimum height=0.55cm] (m2) at (2.8,-2.3) {MGF1};
+\node[dxor] (x2) at (1.15,-2.3) {};
+\node[cell,minimum width=0.5cm,fill=gray!15] (e0) at (0.2,-3.5) {00};
+\node[cell,minimum width=1.4cm,fill=orange!20,anchor=west] (e1) at (e0.east) {$\mathit{maskedSeed}$};
+\node[cell,minimum width=4.2cm,fill=orange!20,anchor=west] (e2) at (e1.east) {$\mathit{maskedDB}$};
+\node at (3.3,-4.4) {EM, $k$ bytes; then $c = \mathrm{EM}^e \bmod n$};
+\draw[ar] (seed) -- (x2);
+\fill (1.15,-1.3) circle[radius=0.5mm];
+\draw[ar] (1.15,-1.3) -- (m1);
+\draw[ar] (m1) -- (x1);
+\draw[ar] (db) -- (x1);
+\draw[ar] (x1) -- (x1 |- e2.north);
+\fill (4.45,-2.3) circle[radius=0.5mm];
+\draw[ar] (4.45,-2.3) -- (m2);
+\draw[ar] (m2) -- (x2);
+\draw[ar] (x2) -- (x2 |- e1.north);
+% ---------------- Panel 2: decode ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.0);
+\node[font=\small\bfseries] at (3.3,0.5) {Decrypt, then decode};
+\node[cell,minimum width=0.5cm,fill=gray!15] (d0) at (0.2,-0.2) {$Y$};
+\node[cell,minimum width=1.4cm,fill=orange!20,anchor=west] (d1) at (d0.east) {$\mathit{maskedSeed}$};
+\node[cell,minimum width=4.2cm,fill=orange!20,anchor=west] (d2) at (d1.east) {$\mathit{maskedDB}$};
+\node[dxor] (y1) at (1.15,-1.3) {};
+\node[dfn,minimum width=1.1cm,minimum height=0.55cm] (n1) at (2.8,-1.3) {MGF1};
+\node[dfn,minimum width=1.1cm,minimum height=0.55cm] (n2) at (2.8,-2.3) {MGF1};
+\node[dxor] (y2) at (4.45,-2.3) {};
+\node[dkey,minimum width=1.7cm] (sd) at (1.15,-3.3) {$\mathit{seed}$};
+\node[ddata,minimum width=3.6cm] (db2) at (4.45,-3.3) {$H(L') \,\|\, \mathit{PS} \,\|\, \texttt{01} \,\|\, M$};
+\node[align=center] at (3.3,-4.4) {reject unless $Y = \texttt{00}$, $H(L') = H(L)$ and \texttt{01} is found,\\with the same error and timing in every case};
+\draw[ar] (1.15,-0.5) -- (y1);
+\fill (4.45,-1.3) circle[radius=0.5mm];
+\draw[ar] (4.45,-1.3) -- (n1);
+\draw[ar] (n1) -- (y1);
+\draw[ar] (4.45,-0.5) -- (y2);
+\draw[ar] (y1) -- (sd);
+\fill (1.15,-2.3) circle[radius=0.5mm];
+\draw[ar] (1.15,-2.3) -- (n2);
+\draw[ar] (n2) -- (y2);
+\draw[ar] (y2) -- (db2);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\gls{oaep} has a security proof: an attacker who can break it, even with a decryption oracle for other ciphertexts, can invert \gls{rsa}. But the three checks must fail in the same way. In 2001 James Manger showed that a server which reveals whether the first byte $Y$ was zero, for example because that check returns a different error or runs faster, is again an oracle, and a stronger one than Bleichenbacher's: about a thousand queries decrypt a message under a 1024-bit key. \gls{rfc}~8017 therefore asks implementations not to let an opponent distinguish the error conditions.
+
+In Java, \gls{oaep} is selected with \texttt{RSA/ECB/OAEPPadding} and an \texttt{OAEPParameterSpec}, which names the hash, the \gls{mgf} with its own hash, and the label as a \texttt{PSource.PSpecified}. A transformation name such as \texttt{RSA/ECB/OAEPWithSHA-256AndMGF1Padding} also works, but it does not say which hash \gls{mgfone} uses, and the providers disagree. Listing~\ref{lst:ch8-oaep} wraps an \gls{aes}-256 key with an explicit specification, unwraps it again by hand with \texttt{BigInteger} and its own \gls{mgfone}, and then shows the disagreement.
+
+\captionof{listing}{RSA-OAEP key wrapping with the JDK, unwrapped by hand}
+\label{lst:ch8-oaep}
+\begin{minted}{java}
+package com.crypto.ch8;
+
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.Key;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.Provider;
+import java.security.interfaces.RSAPrivateKey;
+import java.security.spec.MGF1ParameterSpec;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.OAEPParameterSpec;
+import javax.crypto.spec.PSource;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** RSA-OAEP key wrapping with the JDK, unwrapped again by hand. */
+public class OaepByHand {
+    /** MGF1 (RFC 8017, B.2.1): SHA-256(seed || counter), repeated. */
+    static byte[] mgf1(byte[] seed, int len) throws Exception {
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        byte[] out = new byte[len];
+        for (int i = 0, pos = 0; pos < len; i++, pos += 32) {
+            sha.update(seed);
+            sha.update(new byte[] {(byte) (i >>> 24), (byte) (i >>> 16),
+                (byte) (i >>> 8), (byte) i});
+            byte[] h = sha.digest();
+            System.arraycopy(h, 0, out, pos, Math.min(32, len - pos));
+        }
+        return out;
+    }
+
+    static void xor(byte[] data, byte[] mask) {
+        for (int i = 0; i < data.length; i++) data[i] ^= mask[i];
+    }
+
+    /** RSA decryption, then EME-OAEP decoding (RFC 8017, 7.1.2). */
+    static byte[] unwrapByHand(RSAPrivateKey key, byte[] c, byte[] label)
+            throws Exception {
+        int k = (key.getModulus().bitLength() + 7) / 8, h = 32;
+        BigInteger m = new BigInteger(1, c).modPow(key.getPrivateExponent(),
+            key.getModulus());
+        byte[] raw = m.toByteArray(), em = new byte[k];
+        System.arraycopy(raw, 0, em, k - raw.length, raw.length);
+        byte[] seed = Arrays.copyOfRange(em, 1, 1 + h);
+        byte[] db = Arrays.copyOfRange(em, 1 + h, k);
+        xor(seed, mgf1(db, h));                        // seed = maskedSeed ^ MGF(DB)
+        xor(db, mgf1(seed, k - h - 1));                // DB = maskedDB ^ MGF(seed)
+        byte[] lHash = MessageDigest.getInstance("SHA-256").digest(label);
+        int one = h;
+        while (db[one] == 0) one++;                    // skip the zero padding PS
+        if (em[0] != 0 || db[one] != 1
+                || !MessageDigest.isEqual(lHash, Arrays.copyOf(db, h))) {
+            throw new IllegalArgumentException("decryption error");
+        }
+        return Arrays.copyOfRange(db, one + 1, db.length);
+    }
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
+        gen.initialize(3072);
+        KeyPair pair = gen.generateKeyPair();
+        KeyGenerator aes = KeyGenerator.getInstance("AES");
+        aes.init(256);
+        SecretKey key = aes.generateKey();
+        byte[] label = "backup key v2".getBytes(StandardCharsets.UTF_8);
+
+        OAEPParameterSpec spec = new OAEPParameterSpec("SHA-256", "MGF1",
+            MGF1ParameterSpec.SHA256, new PSource.PSpecified(label));
+        Cipher wrap = Cipher.getInstance("RSA/ECB/OAEPPadding");
+        wrap.init(Cipher.WRAP_MODE, pair.getPublic(), spec);
+        byte[] c1 = wrap.wrap(key);
+        byte[] c2 = wrap.wrap(key);
+        System.out.println("wrapped key        : " + c1.length + " bytes");
+        System.out.println("same key, same c   : " + Arrays.equals(c1, c2));
+        byte[] byHand = unwrapByHand((RSAPrivateKey) pair.getPrivate(), c1, label);
+        System.out.println("by hand = AES key  : "
+            + Arrays.equals(byHand, key.getEncoded()));
+        try {
+            unwrapByHand((RSAPrivateKey) pair.getPrivate(), c1, new byte[0]);
+        } catch (IllegalArgumentException ex) {
+            System.out.println("wrong label        : " + ex.getMessage());
+        }
+
+        // The same transformation name, two providers, two different MGF1 hashes
+        String name = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding";
+        Provider bc = new BouncyCastleProvider();
+        Cipher jdk = Cipher.getInstance(name);
+        jdk.init(Cipher.WRAP_MODE, pair.getPublic());
+        System.out.println("JDK MGF1 hash      : " + mgfHash(jdk));
+        Cipher bcCipher = Cipher.getInstance(name, bc);
+        bcCipher.init(Cipher.WRAP_MODE, pair.getPublic());
+        System.out.println("BC MGF1 hash       : " + mgfHash(bcCipher));
+        byte[] fromJdk = jdk.wrap(key);
+        Cipher bcUnwrap = Cipher.getInstance(name, bc);
+        bcUnwrap.init(Cipher.UNWRAP_MODE, pair.getPrivate());
+        try {
+            Key k = bcUnwrap.unwrap(fromJdk, "AES", Cipher.SECRET_KEY);
+            System.out.println("BC unwraps JDK     : " + k.equals(key));
+        } catch (Exception ex) {
+            System.out.println("BC unwraps JDK     : " + ex.getMessage());
+        }
+    }
+
+    static String mgfHash(Cipher c) throws Exception {
+        OAEPParameterSpec p =
+            c.getParameters().getParameterSpec(OAEPParameterSpec.class);
+        return ((MGF1ParameterSpec) p.getMGFParameters()).getDigestAlgorithm();
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of OaepByHand (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch8-oaep-output}
+\begin{minted}[linenos=false]{text}
+wrapped key        : 384 bytes
+same key, same c   : false
+by hand = AES key  : true
+wrong label        : decryption error
+JDK MGF1 hash      : SHA-1
+BC MGF1 hash       : SHA-256
+BC unwraps JDK     : unable to unwrap
+\end{minted}
+\end{listing}
+
+The wrapped key is as long as the modulus, 384 bytes, and wrapping the same key twice gives two different ciphertexts (Listing~\ref{lst:ch8-oaep-output}). The decoding by hand recovers the key, and refuses it when the label is wrong: the label is bound into the encryption, so a key wrapped for one purpose, such as \texttt{backup key v2}, cannot be unwrapped as if it were for another. The last three lines are a real interoperability trap. With the name \texttt{OAEPWithSHA-256AndMGF1Padding}, the \gls{jdk} hashes the label with SHA-256 but keeps SHA-1 inside \gls{mgfone}, for compatibility with old versions, while \gls{bc} uses SHA-256 for both. Each provider decrypts its own ciphertexts, and fails on the other's. Always pass an \texttt{OAEPParameterSpec}, and record the choice with the wrapped key; \gls{cms} does this with the \texttt{RSAES-OAEP-params} structure.
+
+\subsubsection{RSA-KEM}
+\label{sec:ch8-rsakem}
+
+\gls{rsa}-\gls{kem} avoids padding altogether. Instead of encrypting the key, the sender encrypts a random number $z$ that fills the whole range of the modulus, and derives a \gls{kek} from it (Figure~\ref{fig:ch8-rsakem}):
+
+\begin{enumerate}
+    \item Choose $z$ uniformly between 0 and $n - 1$, and compute $c = z^e \bmod n$.
+    \item Derive $\mathit{KEK} = \mathrm{KDF}(z, \mathit{OtherInfo})$, with $z$ written as $k$ bytes.
+    \item Wrap the key with \gls{aes} key wrap under the \gls{kek} (Section~\ref{sec:ch5-wrap}), and send $c$ followed by the wrapped key.
+\end{enumerate}
+
+\begin{figure}[H]
+\caption{RSA-KEM: the sender encrypts a random $z$, not the key, derives a key-encryption key from $z$ and wraps the key with it (left); the recipient recovers $z$ and reverses the steps (right)}
+\label{fig:ch8-rsakem}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+]
+% ---------------- Panel 1: wrap ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-4.75);
+\node[font=\small\bfseries] at (3.3,0.5) {Wrap};
+\node[dkey,minimum width=1.9cm] (z) at (1.1,-0.2) {random $z < n$};
+\node[ddata,minimum width=1.6cm] (k) at (5.5,-0.2) {key $K$};
+\node[dfn,minimum width=1.9cm] (rsa) at (1.1,-1.5) {$c = z^e \bmod n$};
+\node[dfn,minimum width=1.9cm] (kdf) at (3.3,-1.5) {KDF($z$,\\$\mathit{OtherInfo}$)};
+\node[dfn,minimum width=1.6cm] (kw) at (5.5,-2.8) {AES-KW};
+\node[dout,minimum width=5.8cm] (out) at (3.3,-4.05) {$c$ ($k$ bytes) $\,\|\,$ wrapped $K$ ($|K| + 8$ bytes)};
+\draw[ar] (z) -- (rsa);
+\draw[ar] (z.east) -| (kdf.north);
+\draw[ar] (kdf.south) |- node[above,pos=0.75] {KEK} (kw.west);
+\draw[ar] (k) -- (kw);
+\draw[ar] (rsa) -- (rsa |- out.north);
+\draw[ar] (kw) -- (kw |- out.north);
+% ---------------- Panel 2: unwrap ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-4.75);
+\node[font=\small\bfseries] at (3.3,0.5) {Unwrap};
+\node[ddata,minimum width=5.8cm] (in) at (3.3,-0.2) {$c \,\|\,$ wrapped $K$};
+\node[dfn,minimum width=1.9cm] (rsa2) at (1.1,-1.5) {$z = c^d \bmod n$};
+\node[dfn,minimum width=1.9cm] (kdf2) at (2.9,-2.8) {KDF($z$,\\$\mathit{OtherInfo}$)};
+\node[dfn,minimum width=1.6cm] (kw2) at (5.5,-2.8) {AES-KW\\unwrap};
+\node[dout,minimum width=2.4cm] (k2) at (5.5,-4.05) {$K$, or an error};
+\draw[ar] (in.south -| rsa2) -- (rsa2);
+\draw[ar] (in.south -| kw2) -- (kw2);
+\draw[ar] (rsa2.south) |- (kdf2.west);
+\draw[ar] (kdf2) -- node[above] {KEK} (kw2);
+\draw[ar] (kw2) -- (k2);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+The recipient computes $z = c^d \bmod n$, derives the same \gls{kek} and unwraps. There is no padding to check, and so no padding oracle: every $c$ decrypts to some $z$, and a changed $c$ only gives a wrong \gls{kek}, which the integrity check of the key wrap detects. A random $z$ over the whole range is what \gls{rsa} is best at, and \gls{rsa}-\gls{kem} has a tighter security proof than \gls{oaep}. The cost is a few more bytes: the wrapped key adds 8 bytes to the key it protects.
+
+\gls{rsa}-\gls{kem} is defined in ISO/IEC 18033-2, and \gls{rfc}~9690 (February 2025) specifies it for \gls{cms}, replacing \gls{rfc}~5990: the \gls{kdf} is KDF3 with SHA-256, which is $H(\mathit{counter} \,\|\, z \,\|\, \mathit{OtherInfo})$ with a counter that starts at 1, the one-step \gls{kdf} of Section~\ref{sec:ch4-kdf}, and the key wrap is AES-KW. \gls{nist} SP~800-56B Rev.~1 had the same scheme as KTS-KEM-KWS, but Rev.~2 (2019) removed it; what remains there for key transport is KTS-OAEP and a hybrid scheme. The \gls{jdk} has no \gls{rsa}-\gls{kem}, but it has every part: raw \gls{rsa} with \texttt{RSA/ECB/NoPadding}, SHA-256, and \texttt{AES/KW/NoPadding}. Listing~\ref{lst:ch8-rsakem} builds the scheme from these parts and checks it in both directions against \gls{bc}'s \texttt{RSA-KTS-KEM-KWS} cipher, configured with a \texttt{KTSParameterSpec}.
+
+\captionof{listing}{RSA-KEM key transport from JDK parts, checked against Bouncy Castle}
+\label{lst:ch8-rsakem}
+\begin{minted}{java}
+package com.crypto.ch8;
+
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.Key;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.interfaces.RSAPublicKey;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+import org.bouncycastle.jcajce.spec.KTSParameterSpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** RSA-KEM key transport (SP 800-56B, RFC 9690) with JDK parts, and with BC. */
+public class RsaKem {
+    static final byte[] OTHER_INFO =
+        "RsaKem example".getBytes(StandardCharsets.UTF_8);
+
+    /** One-step KDF of SP 800-56C (KDF3): SHA-256(counter || Z || OtherInfo). */
+    static byte[] kdf(byte[] z, byte[] otherInfo) throws Exception {
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        sha.update(new byte[] {0, 0, 0, 1});            // 32 bytes need one block
+        sha.update(z);
+        sha.update(otherInfo);
+        return sha.digest();
+    }
+
+    /** Wraps cek for the holder of pub: RSA(z) || AES-KW(KDF(z), cek). */
+    static byte[] wrap(PublicKey pub, SecretKey cek) throws Exception {
+        BigInteger n = ((RSAPublicKey) pub).getModulus();
+        int k = (n.bitLength() + 7) / 8;
+        BigInteger z;
+        do {                                            // z uniform in [0, n)
+            z = new BigInteger(n.bitLength(), new SecureRandom());
+        } while (z.compareTo(n) >= 0);
+        byte[] zBytes = toBytes(z, k);
+        Cipher rsa = Cipher.getInstance("RSA/ECB/NoPadding");   // raw z^e mod n
+        rsa.init(Cipher.ENCRYPT_MODE, pub);
+        byte[] c = rsa.doFinal(zBytes);
+        Cipher kw = Cipher.getInstance("AES/KW/NoPadding");
+        kw.init(Cipher.WRAP_MODE, new SecretKeySpec(kdf(zBytes, OTHER_INFO), "AES"));
+        byte[] wrapped = kw.wrap(cek);
+        byte[] out = Arrays.copyOf(c, k + wrapped.length);
+        System.arraycopy(wrapped, 0, out, k, wrapped.length);
+        return out;
+    }
+
+    static Key unwrap(PrivateKey priv, byte[] in, int k) throws Exception {
+        Cipher rsa = Cipher.getInstance("RSA/ECB/NoPadding");
+        rsa.init(Cipher.DECRYPT_MODE, priv);
+        byte[] zBytes = toBytes(new BigInteger(1,
+            rsa.doFinal(Arrays.copyOf(in, k))), k);
+        Cipher kw = Cipher.getInstance("AES/KW/NoPadding");
+        SecretKeySpec kek = new SecretKeySpec(kdf(zBytes, OTHER_INFO), "AES");
+        kw.init(Cipher.UNWRAP_MODE, kek);
+        return kw.unwrap(Arrays.copyOfRange(in, k, in.length), "AES",
+            Cipher.SECRET_KEY);
+    }
+
+    static byte[] toBytes(BigInteger x, int k) {
+        byte[] raw = x.toByteArray(), out = new byte[k];
+        int len = Math.min(raw.length, k);
+        System.arraycopy(raw, raw.length - len, out, k - len, len);
+        return out;
+    }
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
+        gen.initialize(3072);
+        KeyPair pair = gen.generateKeyPair();
+        int k = 384;
+        KeyGenerator aes = KeyGenerator.getInstance("AES");
+        aes.init(256);
+        SecretKey cek = aes.generateKey();
+
+        byte[] mine = wrap(pair.getPublic(), cek);
+        System.out.println("JDK parts: " + mine.length + " bytes = " + k
+            + " (RSA) + " + (mine.length - k) + " (AES-KW)");
+        System.out.println("JDK parts unwrap  : "
+            + unwrap(pair.getPrivate(), mine, k).equals(cek));
+
+        // Bouncy Castle: the same scheme as one Cipher, KDF3 with SHA-256 by default
+        KTSParameterSpec spec =
+            new KTSParameterSpec.Builder("AESWrap", 256, OTHER_INFO).build();
+        Cipher bc = Cipher.getInstance("RSA-KTS-KEM-KWS", new BouncyCastleProvider());
+        bc.init(Cipher.UNWRAP_MODE, pair.getPrivate(), spec);
+        System.out.println("BC unwraps JDK    : "
+            + bc.unwrap(mine, "AES", Cipher.SECRET_KEY).equals(cek));
+        bc.init(Cipher.WRAP_MODE, pair.getPublic(), spec);
+        byte[] theirs = bc.wrap(cek);
+        System.out.println("JDK unwraps BC    : "
+            + unwrap(pair.getPrivate(), theirs, k).equals(cek));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of RsaKem}
+\label{lst:ch8-rsakem-output}
+\begin{minted}[linenos=false]{text}
+JDK parts: 424 bytes = 384 (RSA) + 40 (AES-KW)
+JDK parts unwrap  : true
+BC unwraps JDK    : true
+JDK unwraps BC    : true
+\end{minted}
+\end{listing}
+
+The 256-bit key travels in 424 bytes: 384 for $c$ and 40 for the wrapped key (Listing~\ref{lst:ch8-rsakem-output}). Each side unwraps what the other wrapped, so the hand-built version and \gls{bc} agree on every detail: the range of $z$, its length as $k$ bytes, the counter of KDF3 and the key wrap. In \gls{cms} the \textit{OtherInfo} is a \gls{der} structure that names the wrap algorithm and the key length, so that a \gls{kek} derived for one purpose cannot be used for another; the chapter on \gls{cms} shows it.
+
+\subsubsection{ElGamal}
+
+The other classic public-key encryption, ElGamal (1985), is built on \gls{dh}. To encrypt a block $m$ to the public key $y = g^x \bmod p$, the sender picks a random $k$ and sends $(g^k, m \cdot y^k)$; the recipient computes $y^k = (g^k)^x$ and divides. It is in effect an ephemeral \gls{dh} exchange whose secret multiplies the message. The ciphertext is twice the size of $p$, 512 bytes for a 2048-bit group, and the scheme is malleable, so it needs padding as \gls{rsa} does. \gls{bc} provides it as the \texttt{ElGamal} cipher with \gls{pkcs}~\#1 or \gls{oaep} padding, the \gls{jdk} does not, and its main remaining use is in older OpenPGP keys. Its modern descendants derive a key from the \gls{dh} secret instead of multiplying with it: ECIES and the DHKEM of the next section.
+
+\subsection{Key Encapsulation Mechanisms}
+\label{sec:ch8-kem}
+
+A \gls{kem} turns key transport around: instead of encrypting a key that the caller chose, it produces the key itself. It works with four values:
+
+\begin{itemize}
+    \item $\mathit{pk}$, the \textbf{public key} of the recipient. The recipient publishes it, for example in a certificate, and anyone who has it can create a secret that only the recipient can recover.
+    \item $\mathit{sk}$, the \textbf{private key} that matches $\mathit{pk}$. It never leaves the recipient, and it is needed to recover the secret.
+    \item $K$, the \textbf{shared secret}: a fresh, random-looking value, 32 bytes for \gls{mlkem} and for DHKEM with X25519. Both sides end up with the same $K$, but it is never sent. It becomes a symmetric key directly, or goes through a \gls{kdf} first.
+    \item $c$, the \textbf{ciphertext}, also called the \emph{encapsulation}: $K$ packed so that only the holder of $\mathit{sk}$ can unpack it. It is the only thing the sender sends, and it is useless to anyone without $\mathit{sk}$.
+\end{itemize}
+
+The three operations use them as follows (Figure~\ref{fig:ch8-kem}):
+
+\begin{itemize}
+    \item $\mathrm{KeyGen}() \to (\mathit{pk}, \mathit{sk})$: the recipient makes a key pair, once, and publishes $\mathit{pk}$.
+    \item $\mathrm{Encaps}(\mathit{pk}) \to (K, c)$: the sender makes a fresh $K$ and its encapsulation $c$, keeps $K$, and sends $c$ to the recipient. Calling it again gives a different $K$ and a different $c$.
+    \item $\mathrm{Decaps}(\mathit{sk}, c) \to K$: the recipient recovers the same $K$ from $c$.
+\end{itemize}
+
+\begin{figure}[H]
+\caption{A KEM: the recipient publishes $\mathit{pk}$ and keeps $\mathit{sk}$, the sender gets $K$ and sends only $c$, and the recipient recovers $K$ from $c$ (left); what each value is, with the sizes of ML-KEM-768 (right)}
+\label{fig:ch8-kem}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+]
+% ---------------- Panel 1: the exchange ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.9);
+\node[font=\small\bfseries] at (3.3,0.5) {The exchange};
+\node[dgray,minimum width=2.0cm] (snd) at (1.2,-0.15) {Sender};
+\node[dgray,minimum width=2.0cm] (rcv) at (5.4,-0.15) {Recipient};
+\node[dkey,minimum width=2.0cm] (kg) at (5.4,-1.25) {KeyGen()\\$\to (\mathit{pk}, \mathit{sk})$};
+\node[dfn,minimum width=2.0cm] (en) at (1.2,-2.55) {Encaps($\mathit{pk}$)\\$\to (K, c)$};
+\node[dfn,minimum width=2.0cm] (de) at (5.4,-3.55) {Decaps($\mathit{sk}$, $c$)\\$\to K$};
+\node[dout,minimum width=2.0cm] (k1) at (1.2,-4.75) {$K$};
+\node[dout,minimum width=2.0cm] (k2) at (5.4,-4.75) {the same $K$};
+\draw[ar] (kg.west) -| node[above,pos=0.3] {$\mathit{pk}$, published} (en.north);
+\draw[ar] (kg.south) -- node[right] {$\mathit{sk}$, kept} (de.north);
+\draw[ar] (en.east) -- node[above,sloped] {$c$, sent} (de.west);
+\draw[ar] (en) -- (k1);
+\draw[ar] (de) -- (k2);
+\node at (3.3,-5.55) {only $\mathit{pk}$ and $c$ travel; $\mathit{sk}$ and $K$ are never sent};
+% ---------------- Panel 2: the values ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.9);
+\node[font=\small\bfseries] at (3.3,0.5) {What each value is};
+\node[ddata,minimum width=1.5cm] (vpk) at (0.75,-0.4) {$\mathit{pk}$};
+\node[anchor=west,text width=4.9cm,align=left] at (1.65,-0.4) {public key: published, anyone can encapsulate to it; 1184 bytes};
+\node[dkey,minimum width=1.5cm] (vsk) at (0.75,-1.75) {$\mathit{sk}$};
+\node[anchor=west,text width=4.9cm,align=left] at (1.65,-1.75) {private key: stays with the recipient, needed to decapsulate; 2400 bytes, or a 64-byte seed};
+\node[dout,minimum width=1.5cm] (vk) at (0.75,-3.1) {$K$};
+\node[anchor=west,text width=4.9cm,align=left] at (1.65,-3.1) {shared secret: fresh for each Encaps, never sent, used as a key or fed to a KDF; 32 bytes};
+\node[ddata,minimum width=1.5cm] (vc) at (0.75,-4.45) {$c$};
+\node[anchor=west,text width=4.9cm,align=left] at (1.65,-4.45) {ciphertext (encapsulation): sent to the recipient, useless without $\mathit{sk}$; 1088 bytes};
+\node at (3.3,-5.55) {green: public \quad yellow and orange: secret};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+The standards and Java use different names for the same four values (Table~\ref{tab:ch8-kem-names}). FIPS 203 speaks of an encapsulation key and a decapsulation key, because an \gls{mlkem} key pair can do nothing else: it cannot sign or encrypt a chosen message.
+
+\begin{table}[H]
+\caption{The names of the four values of a KEM}
+\label{tab:ch8-kem-names}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.1cm}>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}p{3.1cm}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{3.7cm}}
+\hline
+\textbf{Value} & \textbf{Usual name} & \textbf{FIPS 203 (ML-KEM)} & \textbf{RFC 9180 (DHKEM)} & \textbf{Java (\texttt{KEM} class)} \\ \hline\hline
+$\mathit{pk}$ & public key & encapsulation key $\mathit{ek}$ & $\mathit{pk}_R$ & \texttt{PublicKey} \\ \hline
+$\mathit{sk}$ & private key & decapsulation key $\mathit{dk}$ & $\mathit{sk}_R$ & \texttt{PrivateKey} \\ \hline
+$K$ & shared secret & shared secret key $K$ & \texttt{shared\_secret} & \texttt{SecretKey}, from \texttt{key()} \\ \hline
+$c$ & ciphertext, encapsulation & ciphertext $c$ & $\mathit{enc}$ & \texttt{byte[]}, from \texttt{encapsulation()} \\ \hline
+\end{tabular}
+\end{table}
+
+Because the caller never chooses $K$, a \gls{kem} cannot be misused to encrypt a predictable or low-entropy value, and there is no message to pad. The security goal is \gls{indcca}: even an attacker who can have any other ciphertext decapsulated cannot tell $K$ from a random string. \gls{rsa}-\gls{kem} without the wrapping step is a \gls{kem}, and so is ephemeral-static \gls{dh}, when the secret goes through a \gls{kdf}; \gls{mlkem} was designed as one from the start. To encrypt data, the secret keys a symmetric cipher, a combination called KEM-\gls{dem} (Section~\ref{sec:ch5-pq}). \gls{nist} SP~800-227 (September 2025) gives the rules for using a \gls{kem}, including key derivation, key confirmation and hybrids.
+
+Java~21 added the \texttt{javax.crypto.KEM} class (JEP~452). A sender calls \texttt{newEncapsulator(publicKey)} and \texttt{encapsulate()}, which returns a \texttt{KEM.Encapsulated} with the secret as a \texttt{SecretKey} and the encapsulation as bytes; the recipient calls \texttt{newDecapsulator(privateKey)} and \texttt{decapsulate(encapsulation)}. An overload of each method takes a range and an algorithm name, to use only part of the secret as a key of a given type. The \gls{jdk} implements two \glspl{kem}: \texttt{ML-KEM} (Java~24) and \texttt{DHKEM}, the \gls{dh}-based \gls{kem} of \gls{hpke}.
+
+\subsubsection{DHKEM}
+
+DHKEM, defined in \gls{rfc}~9180, makes a \gls{kem} out of ephemeral-static \gls{dh} (Figure~\ref{fig:ch8-dhkem}). To encapsulate to $\mathit{pk}_R$, the sender makes an ephemeral key pair $(\mathit{sk}_E, \mathit{pk}_E)$, computes $\mathit{dh} = \mathrm{DH}(\mathit{sk}_E, \mathit{pk}_R)$, and sends $\mathit{enc} = \mathit{pk}_E$. The shared secret is not $\mathit{dh}$ itself but
+\[
+  K = \mathrm{ExtractAndExpand}(\mathit{dh},\ \mathit{enc} \,\|\, \mathit{pk}_R),
+\]
+an \gls{hkdf} in which every input is prefixed with a label (\texttt{HPKE-v1}, the identifier of the \gls{kem}, and \texttt{eae\_prk} or \texttt{shared\_secret}). Hashing both public keys into $K$ binds it to this exchange and this recipient; the labels keep it apart from any other use of the same hash. The \gls{jdk} offers DHKEM with X25519, X448, P-256, P-384 and P-521, chosen by the type of the recipient's key.
+
+\begin{figure}[H]
+\caption{DHKEM: the sender makes an ephemeral key pair, sends its public key as the encapsulation, and hashes the DH result with both public keys (left); the recipient repeats the DH with its private key (right)}
+\label{fig:ch8-dhkem}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+]
+% ---------------- Panel 1: encapsulate ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-4.75);
+\node[font=\small\bfseries] at (3.3,0.5) {Encapsulate};
+\node[dkey,minimum width=2.4cm] (eph) at (1.3,-0.2) {new key pair\\$(\mathit{sk}_E, \mathit{pk}_E)$};
+\node[dkey,minimum width=2.2cm] (pkr) at (5.3,-0.2) {recipient's $\mathit{pk}_R$};
+\node[dfn,minimum width=3.6cm] (dh) at (3.3,-1.5) {$\mathit{dh} = \mathrm{DH}(\mathit{sk}_E, \mathit{pk}_R)$};
+\node[dfn,minimum width=3.6cm] (kdf) at (3.3,-2.8) {ExtractAndExpand($\mathit{dh}$,\\$\mathit{pk}_E \,\|\, \mathit{pk}_R$)};
+\node[dout,minimum width=2.0cm] (enc) at (1.2,-4.05) {$\mathit{enc} = \mathit{pk}_E$};
+\node[dout,minimum width=2.4cm] (ss) at (5.1,-4.05) {shared secret $K$};
+\draw[ar] (eph) -- (eph |- dh.north);
+\draw[ar] (pkr) -- (pkr |- dh.north);
+\draw[ar] (dh) -- (kdf);
+\draw[ar] (kdf.south -| ss.north) -- (ss);
+\draw[ar] (eph.west) -- ++(-0.15,0) |- (enc.west);
+% ---------------- Panel 2: decapsulate ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-4.75);
+\node[font=\small\bfseries] at (3.3,0.5) {Decapsulate};
+\node[ddata,minimum width=2.2cm] (enc2) at (1.3,-0.2) {$\mathit{enc}$};
+\node[dkey,minimum width=2.2cm] (skr) at (5.3,-0.2) {$\mathit{sk}_R$, $\mathit{pk}_R$};
+\node[dfn,minimum width=3.6cm] (dh2) at (3.3,-1.5) {$\mathit{dh} = \mathrm{DH}(\mathit{sk}_R, \mathit{enc})$};
+\node[dfn,minimum width=3.6cm] (kdf2) at (3.3,-2.8) {ExtractAndExpand($\mathit{dh}$,\\$\mathit{enc} \,\|\, \mathit{pk}_R$)};
+\node[dout,minimum width=2.4cm] (ss2) at (3.3,-4.05) {the same $K$};
+\draw[ar] (enc2) -- (enc2 |- dh2.north);
+\draw[ar] (skr) -- (skr |- dh2.north);
+\draw[ar] (dh2) -- (kdf2);
+\draw[ar] (kdf2) -- (ss2);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\begin{figure}[H]
+\caption{DHKEM on the network: the recipient's public key is published once, and each encapsulation sends one 32-byte value (left); what an eavesdropper sees, and what never leaves the two sides (right)}
+\label{fig:ch8-dhkem-net}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\scriptsize},
+  ar/.style={-{Latex[length=1.6mm]}},
+]
+% ---------------- Panel 1: the messages ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-6.45);
+\node[font=\small\bfseries] at (3.3,0.5) {The messages};
+\fill[gray!10] (2.95,0.05) rectangle (3.65,-6.25);
+\node[gray!60!black] at (3.3,-0.15) {network};
+\node[dgray,minimum width=1.6cm] (s) at (1.3,-0.15) {Sender};
+\node[dgray,minimum width=1.6cm] (r) at (5.3,-0.15) {Recipient};
+\draw[gray,dashed] (s.south) -- (1.3,-6.25);
+\draw[gray,dashed] (r.south) -- (5.3,-6.25);
+\node[dkey,text width=2.0cm,align=center] (kg) at (5.3,-1.0) {KeyGen, once:\\$(\mathit{sk}_R, \mathit{pk}_R)$};
+\draw[ar] (5.3,-2.2) -- node[above,align=center] {$\mathit{pk}_R$, 32 bytes, published once\\(certificate, DNS, key server)} (1.3,-2.2);
+\node[dfn,text width=2.6cm,align=center] (en) at (1.3,-3.15) {new $(\mathit{sk}_E, \mathit{pk}_E)$\\$\mathit{dh} = \mathrm{DH}(\mathit{sk}_E, \mathit{pk}_R)$\\$K$ from $\mathit{dh}$};
+\draw[ar] (1.3,-4.6) -- node[above,align=center] {$\mathit{enc} = \mathit{pk}_E$, 32 bytes,\\with the data encrypted with $K$} (5.3,-4.6);
+\node[dfn,text width=2.6cm,align=center] (de) at (5.3,-5.45) {$\mathit{dh} = \mathrm{DH}(\mathit{sk}_R, \mathit{enc})$\\the same $K$};
+\node[dout,text width=2.0cm,align=center] (del) at (1.3,-5.45) {destroy $\mathit{sk}_E$};
+% ---------------- Panel 2: what is seen ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-6.45);
+\node[font=\small\bfseries] at (3.3,0.5) {What the network sees};
+\node[font=\scriptsize\bfseries] at (1.6,-0.15) {on the wire};
+\node[font=\scriptsize\bfseries] at (5.0,-0.15) {never sent};
+\tikzset{vbox/.style={text width=2.8cm,align=center,minimum height=0.8cm}}
+\node[ddata,vbox] at (1.6,-0.85) {$\mathit{pk}_R$};
+\node[ddata,vbox] at (1.6,-1.8) {$\mathit{enc} = \mathit{pk}_E$};
+\node[ddata,vbox] at (1.6,-2.75) {the data,\\encrypted with $K$};
+\node[dkey,vbox] at (5.0,-0.85) {$\mathit{sk}_R$, kept by the recipient};
+\node[dkey,vbox] at (5.0,-1.8) {$\mathit{sk}_E$, destroyed};
+\node[dout,vbox] at (5.0,-2.75) {$\mathit{dh}$ and $K$, on both sides};
+\draw[gray] (3.3,-0.4) -- (3.3,-3.2);
+\node[anchor=north west,text width=6.5cm,align=left] at (-0.1,-3.5) {An eavesdropper who records the messages needs $\mathit{sk}_R$ or $\mathit{sk}_E$ to compute $\mathit{dh}$: a discrete logarithm of $\mathit{pk}_R$ or of $\mathit{enc}$.\\[4pt]
+If $\mathit{sk}_R$ leaks later, every recorded $\mathit{enc}$ can be opened: there is no forward secrecy.\\[4pt]
+A changed $\mathit{enc}$ gives a different $K$, so the data fails to decrypt. DHKEM alone does not say who the sender is.};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Figure~\ref{fig:ch8-dhkem-net} shows the same exchange as messages on a network. The recipient's public key travels once, ahead of time, and each encapsulation adds a single 32-byte message, usually sent together with the data that $K$ protects. An eavesdropper sees both public keys but neither private key, so it cannot compute $\mathit{dh}$. The sender destroys $\mathit{sk}_E$ after use, but the recipient keeps $\mathit{sk}_R$: whoever steals it later can open every recorded $\mathit{enc}$, which is the missing forward secrecy of C(1e, 1s) in Table~\ref{tab:ch8-schemes}.
+
+DHKEM is deterministic once the ephemeral key is fixed, and \gls{rfc}~9180 gives test vectors with all the intermediate values. The \gls{jdk}'s X25519 key generator reads its 32-byte private key from the \texttt{SecureRandom} that it is given, so Listing~\ref{lst:ch8-dhkem} passes one that returns $\mathit{sk}_E$ from the first test vector, and compares both sides with it. It also computes the secret by hand: the X25519 result, then the labelled \gls{hkdf} with the \texttt{KDF} class.
+
+\captionof{listing}{DHKEM(X25519, HKDF-SHA256) with the JDK KEM class, checked against RFC 9180}
+\label{lst:ch8-dhkem}
+\begin{minted}{java}
+package com.crypto.ch8;
+
+import java.io.ByteArrayOutputStream;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyFactory;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.spec.NamedParameterSpec;
+import java.security.spec.XECPrivateKeySpec;
+import java.security.spec.XECPublicKeySpec;
+import java.util.Arrays;
+import java.util.HexFormat;
+import javax.crypto.KDF;
+import javax.crypto.KEM;
+import javax.crypto.KeyAgreement;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.HKDFParameterSpec;
+
+/** DHKEM(X25519, HKDF-SHA256) in the JDK KEM class, checked against RFC 9180. */
+public class DhKemVector {
+    static final HexFormat HEX = HexFormat.of();
+
+    /** Hands out a fixed value instead of random bytes. */
+    static class Fixed extends SecureRandom {
+        private static final long serialVersionUID = 1L;
+        private final byte[] value;
+
+        Fixed(byte[] value) { this.value = value; }
+
+        @Override
+        public void nextBytes(byte[] bytes) {
+            System.arraycopy(value, 0, bytes, 0, bytes.length);
+        }
+    }
+
+    static PublicKey x25519Public(byte[] u) throws Exception {
+        byte[] le = u.clone();                         // little-endian on the wire
+        for (int i = 0; i < 16; i++) {
+            byte t = le[i]; le[i] = le[31 - i]; le[31 - i] = t;
+        }
+        return KeyFactory.getInstance("X25519").generatePublic(
+            new XECPublicKeySpec(NamedParameterSpec.X25519, new BigInteger(1, le)));
+    }
+
+    static PrivateKey x25519Private(byte[] scalar) throws Exception {
+        return KeyFactory.getInstance("X25519").generatePrivate(
+            new XECPrivateKeySpec(NamedParameterSpec.X25519, scalar));
+    }
+
+    static byte[] concat(byte[]... parts) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (byte[] p : parts) out.writeBytes(p);
+        return out.toByteArray();
+    }
+
+    /** RFC 9180, 4.1: ExtractAndExpand(dh, enc || pkR) with labelled HKDF. */
+    static byte[] byHand(byte[] dh, byte[] kemContext) throws Exception {
+        byte[] v1 = "HPKE-v1".getBytes(StandardCharsets.US_ASCII);
+        byte[] suite = {'K', 'E', 'M', 0x00, 0x20};    // kem_id 0x0020
+        byte[] ikm = concat(v1, suite, "eae_prk".getBytes(StandardCharsets.US_ASCII),
+            dh);
+        byte[] info = concat(new byte[] {0, 32}, v1, suite,
+            "shared_secret".getBytes(StandardCharsets.US_ASCII), kemContext);
+        KDF hkdf = KDF.getInstance("HKDF-SHA256");
+        return hkdf.deriveData(HKDFParameterSpec.ofExtract().addIKM(ikm)
+            .thenExpand(info, 32));
+    }
+
+    public static void main(String[] args) throws Exception {
+        // RFC 9180, Appendix A.1.1 (mode base)
+        byte[] skEm = HEX.parseHex(
+            "52c4a758a802cd8b936eceea314432798d5baf2d7e9235dc084ab1b9cfa2f736");
+        byte[] pkRm = HEX.parseHex(
+            "3948cfe0ad1ddb695d780e59077195da6c56506b027329794ab02bca80815c4d");
+        byte[] skRm = HEX.parseHex(
+            "4612c550263fc8ad58375df3f557aac531d26850903e55a9f23f21d8534e8ac8");
+        byte[] enc = HEX.parseHex(
+            "37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431");
+        byte[] expected = HEX.parseHex(
+            "fe0e18c9f024ce43799ae393c7e8fe8fce9d218875e8227b0187c04e7d2ea1fc");
+
+        // sender: the ephemeral key comes from the "random" bytes skEm
+        KEM kem = KEM.getInstance("DHKEM");
+        KEM.Encapsulated sent = kem.newEncapsulator(x25519Public(pkRm),
+            new Fixed(skEm)).encapsulate();
+        System.out.println("enc matches       : "
+            + Arrays.equals(sent.encapsulation(), enc));
+        System.out.println("sender secret     : "
+            + Arrays.equals(sent.key().getEncoded(), expected));
+
+        // recipient: only the private key and enc are needed
+        SecretKey got = kem.newDecapsulator(x25519Private(skRm)).decapsulate(enc);
+        System.out.println("recipient secret  : "
+            + Arrays.equals(got.getEncoded(), expected));
+
+        // by hand: X25519, then HKDF over the DH output and both public keys
+        KeyAgreement x = KeyAgreement.getInstance("X25519");
+        x.init(x25519Private(skRm));
+        x.doPhase(x25519Public(enc), true);
+        byte[] dh = x.generateSecret();
+        System.out.println("raw DH = secret   : " + Arrays.equals(dh, expected));
+        System.out.println("by hand = secret  : "
+            + Arrays.equals(byHand(dh, concat(enc, pkRm)), expected));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of DhKemVector (Java 25.0.5.1)}
+\label{lst:ch8-dhkem-output}
+\begin{minted}[linenos=false]{text}
+enc matches       : true
+sender secret     : true
+recipient secret  : true
+raw DH = secret   : false
+by hand = secret  : true
+\end{minted}
+\end{listing}
+
+Every value matches Appendix~A.1.1 of \gls{rfc}~9180 (Listing~\ref{lst:ch8-dhkem-output}): the encapsulation is the ephemeral public key, and the sender and the recipient both get the published shared secret. The raw X25519 output is a different value; only after the labelled extract and expand with $\mathit{enc} \,\|\, \mathit{pk}_R$ does it become the secret of the \gls{kem}. The decapsulator needs only the private key, because an X25519 public key can be computed from it. As with the ML-DSA and SLH-DSA key generators of the signatures chapter, the way a key generator reads its random bytes is a detail of the implementation, so feed fixed values only in tests.
+
+\gls{hpke} (\gls{rfc}~9180) adds a key schedule and an \gls{aead} to a \gls{kem}, to encrypt messages to a public key: it is the KEM-\gls{dem} pattern with every detail fixed, and it is used by \gls{tls} Encrypted Client Hello and Messaging Layer Security. Java~26 adds it as the \texttt{Cipher} algorithm \texttt{HPKE}, configured with an \texttt{HPKEParameterSpec} that names the \gls{kem}, \gls{kdf} and \gls{aead}; the sender reads the encapsulation from the cipher after initialising it. It supports the algorithms of \gls{rfc}~9180, so it is not yet post-quantum.
+
+\subsection{Key Agreement Schemes}
+\label{sec:ch8-schemes}
+
+Section~\ref{sec:ch7-dh} showed the basic exchange: each side has a key pair, and $\mathrm{DH}(a, B) = \mathrm{DH}(b, A)$. \gls{nist} SP~800-56A describes how such exchanges are used in practice, as \emph{schemes} that differ in which keys take part. A key pair is \emph{static} when it is used for many exchanges and is usually bound to a name by a certificate, and \emph{ephemeral} when it is made for one exchange and destroyed afterwards. The schemes are named after the number of each kind: C(2e, 2s) means two ephemeral and two static keys, one of each per party, where U is the party that starts and V the one that responds.
+
+The kind of key decides two properties (Table~\ref{tab:ch8-schemes}):
+
+\begin{itemize}
+    \item \textbf{Authentication} comes from static keys. Only the holder of a static private key whose public key is trusted can compute the shared secret, so a party that derives the right key has implicitly proved that it holds it. Ephemeral keys prove nothing about who made them; a scheme that uses only ephemeral keys needs signatures, as in \gls{tls}~1.3 and Listing~\ref{lst:ch7-mitm}.
+    \item \textbf{Forward secrecy} comes from ephemeral keys. If the secret depends on an ephemeral private key that has been destroyed, then stealing the static keys later does not reveal it. With C(0e, 2s), the secret of every past exchange follows from the two static keys, and is even the same every time unless a nonce goes into the \gls{kdf}.
+\end{itemize}
+
+\begin{table}[htbp]
+\caption{The key agreement schemes of NIST SP 800-56A, by the keys that take part}
+\label{tab:ch8-schemes}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.7cm}>{\raggedright\arraybackslash}p{2.8cm}>{\raggedright\arraybackslash}p{2.8cm}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{2.8cm}}
+\hline
+\textbf{Scheme} & \textbf{Keys} & \textbf{Forward secrecy} & \textbf{Authentication} & \textbf{Examples} \\ \hline\hline
+C(2e, 0s) & An ephemeral key each & Yes & None; add signatures & TLS 1.3, SSH \\ \hline
+C(2e, 2s) & An ephemeral and a static key each & Yes & Both parties, implicitly & Unified Model, full MQV \\ \hline
+C(1e, 2s) & Static keys, and an ephemeral key for U & Only if V's static key stays safe & Both parties & One-pass Unified Model and MQV, CMS \\ \hline
+C(1e, 1s) & An ephemeral key for U, a static key for V & No: V's static key opens every exchange & V only & DHKEM, ECIES, CMS with ECDH \\ \hline
+C(0e, 2s) & A static key each & No & Both parties & Static ECDH; needs a nonce \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Checking the Other Side's Key}
+
+A static private key is used with many public keys, some of which may come from an attacker. A malicious public key can then leak information about the private key, and the scheme must check every public key it receives:
+
+\begin{itemize}
+    \item \textbf{Finite fields.} A public value $y$ of small order, such as a number with $y^q \ne 1$ in a group whose order has small factors, makes $Z = y^x$ take only a few values. Each answer then reveals $x$ modulo a small number, and enough of them reveal $x$ (the small-subgroup attack of Lim and Lee, 1997). Full validation checks $1 < y < p - 1$ and $y^q \bmod p = 1$, which needs the subgroup order $q$; the safe-prime groups of Section~\ref{sec:ch7-dh} make the first check enough.
+    \item \textbf{Elliptic curves.} A point that is not on the curve lies on a different curve with the same formulas for addition, which may have small subgroups: this is the \emph{invalid-curve} attack. The \gls{jdk}'s \texttt{KeyFactory} accepts such a point, but \texttt{KeyAgreement.doPhase} rejects it with ``Point is not on curve''. For curves with a cofactor $h > 1$, \emph{cofactor} \gls{dh} multiplies the result by $h$ to clear the small subgroup; SP~800-56A calls this ECC CDH, and \gls{bc} offers it as \texttt{ECCDH}. For the \gls{nist} curves $h = 1$, and the two are the same.
+    \item \textbf{X25519 and X448} accept every string as a public key by design. The remaining risk, a point of small order that gives an all-zero secret, is checked by the \gls{jdk} (Listing~\ref{lst:ch7-x25519}).
+\end{itemize}
+
+\subsubsection{From the Shared Secret to a Key}
+
+The shared secret $Z$ always goes through a \gls{kdf}, for the reasons of Section~\ref{sec:ch4-kdf}: it is not uniformly random, and the same $Z$ may be needed for several keys. \gls{nist} SP~800-56C Rev.~2 defines two methods. The one-step \gls{kdf} hashes $\mathit{counter} \,\|\, Z \,\|\, \mathit{FixedInfo}$, with SHA-2, SHA-3, \gls{hmac} or \gls{kmac}; the two-step method first extracts a key from $Z$ with a salt and then expands it, which is \gls{hkdf} when \gls{hmac} is used. \textit{FixedInfo} should contain at least the identities of both parties and the algorithm and length of the key, so that a key derived for one purpose cannot be mistaken for another.
+
+The \gls{jdk}'s \texttt{KeyAgreement} only returns $Z$: for X25519 and \gls{ecdh}, \texttt{generateSecret("AES")} throws \texttt{NoSuchAlgorithmException} with Java~25. The \gls{kdf} is then a separate step, \gls{hkdf} through the \texttt{KDF} class as in Listing~\ref{lst:ch7-x25519}. \gls{bc} combines the two steps in the algorithm name: \texttt{withSHA256KDF} is the X9.63 \gls{kdf}, \texttt{withSHA256CKDF} the one-step \gls{kdf} of SP~800-56C, and \texttt{withSHA256HKDF} \gls{hkdf}. The \textit{FixedInfo} is passed as a \texttt{UserKeyingMaterialSpec}, a name that comes from \gls{cms}, and the length of the key from the algorithm name given to \texttt{generateSecret}, such as \texttt{AES[256]}.
+
+\subsubsection{The Unified Model and MQV}
+
+The two C(2e, 2s) schemes give both properties at once. Let Alice (U) have the static pair $(a, A)$ and the ephemeral pair $(x, X)$, and Bob (V) the static pair $(b, B)$ and the ephemeral pair $(y, Y)$, with $A = aG$ and so on on an elliptic curve of order $n$ with base point $G$.
+
+The \textbf{Unified Model} simply performs two exchanges and concatenates the results (Figure~\ref{fig:ch8-unified}):
+\[
+  Z = Z_e \,\|\, Z_s = \mathrm{DH}(x, Y) \,\|\, \mathrm{DH}(a, B).
+\]
+$Z_s$ authenticates the parties, since only Alice and Bob can compute it, and $Z_e$ gives forward secrecy. An attacker needs both an ephemeral and a static private key of the same exchange.
+
+\textbf{\gls{mqv}}, named after its designers Alfred Menezes, Minghua Qu and Scott Vanstone (1995), gets the same effect with a single scalar multiplication on each side. Each party combines its two private keys into an \emph{implicit signature}. Let $\bar{X}$ be the first half of the bits of the $x$ coordinate of $X$, with the top bit set, as SP~800-56A defines it. Then Alice computes
+\[
+  s_A = x + \bar{X} a \bmod n, \qquad Z = h\, s_A\, (Y + \bar{Y} B),
+\]
+and Bob computes $s_B = y + \bar{Y} b \bmod n$ and $Z = h\, s_B\, (X + \bar{X} A)$. Since $X + \bar{X} A = s_A G$ and $Y + \bar{Y} B = s_B G$, both get $h\, s_A s_B G$. Only someone who knows both of Alice's private keys can compute $s_A$, and with it $Z$. MQV was patented by Certicom, which held back its use, and few protocols use it today; SP~800-56A still includes it, and \gls{cms} defines a one-pass version (\gls{rfc}~5753).
+
+\begin{figure}[htbp]
+\caption{The two C(2e, 2s) schemes: the Unified Model concatenates an ephemeral and a static DH result (left); MQV folds each party's two private keys into one implicit signature and needs one multiplication (right)}
+\label{fig:ch8-unified}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+]
+% ---------------- Panel 1: Unified Model ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.1);
+\node[font=\small\bfseries] at (3.3,0.5) {Unified Model (Alice's side)};
+\node[dkey,minimum width=2.6cm] (eph) at (1.5,-0.2) {ephemeral $x$, Bob's $Y$};
+\node[dkey,minimum width=2.6cm] (sta) at (5.1,-0.2) {static $a$, Bob's $B$};
+\node[dfn,minimum width=2.6cm] (ze) at (1.5,-1.45) {$Z_e = \mathrm{DH}(x, Y)$};
+\node[dfn,minimum width=2.6cm] (zs) at (5.1,-1.45) {$Z_s = \mathrm{DH}(a, B)$};
+\node[dfn,minimum width=2.0cm] (z) at (3.3,-2.7) {$Z = Z_e \,\|\, Z_s$};
+\node[dfn,minimum width=2.6cm] (kdf) at (3.3,-3.75) {KDF($Z$, $\mathit{FixedInfo}$)};
+\node[align=right,anchor=east] at (1.35,-2.3) {fresh:\\forward\\secrecy};
+\node[align=left,anchor=west] at (5.25,-2.3) {long-term:\\identity};
+\node[dout,minimum width=2.0cm] (k) at (3.3,-4.65) {key};
+\draw[ar] (eph) -- (ze);
+\draw[ar] (sta) -- (zs);
+\draw[ar] (ze.south) |- (z.west);
+\draw[ar] (zs.south) |- (z.east);
+\draw[ar] (z) -- (kdf);
+\draw[ar] (kdf) -- (k);
+% ---------------- Panel 2: MQV ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.1);
+\node[font=\small\bfseries] at (3.3,0.5) {MQV (Alice's side)};
+\node[dkey,minimum width=2.6cm] (priv) at (1.5,-0.2) {her $x$ and $a$};
+\node[dkey,minimum width=2.6cm] (pub) at (5.1,-0.2) {Bob's $Y$ and $B$};
+\node[dfn,minimum width=2.6cm] (sa) at (1.5,-1.45) {$s_A = x + \bar{X} a \bmod n$};
+\node[dfn,minimum width=2.6cm] (q) at (5.1,-1.45) {$Q_B = Y + \bar{Y} B$};
+\node[dfn,minimum width=2.0cm] (z2) at (3.3,-2.7) {$Z = h\, s_A\, Q_B$};
+\node[dfn,minimum width=2.6cm] (kdf2) at (3.3,-3.75) {KDF($Z$, $\mathit{FixedInfo}$)};
+\node[dout,minimum width=2.0cm] (k2) at (3.3,-4.65) {key};
+\node[align=right,anchor=east] at (1.35,-2.3) {implicit\\signature};
+\node[align=left,anchor=west] at (5.25,-2.3) {$= s_B G$ for\\Bob's $s_B$};
+\draw[ar] (priv) -- (sa);
+\draw[ar] (pub) -- (q);
+\draw[ar] (sa.south) |- (z2.west);
+\draw[ar] (q.south) |- (z2.east);
+\draw[ar] (z2) -- (kdf2);
+\draw[ar] (kdf2) -- (k2);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Figure~\ref{fig:ch8-mqv} spells out \gls{mqv} on both sides, one step at a time. Three ideas make it work:
+
+\begin{itemize}
+    \item \textbf{A point becomes a number.} $\bar{X}$ is taken from the $x$-coordinate of $X$: its lowest $f$ bits, with bit $f$ set, where $f = \lceil \lceil \log_2 n \rceil / 2 \rceil$, so $\bar{X} = (x_X \bmod 2^f) + 2^f$. For P-256, $f = 128$. Setting the top bit means that $\bar{X}$ is never zero, and using only half the bits makes the multiplication $\bar{X} A$ half as expensive as a full one.
+    \item \textbf{Two private keys become one.} $s_A = x + \bar{X} a \bmod n$ mixes Alice's ephemeral key $x$ with her static key $a$, weighted by a number that depends on $X$. Nobody can compute $s_A$ without knowing both $x$ and $a$: an attacker who steals the static key $a$ still lacks $x$, which is destroyed after the exchange, and one who learns $x$ still lacks $a$. This is why $s_A$ is called an \emph{implicit signature}: like a signature, only the holder of the static key can produce it, but it is never sent.
+    \item \textbf{The matching public key needs no secret.} Bob cannot compute $s_A$, but he can compute $s_A G = x G + \bar{X} a G = X + \bar{X} A$ from Alice's two public keys. In the same way, Alice computes $Q_B = Y + \bar{Y} B = s_B G$ from Bob's public keys. The last step is then ordinary \gls{dh} between the two combined keys: Alice computes $s_A Q_B$, Bob computes $s_B Q_A$, and both get $s_A s_B G$, multiplied by the cofactor $h$.
+\end{itemize}
+
+\begin{figure}[H]
+\caption{MQV step by step: each side combines its two private keys into an implicit signature, computes the other side's combined public key from public values, and multiplies the two; Alice's side (left) and Bob's side (right) end with the same point}
+\label{fig:ch8-mqv}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\scriptsize},
+  ar/.style={-{Latex[length=1.6mm]}},
+  mstep/.style={dfn,text width=3.3cm,align=left},
+  mnote/.style={anchor=west,text width=2.55cm,align=left,font=\scriptsize\itshape},
+]
+\foreach \side/\dx in {A/0, B/7.45} {
+  \draw[dashed,rounded corners=6pt] (\dx-0.3,0.85) rectangle (\dx+6.9,-6.4);
+}
+% ---------------- Panel 1: Alice ----------------
+\node[font=\small\bfseries] at (3.3,0.5) {Alice (U) computes};
+\node[ddata,text width=6.0cm,align=left] (in1) at (3.3,-0.25) {private: her $a$ and $x$\\public: her $A$, $X$; Bob's $B$ (certificate) and $Y$ (sent)};
+\node[mstep] (a1) at (1.95,-1.45) {\textbf{1.} $\bar{X}$ from $X$, $\bar{Y}$ from $Y$};
+\node[mnote] at (3.8,-1.45) {half the bits of the $x$-coordinate, top bit set};
+\node[mstep] (a2) at (1.95,-2.55) {\textbf{2.} $s_A = x + \bar{X} a \bmod n$};
+\node[mnote] at (3.8,-2.55) {implicit signature: needs both private keys};
+\node[mstep] (a3) at (1.95,-3.65) {\textbf{3.} $Q_B = Y + \bar{Y} B$};
+\node[mnote] at (3.8,-3.65) {Bob's combined public key, $= s_B G$};
+\node[mstep] (a4) at (1.95,-4.75) {\textbf{4.} $Z = h\, s_A\, Q_B$};
+\node[mnote] at (3.8,-4.75) {DH between the combined keys};
+\node[dout,text width=3.3cm,align=center] (az) at (1.95,-5.85) {$Z = h\, s_A s_B\, G$};
+\draw[ar] (a1.north |- in1.south) -- (a1);
+\draw[ar] (a1) -- (a2);
+\draw[ar] (a2) -- (a3);
+\draw[ar] (a3) -- (a4);
+\draw[ar] (a4) -- (az);
+% ---------------- Panel 2: Bob ----------------
+\begin{scope}[xshift=7.45cm]
+\node[font=\small\bfseries] at (3.3,0.5) {Bob (V) computes};
+\node[ddata,text width=6.0cm,align=left] (in2) at (3.3,-0.25) {private: his $b$ and $y$\\public: his $B$, $Y$; Alice's $A$ (certificate) and $X$ (sent)};
+\node[mstep] (b1) at (1.95,-1.45) {\textbf{1.} $\bar{X}$ from $X$, $\bar{Y}$ from $Y$};
+\node[mnote] at (3.8,-1.45) {the same two numbers as Alice};
+\node[mstep] (b2) at (1.95,-2.55) {\textbf{2.} $s_B = y + \bar{Y} b \bmod n$};
+\node[mnote] at (3.8,-2.55) {his implicit signature};
+\node[mstep] (b3) at (1.95,-3.65) {\textbf{3.} $Q_A = X + \bar{X} A$};
+\node[mnote] at (3.8,-3.65) {Alice's combined public key, $= s_A G$};
+\node[mstep] (b4) at (1.95,-4.75) {\textbf{4.} $Z = h\, s_B\, Q_A$};
+\node[mnote] at (3.8,-4.75) {the same DH from his side};
+\node[dout,text width=3.3cm,align=center] (bz) at (1.95,-5.85) {$Z = h\, s_B s_A\, G$};
+\draw[ar] (b1.north |- in2.south) -- (b1);
+\draw[ar] (b1) -- (b2);
+\draw[ar] (b2) -- (b3);
+\draw[ar] (b3) -- (b4);
+\draw[ar] (b4) -- (bz);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Table~\ref{tab:ch8-mqv-toy} runs the same steps with small numbers, on the toy curve $y^2 = x^3 + 2x + 2$ over the field of 17 elements. Its base point $G = (5, 1)$ has order $n = 19$ and the cofactor is $h = 1$, so $f = \lceil 5/2 \rceil = 3$ and $\bar{P} = (x_P \bmod 8) + 8$. Alice and Bob each do their own column, using only their own private keys, and end with the same point $Z = 2G = (6, 3)$. The values were computed with a short script that implements the curve arithmetic.
+
+\begin{table}[H]
+\caption{MQV with small numbers on the curve $y^2 = x^3 + 2x + 2$ over $\mathbb{F}_{17}$, with $G = (5, 1)$ and $n = 19$}
+\label{tab:ch8-mqv-toy}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{5.1cm}>{\raggedright\arraybackslash}p{5.1cm}}
+\hline
+\textbf{Step} & \textbf{Alice (U)} & \textbf{Bob (V)} \\ \hline\hline
+Private keys & static $a = 3$, ephemeral $x = 8$ & static $b = 5$, ephemeral $y = 13$ \\ \hline
+Public keys & $A = 3G = (10, 6)$, $X = 8G = (13, 7)$ & $B = 5G = (9, 16)$, $Y = 13G = (16, 4)$ \\ \hline
+1. $\bar{X}$ and $\bar{Y}$ & \multicolumn{2}{l}{$\bar{X} = (13 \bmod 8) + 8 = 13$, \quad $\bar{Y} = (16 \bmod 8) + 8 = 8$, on both sides} \\ \hline
+2. Implicit signature & $s_A = 8 + 13 \cdot 3 \bmod 19 = 9$ & $s_B = 13 + 8 \cdot 5 \bmod 19 = 15$ \\ \hline
+3. Other side's combined key & $Q_B = Y + 8B = (3, 16) = 15G$ & $Q_A = X + 13A = (7, 6) = 9G$ \\ \hline
+4. Shared point & $Z = 9 \cdot Q_B = (6, 3)$ & $Z = 15 \cdot Q_A = (6, 3)$ \\ \hline
+Why they agree & \multicolumn{2}{l}{$s_A s_B = 9 \cdot 15 = 135 \equiv 2 \pmod{19}$, so both get $2G = (6, 3)$} \\ \hline
+\end{tabular}
+\end{table}
+
+In step~3, each side checks its work without any secret: $Q_B$ is $15G$, and $15$ is $s_B$, which only Bob knows. An attacker who stole $a = 3$ after the exchange cannot redo step~2, because $x = 8$ has been destroyed, and without $s_A$ there is no way to reach $Z$ from the public values.
+
+The \gls{jdk} has neither scheme, but it can do the Unified Model by hand, since it is two ordinary \gls{ecdh} operations. \gls{bc} has both, as \texttt{ECCDHU} and \texttt{ECMQV} with the usual \gls{kdf} suffixes. The static keys are passed to \texttt{init} and \texttt{doPhase} as usual, and the ephemeral keys as parameters: a \texttt{DHUParameterSpec} or an \texttt{MQVParameterSpec} with one's own ephemeral key pair, the other side's ephemeral public key and the \textit{FixedInfo}. Listing~\ref{lst:ch8-unified} runs both schemes on P-256 and computes the Unified Model by hand, with the \gls{jdk}'s \gls{ecdh} and the one-step \gls{kdf}.
+
+\captionof{listing}{The Unified Model and MQV with Bouncy Castle, and the Unified Model by hand}
+\label{lst:ch8-unified}
+\begin{minted}{java}
+package com.crypto.ch8;
+
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.Provider;
+import java.security.PublicKey;
+import java.security.spec.ECGenParameterSpec;
+import java.util.Arrays;
+import javax.crypto.KeyAgreement;
+import javax.crypto.SecretKey;
+import org.bouncycastle.jcajce.spec.DHUParameterSpec;
+import org.bouncycastle.jcajce.spec.MQVParameterSpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** C(2e, 2s) key agreement: the Unified Model by hand and with BC, and MQV. */
+public class UnifiedModel {
+    static final Provider BC = new BouncyCastleProvider();
+    static final byte[] UKM = "Alice|Bob|AES-256".getBytes(StandardCharsets.UTF_8);
+
+    static KeyPair p256() throws Exception {
+        KeyPairGenerator gen = KeyPairGenerator.getInstance("EC");
+        gen.initialize(new ECGenParameterSpec("secp256r1"));
+        return gen.generateKeyPair();
+    }
+
+    static byte[] ecdh(PrivateKey mine, PublicKey theirs) throws Exception {
+        KeyAgreement ka = KeyAgreement.getInstance("ECDH");
+        ka.init(mine);
+        ka.doPhase(theirs, true);
+        return ka.generateSecret();
+    }
+
+    public static void main(String[] args) throws Exception {
+        KeyPair aliceS = p256(), bobS = p256();          // static, in certificates
+        KeyPair aliceE = p256(), bobE = p256();          // ephemeral, one exchange
+
+        // Bouncy Castle: static keys in init/doPhase, ephemeral keys as parameters
+        KeyAgreement alice = KeyAgreement.getInstance("ECCDHUwithSHA256CKDF", BC);
+        alice.init(aliceS.getPrivate(), new DHUParameterSpec(aliceE, bobE.getPublic(),
+            UKM));
+        alice.doPhase(bobS.getPublic(), true);
+        SecretKey aliceKey = alice.generateSecret("AES[256]");
+        KeyAgreement bob = KeyAgreement.getInstance("ECCDHUwithSHA256CKDF", BC);
+        bob.init(bobS.getPrivate(), new DHUParameterSpec(bobE, aliceE.getPublic(),
+            UKM));
+        bob.doPhase(aliceS.getPublic(), true);
+        SecretKey bobKey = bob.generateSecret("AES[256]");
+        System.out.println("Unified, BC agree : " + aliceKey.equals(bobKey));
+
+        // by hand with the JDK: Z = Ze || Zs, then the one-step KDF of SP 800-56C
+        byte[] ze = ecdh(aliceE.getPrivate(), bobE.getPublic());
+        byte[] zs = ecdh(aliceS.getPrivate(), bobS.getPublic());
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        sha.update(new byte[] {0, 0, 0, 1});
+        sha.update(ze);
+        sha.update(zs);
+        sha.update(UKM);
+        System.out.println("by hand = BC      : "
+            + Arrays.equals(sha.digest(), aliceKey.getEncoded()));
+
+        // MQV: the same keys, combined through the implicit signatures
+        KeyAgreement aliceMqv = KeyAgreement.getInstance("ECMQVwithSHA256CKDF", BC);
+        aliceMqv.init(aliceS.getPrivate(), new MQVParameterSpec(aliceE,
+            bobE.getPublic(), UKM));
+        aliceMqv.doPhase(bobS.getPublic(), true);
+        KeyAgreement bobMqv = KeyAgreement.getInstance("ECMQVwithSHA256CKDF", BC);
+        bobMqv.init(bobS.getPrivate(), new MQVParameterSpec(bobE,
+            aliceE.getPublic(), UKM));
+        bobMqv.doPhase(aliceS.getPublic(), true);
+        SecretKey mqv = aliceMqv.generateSecret("AES[256]");
+        System.out.println("MQV, both agree   : "
+            + mqv.equals(bobMqv.generateSecret("AES[256]")));
+        System.out.println("MQV = Unified key : " + mqv.equals(aliceKey));
+
+        // a stolen static key is not enough without the ephemeral private key
+        KeyPair mallory = p256();
+        KeyAgreement fake = KeyAgreement.getInstance("ECCDHUwithSHA256CKDF", BC);
+        fake.init(aliceS.getPrivate(), new DHUParameterSpec(mallory,
+            bobE.getPublic(), UKM));
+        fake.doPhase(bobS.getPublic(), true);
+        System.out.println("stolen static key : "
+            + fake.generateSecret("AES[256]").equals(bobKey));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of UnifiedModel (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch8-unified-output}
+\begin{minted}[linenos=false]{text}
+Unified, BC agree : true
+by hand = BC      : true
+MQV, both agree   : true
+MQV = Unified key : false
+stolen static key : false
+\end{minted}
+\end{listing}
+
+Alice and Bob agree on the key in both schemes (Listing~\ref{lst:ch8-unified-output}). The key computed by hand, SHA-256 of the counter, $Z_e$, $Z_s$ and the \textit{FixedInfo}, is \gls{bc}'s key, which confirms the order of the two parts and the form of the \gls{kdf}. MQV gives a different key from the same key pairs, as expected, since $Z$ is a different point. The last line plays an attacker who has stolen Alice's static private key after the exchange: without her ephemeral private key, which no longer exists, the attacker cannot rebuild Bob's key.
+
+\subsection{Key Confirmation}
+\label{sec:ch8-kc}
+
+After a key agreement, neither side knows that the other has derived the same key, or derived one at all. A changed message, a bug or the wrong key pair only show up later, when the first encrypted message fails to decrypt, and in the meantime a party may already have acted on the exchange. \emph{Key confirmation} adds a proof. \gls{nist} SP~800-56A (Section~5.9) does it with a \gls{mac} (Figure~\ref{fig:ch8-kc}):
+
+\begin{enumerate}
+    \item The \gls{kdf} produces more keying material than needed. The first part is a \textit{MacKey}, used only for confirmation and destroyed afterwards; the rest is the session key.
+    \item The provider P of a confirmation sends $\mathit{MacTag} = \mathrm{MAC}(\mathit{MacKey}, \mathit{MacData})$, with
+    \[
+      \mathit{MacData} = \text{\texttt{"KC\_2\_V"}} \,\|\, \mathit{ID}_P \,\|\, \mathit{ID}_R \,\|\, \mathit{EphemPubKey}_P \,\|\, \mathit{EphemPubKey}_R ,
+    \]
+    where R is the recipient of the confirmation. The label says who confirms (U or V) and whether the confirmation is in one direction (\texttt{KC\_1}) or both (\texttt{KC\_2}).
+    \item The recipient computes the same tag and compares it in constant time.
+\end{enumerate}
+
+\begin{figure}[H]
+\caption{Bilateral key confirmation: the KDF output is split into a MacKey and the session key (left); each side then proves with a MAC that it derived the same keys and saw the same exchange (right)}
+\label{fig:ch8-kc}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+]
+% ---------------- Panel 1: derive ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-4.3);
+\node[font=\small\bfseries] at (3.3,0.5) {Derive};
+\node[ddata,minimum width=3.0cm] (z) at (3.3,-0.2) {shared secret $Z$};
+\node[dfn,minimum width=3.0cm] (kdf) at (3.3,-1.4) {KDF, 64 bytes};
+\node[cell,minimum width=2.6cm,fill=yellow!30] (mk) at (2.0,-2.6) {MacKey (32 bytes)};
+\node[cell,minimum width=2.6cm,fill=orange!20,anchor=west] (sk) at (mk.east) {session key (32 bytes)};
+\node[align=center] at (2.0,-3.55) {only for the tags,\\then destroyed};
+\node[align=center] at (4.6,-3.55) {for the data};
+\draw[ar] (z) -- (kdf);
+\draw[ar] (kdf.south) -- (kdf.south |- mk.north);
+% ---------------- Panel 2: confirm ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-4.3);
+\node[font=\small\bfseries] at (3.3,0.5) {Confirm};
+\node[dgray,minimum width=1.0cm] (u) at (0.4,-0.2) {U};
+\node[dgray,minimum width=1.0cm] (v) at (6.2,-0.2) {V};
+\draw[gray] (u.south) -- (0.4,-3.9);
+\draw[gray] (v.south) -- (6.2,-3.9);
+\draw[ar] (0.4,-1.0) -- node[above] {$\mathit{EphemPubKey}_U$} (6.2,-1.0);
+\draw[ar] (6.2,-1.9) -- node[above,align=center] {$\mathit{EphemPubKey}_V$, $\mathit{MacTag}_V$ over\\\texttt{KC\_2\_V} $\| \mathit{ID}_V \| \mathit{ID}_U \| \mathit{Ephem}_V \| \mathit{Ephem}_U$} (0.4,-1.9);
+\draw[ar] (0.4,-3.1) -- node[above,align=center] {$\mathit{MacTag}_U$ over\\\texttt{KC\_2\_U} $\| \mathit{ID}_U \| \mathit{ID}_V \| \mathit{Ephem}_U \| \mathit{Ephem}_V$} (6.2,-3.1);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+The tag proves that its sender has the same \textit{MacKey}, and therefore the same $Z$. Because \textit{MacData} contains both identities and both ephemeral public keys, it also proves that both sides saw the same exchange, and the different labels stop an attacker from reflecting one party's tag back to it. \gls{tls} does the same with its Finished messages, which are \glspl{mac} over the whole handshake.
+
+Listing~\ref{lst:ch8-kc} adds bilateral key confirmation to an X25519 exchange with the \gls{jdk}: \gls{hkdf} gives 64 bytes, the first 32 are the \textit{MacKey}, and the tags are \gls{hmac}-SHA256. The ephemeral public keys go into \textit{MacData} in their X.509 encoding, which both sides use consistently; a protocol would fix the encoding.
+
+\captionof{listing}{Bilateral key confirmation after an X25519 exchange}
+\label{lst:ch8-kc}
+\begin{minted}{java}
+package com.crypto.ch8;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import javax.crypto.KDF;
+import javax.crypto.KeyAgreement;
+import javax.crypto.Mac;
+import javax.crypto.spec.HKDFParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+/** Bilateral key confirmation (SP 800-56A, 5.9) after an X25519 exchange. */
+public class KeyConfirmation {
+    static final byte[] ID_U = "alice@example.com".getBytes(StandardCharsets.UTF_8);
+    static final byte[] ID_V = "bob@example.com".getBytes(StandardCharsets.UTF_8);
+
+    /** Derives MacKey || session key (64 bytes) from the shared secret. */
+    static byte[] keying(PrivateKey mine, PublicKey theirs, byte[] salt)
+            throws Exception {
+        KeyAgreement ka = KeyAgreement.getInstance("X25519");
+        ka.init(mine);
+        ka.doPhase(theirs, true);
+        KDF hkdf = KDF.getInstance("HKDF-SHA256");
+        return hkdf.deriveData(HKDFParameterSpec.ofExtract()
+            .addIKM(ka.generateSecret()).addSalt(salt)
+            .thenExpand("KC example".getBytes(StandardCharsets.UTF_8), 64));
+    }
+
+    /** MacTag = HMAC(MacKey, label || ID_P || ID_R || Ephem_P || Ephem_R). */
+    static byte[] tag(byte[] keying, String label, byte[] idP, byte[] idR,
+            byte[] ephP, byte[] ephR) throws Exception {
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        data.writeBytes(label.getBytes(StandardCharsets.US_ASCII));
+        data.writeBytes(idP);
+        data.writeBytes(idR);
+        data.writeBytes(ephP);
+        data.writeBytes(ephR);
+        Mac hmac = Mac.getInstance("HmacSHA256");
+        hmac.init(new SecretKeySpec(keying, 0, 32, "HmacSHA256"));   // MacKey only
+        return hmac.doFinal(data.toByteArray());
+    }
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator gen = KeyPairGenerator.getInstance("X25519");
+        KeyPair u = gen.generateKeyPair(), v = gen.generateKeyPair();
+        byte[] ephU = u.getPublic().getEncoded(), ephV = v.getPublic().getEncoded();
+        byte[] salt = new byte[32];
+
+        byte[] atU = keying(u.getPrivate(), v.getPublic(), salt);
+        byte[] atV = keying(v.getPrivate(), u.getPublic(), salt);
+        // V proves it has the key, then U does; the labels differ by direction
+        byte[] tagV = tag(atV, "KC_2_V", ID_V, ID_U, ephV, ephU);
+        byte[] tagU = tag(atU, "KC_2_U", ID_U, ID_V, ephU, ephV);
+        System.out.println("U accepts V's tag : " + MessageDigest.isEqual(tagV,
+            tag(atU, "KC_2_V", ID_V, ID_U, ephV, ephU)));
+        System.out.println("V accepts U's tag : " + MessageDigest.isEqual(tagU,
+            tag(atV, "KC_2_U", ID_U, ID_V, ephU, ephV)));
+        System.out.println("tags differ       : "
+            + !MessageDigest.isEqual(tagU, tagV));
+
+        // a share replaced in transit: V computes another key, and U sees it
+        KeyPair m = gen.generateKeyPair();
+        byte[] atV2 = keying(v.getPrivate(), m.getPublic(), salt);
+        byte[] ephM = m.getPublic().getEncoded();
+        byte[] tagV2 = tag(atV2, "KC_2_V", ID_V, ID_U, ephV, ephM);
+        byte[] expected = tag(atU, "KC_2_V", ID_V, ID_U, ephV, ephU);
+        System.out.println("share replaced    : U accepts "
+            + MessageDigest.isEqual(tagV2, expected));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of KeyConfirmation (Java 25.0.5.1)}
+\label{lst:ch8-kc-output}
+\begin{minted}[linenos=false]{text}
+U accepts V's tag : true
+V accepts U's tag : true
+tags differ       : true
+share replaced    : U accepts false
+\end{minted}
+\end{listing}
+
+Each side accepts the other's tag, and the two tags differ because of their labels and the order of the fields (Listing~\ref{lst:ch8-kc-output}). In the last case, V received a different public key from the one U sent, so V derived another key and its tag fails at U, before any data has been sent. Key confirmation does not replace authentication: a man in the middle who runs two separate exchanges can confirm each of them. It detects errors and changes in an exchange whose keys are authenticated, by static keys, signatures or certificates.
+
+\subsection{Post-Quantum Key Establishment}
+\label{sec:ch8-pq}
+
+Every method in this chapter so far rests on factoring or on a discrete logarithm: \gls{rsa} key transport, RSA-KEM, ElGamal, \gls{dh}, \gls{ecdh}, X25519 and DHKEM. Shor's algorithm breaks all of them (Section~\ref{sec:ch1-pq}). Grover's algorithm only matters for the symmetric parts, the \gls{kdf} and the key-wrapping cipher, which stay safe with 256-bit keys. Key establishment is also the most urgent part of the migration, because of \emph{harvest now, decrypt later}: an attacker who records an exchange today can recover its key once a quantum computer exists, and then read everything that the key protected. A signature only has to resist forgery while it is checked, but a key exchange has to keep its secret for as long as the data matters.
+
+The replacement is \gls{mlkem} (FIPS 203), a \gls{kem}, so it fits the \texttt{KEM} class of Section~\ref{sec:ch8-kem} unchanged. How it works inside is explained in Section~\ref{sec:ch5-pq-mlkem}, and Listing~\ref{lst:ch5-pq-seal} used it to encrypt a message. A \gls{kem} replaces the classical schemes in a different way for each of them:
+
+\begin{itemize}
+    \item \textbf{Key transport} with \gls{rsa} becomes encapsulation: instead of encrypting a key that the sender chose, the sender gets a fresh secret from \texttt{encapsulate}, and derives the key from it.
+    \item \textbf{Ephemeral key agreement}, as in \gls{tls}~1.3, becomes a \gls{kem} with a fresh key pair for each exchange: the client sends the encapsulation key, and the server answers with a ciphertext. The client must wait for the server's answer, but this is how the protocol already works.
+    \item \textbf{Static key agreement} has no direct replacement, because the two parties' messages no longer play the same role. A \gls{kem} gives implicit authentication of the recipient only, like C(1e, 1s); authenticating both sides takes two encapsulations, one to each static key, or a signature.
+\end{itemize}
+
+\subsubsection{Hybrids and Their Combiners}
+
+\gls{mlkem} is new, and its implementations are newer. A hybrid runs it together with a classical algorithm, usually X25519 or \gls{ecdh}, and derives the key from both secrets, so that an attacker must break both: the classical part protects against a flaw in \gls{mlkem} or in its code, and \gls{mlkem} protects against a quantum computer. Most deployments today are hybrid, and several European agencies recommend post-quantum key establishment only in hybrid form.
+
+The way the two secrets are combined, the \emph{combiner}, matters. \gls{nist} SP~800-227 (Section~4.6) approves two kinds:
+
+\begin{itemize}
+    \item A \gls{kdf} of SP~800-56C over all the secrets, $K = \mathrm{KDF}(S_1 \,\|\, S_2 \,\|\, \ldots, \mathit{FixedInfo})$, if at least one secret comes from an approved scheme (\gls{mlkem}, or \gls{ecdh} on an approved curve). The other part may be anything, which is how a hybrid with X25519 can be approved.
+    \item The key combinations of SP~800-133 (concatenation, \gls{xor} or \gls{hmac}), but only if every part is approved, and with a \gls{kdf} afterwards.
+\end{itemize}
+
+SP~800-227 also warns that $\mathrm{KDF}(K_1, K_2)$ over the two secrets alone does \emph{not} keep the \gls{indcca} security of the stronger \gls{kem}: an attacker who can modify the ciphertext of a weak component may produce the same combined key from a different ciphertext. A combiner that also hashes the ciphertexts and public keys avoids this, and \gls{nist} encourages one of the form $H(K_1, K_2, c_1, c_2, \mathit{ek}_1, \mathit{ek}_2, \mathit{label})$ with SHA-3. The protocols below take two different routes:
+
+\begin{itemize}
+    \item \textbf{\gls{tls}~1.3} simply concatenates the two secrets. That is safe there because the key schedule feeds the secret into \gls{hkdf} together with the hash of the whole handshake, which contains both public keys and both ciphertexts.
+    \item \textbf{X-Wing} and \textbf{composite ML-KEM}, meant to be used on their own, hash the secrets with the classical ciphertext and public key and a label, in one SHA3-256 call. They leave out the \gls{mlkem} ciphertext and public key, because \gls{mlkem} already binds its secret to them, and this saves hashing more than 2000 bytes.
+\end{itemize}
+
+\subsubsection{Hybrid Key Exchange in TLS 1.3}
+
+\gls{rfc}~10024, published in August 2026 on the Standards Track, defines three hybrid groups for \gls{tls}~1.3. Each is a new value of the \texttt{key\_share} extension, so the hybrid is negotiated like any other group. The client's share is an \gls{mlkem} encapsulation key followed by an X25519 or \gls{ecdh} public key, the server's share is the \gls{mlkem} ciphertext followed by its own classical public key, and the shared secret is the concatenation of the two secrets (Figure~\ref{fig:ch8-pq-hybrid} and Table~\ref{tab:ch8-pq-tls}). The order puts the \gls{fips}-approved component first: \gls{mlkem} before X25519, but P-256 or P-384 before \gls{mlkem}. The server must check the encapsulation key that it receives (FIPS 203 requires a modulus check), and both sides must reject a classical share of the wrong length or not on the curve.
+
+\begin{table}[htbp]
+\caption{The hybrid groups of RFC 10024 for TLS 1.3}
+\label{tab:ch8-pq-tls}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{1.3cm}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}p{2.5cm}}
+\hline
+\textbf{Group} & \textbf{Code} & \textbf{Client share (bytes)} & \textbf{Server share (bytes)} & \textbf{Secret (bytes)} \\ \hline\hline
+X25519MLKEM768 & 0x11EC & 1184 + 32 = 1216 & 1088 + 32 = 1120 & ML-KEM 32 + X25519 32 \\ \hline
+SecP256r1MLKEM768 & 0x11EB & 65 + 1184 = 1249 & 65 + 1088 = 1153 & ECDH 32 + ML-KEM 32 \\ \hline
+SecP384r1MLKEM1024 & 0x11ED & 97 + 1568 = 1665 & 97 + 1568 = 1665 & ECDH 48 + ML-KEM 32 \\ \hline
+X25519 alone, for comparison & 0x001D & 32 & 32 & 32 \\ \hline
+\end{tabular}
+\end{table}
+
+X25519MLKEM768 is already the most used key exchange on the web: the major browsers offer it by default, and Cloudflare reported in October 2025 that the majority of the human traffic to its servers used post-quantum key exchange. Java has it since \textbf{JDK~27} (September 2026, JEP~527), which adds all three groups to the \gls{jsse} provider and puts X25519MLKEM768 first in the default list; a client then sends two key shares, the hybrid and a plain X25519 share, so that it can still talk to servers that do not know the hybrid. On older Java releases, the \gls{bc} \gls{jsse} provider supports \gls{mlkem} and hybrid groups since version~1.81. The chapter on \gls{tls} shows both in use.
+
+\begin{figure}[H]
+\caption{Two hybrids of ML-KEM-768 and X25519 with the same sizes on the wire: TLS 1.3 concatenates the two secrets and relies on its key schedule (left); X-Wing hashes them with the X25519 ciphertext and public key and a label into one 32-byte secret (right)}
+\label{fig:ch8-pq-hybrid}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize},
+  dbox/.append style={font=\footnotesize},
+  ar/.style={-{Latex[length=1.6mm]}},
+  lbl/.style={anchor=west,font=\scriptsize\itshape},
+]
+% ---------------- Panel 1: TLS 1.3 ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.45);
+\node[font=\small\bfseries] at (3.3,0.5) {X25519MLKEM768 in TLS 1.3};
+\node[lbl] at (-0.1,0.05) {ClientHello key\_share, 1216 bytes};
+\node[cell,minimum width=3.6cm,fill=blue!12] (ek) at (1.9,-0.45) {ML-KEM-768 $\mathit{ek}$ (1184)};
+\node[cell,minimum width=1.6cm,fill=green!15,anchor=west] (cx) at (ek.east) {X25519 (32)};
+\node[lbl] at (-0.1,-1.0) {ServerHello key\_share, 1120 bytes};
+\node[cell,minimum width=3.6cm,fill=blue!12] (ct) at (1.9,-1.5) {ML-KEM-768 $\mathit{ct}$ (1088)};
+\node[cell,minimum width=1.6cm,fill=green!15,anchor=west] (sx) at (ct.east) {X25519 (32)};
+\node[cell,minimum width=3.6cm,fill=yellow!30] (ssm) at (1.9,-2.85) {$\mathit{ss}_M$ (32)};
+\node[cell,minimum width=1.6cm,fill=yellow!30,anchor=west] (ssx) at (ssm.east) {$\mathit{ss}_X$ (32)};
+\draw[ar] (ct.south) -- node[right] {decapsulate} (ssm.north);
+\draw[ar] (sx.south) -- node[right] {DH} (ssx.north);
+\node[dfn,minimum width=4.6cm,align=center] (ks) at (2.7,-4.0) {TLS 1.3 key schedule: HKDF\\with the hash of the handshake};
+\node[dout,minimum width=2.4cm] (hk) at (2.7,-5.0) {handshake keys};
+\draw[ar] (ssm.south -| ks.north) -- (ks.north);
+\draw[ar] (ks) -- (hk);
+% ---------------- Panel 2: X-Wing ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,0.85) rectangle (6.9,-5.45);
+\node[font=\small\bfseries] at (3.3,0.5) {X-Wing};
+\node[lbl] at (-0.1,0.05) {public key, 1216 bytes};
+\node[cell,minimum width=3.6cm,fill=blue!12] (pk2) at (1.9,-0.45) {$\mathit{pk}_M$ (1184)};
+\node[cell,minimum width=1.6cm,fill=green!15,anchor=west] (pkx) at (pk2.east) {$\mathit{pk}_X$ (32)};
+\node[lbl] at (-0.1,-1.0) {ciphertext, 1120 bytes};
+\node[cell,minimum width=3.6cm,fill=blue!12] (ct2) at (1.9,-1.5) {$\mathit{ct}_M$ (1088)};
+\node[cell,minimum width=1.6cm,fill=green!15,anchor=west] (ctx) at (ct2.east) {$\mathit{ct}_X$ (32)};
+\node[cell,minimum width=1.2cm,fill=yellow!30] (i1) at (0.6,-2.85) {$\mathit{ss}_M$};
+\node[cell,minimum width=1.2cm,fill=yellow!30,anchor=west] (i2) at (i1.east) {$\mathit{ss}_X$};
+\node[cell,minimum width=1.2cm,fill=green!15,anchor=west] (i3) at (i2.east) {$\mathit{ct}_X$};
+\node[cell,minimum width=1.2cm,fill=green!15,anchor=west] (i4) at (i3.east) {$\mathit{pk}_X$};
+\node[cell,minimum width=1.2cm,fill=gray!15,anchor=west] (i5) at (i4.east) {label};
+\node[dfn,minimum width=4.6cm,align=center] (h) at (3.0,-4.0) {SHA3-256\\(no $\mathit{ct}_M$ or $\mathit{pk}_M$: ML-KEM binds them)};
+\node[dout,minimum width=2.4cm] (ss) at (3.0,-5.0) {$\mathit{ss}$ (32 bytes)};
+\draw[ar] (i3.south) -- (i3.south |- h.north);
+\draw[ar] (h) -- (ss);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Listing~\ref{lst:ch8-pq-tls} builds the two key shares of X25519MLKEM768 by hand with the \gls{jdk}'s \gls{mlkem} and X25519, the way a \gls{tls} implementation does. The only work beyond the two algorithms is the conversion between raw keys and Java key objects: the 1184-byte encapsulation key gets the 22-byte X.509 header of an ML-KEM-768 key, and the 32-byte X25519 value is read as a little-endian number.
+
+\captionof{listing}{The key shares and the shared secret of X25519MLKEM768, built with the JDK}
+\label{lst:ch8-pq-tls}
+\begin{minted}{java}
+package com.crypto.ch8;
+
+import java.math.BigInteger;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.spec.NamedParameterSpec;
+import java.security.spec.X509EncodedKeySpec;
+import java.security.spec.XECPublicKeySpec;
+import java.util.Arrays;
+import java.util.HexFormat;
+import javax.crypto.KEM;
+import javax.crypto.KeyAgreement;
+
+/** The X25519MLKEM768 key shares of TLS 1.3 (RFC 10024), built with the JDK. */
+public class HybridTlsShares {
+    /** X.509 header of an ML-KEM-768 public key; the raw key follows it. */
+    static final byte[] MLKEM768_X509 =
+        HexFormat.of().parseHex("308204b2300b0609608648016503040402038204a100");
+
+    static KeyPair generate(String alg, String set) throws Exception {
+        KeyPairGenerator gen = KeyPairGenerator.getInstance(alg);
+        gen.initialize(new NamedParameterSpec(set));
+        return gen.generateKeyPair();
+    }
+
+    static byte[] tail(byte[] data, int len) {
+        return Arrays.copyOfRange(data, data.length - len, data.length);
+    }
+
+    static byte[] concat(byte[] a, byte[] b) {
+        byte[] out = Arrays.copyOf(a, a.length + b.length);
+        System.arraycopy(b, 0, out, a.length, b.length);
+        return out;
+    }
+
+    static PublicKey x25519(byte[] u) throws Exception {
+        byte[] le = u.clone();
+        for (int i = 0; i < 16; i++) {
+            byte t = le[i]; le[i] = le[31 - i]; le[31 - i] = t;
+        }
+        return KeyFactory.getInstance("X25519").generatePublic(
+            new XECPublicKeySpec(NamedParameterSpec.X25519, new BigInteger(1, le)));
+    }
+
+    static byte[] dh(PrivateKey mine, PublicKey theirs) throws Exception {
+        KeyAgreement ka = KeyAgreement.getInstance("X25519");
+        ka.init(mine);
+        ka.doPhase(theirs, true);
+        return ka.generateSecret();
+    }
+
+    public static void main(String[] args) throws Exception {
+        // ClientHello: key_exchange = ML-KEM-768 encapsulation key || X25519 share
+        KeyPair cM = generate("ML-KEM", "ML-KEM-768");
+        KeyPair cX = generate("X25519", "X25519");
+        byte[] clientShare = concat(tail(cM.getPublic().getEncoded(), 1184),
+            tail(cX.getPublic().getEncoded(), 32));
+
+        // ServerHello: split the share, encapsulate, add an X25519 share
+        PublicKey ek = KeyFactory.getInstance("ML-KEM").generatePublic(
+            new X509EncodedKeySpec(concat(MLKEM768_X509,
+                Arrays.copyOf(clientShare, 1184))));
+        KEM.Encapsulated enc = KEM.getInstance("ML-KEM").newEncapsulator(ek)
+            .encapsulate();
+        KeyPair sX = generate("X25519", "X25519");
+        byte[] serverShare = concat(enc.encapsulation(),
+            tail(sX.getPublic().getEncoded(), 32));
+        byte[] serverSecret = concat(enc.key().getEncoded(),
+            dh(sX.getPrivate(), x25519(tail(clientShare, 32))));
+
+        // client: decapsulate the first 1088 bytes, X25519 with the last 32
+        byte[] ssM = KEM.getInstance("ML-KEM").newDecapsulator(cM.getPrivate())
+            .decapsulate(Arrays.copyOf(serverShare, 1088)).getEncoded();
+        byte[] clientSecret = concat(ssM,
+            dh(cX.getPrivate(), x25519(tail(serverShare, 32))));
+
+        System.out.println("client key_exchange : " + clientShare.length + " bytes");
+        System.out.println("server key_exchange : " + serverShare.length + " bytes");
+        System.out.println("shared secret       : " + clientSecret.length
+            + " bytes = ML-KEM (32) || X25519 (32)");
+        System.out.println("both sides agree    : "
+            + Arrays.equals(clientSecret, serverSecret));
+        System.out.println("X25519 alone sends  : 32 + 32 bytes");
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of HybridTlsShares (Java 25.0.5.1)}
+\label{lst:ch8-pq-tls-output}
+\begin{minted}[linenos=false]{text}
+client key_exchange : 1216 bytes
+server key_exchange : 1120 bytes
+shared secret       : 64 bytes = ML-KEM (32) || X25519 (32)
+both sides agree    : true
+X25519 alone sends  : 32 + 32 bytes
+\end{minted}
+\end{listing}
+
+The sizes match Table~\ref{tab:ch8-pq-tls} (Listing~\ref{lst:ch8-pq-tls-output}): 1216 bytes from the client and 1120 bytes from the server, against 32 bytes each for X25519 alone. Those 2.3 kilobytes are the real cost of the hybrid. The computation is cheap (Listing~\ref{lst:ch8-speed-output}), but a ClientHello of more than 1200 bytes no longer fits in one network packet, and some old middleboxes failed on that when the browsers turned the hybrid on.
+
+\subsubsection{X-Wing and Composite ML-KEM}
+
+Outside \gls{tls}, a protocol that wants a hybrid needs a single \gls{kem} with its own public key, ciphertext and combiner. Two designs exist, both still Internet-Drafts in December 2026:
+
+\begin{itemize}
+    \item \textbf{X-Wing} (draft-connolly-cfrg-xwing-kem, version~11) is \gls{mlkem}-768 with X25519, and nothing else: no choice of parameters, which makes it simple to implement and to analyse. The private key is a 32-byte seed, expanded with SHAKE256 to 96 bytes for the two key pairs; the public key and the ciphertext are the two components concatenated; and the secret is $\mathrm{SHA3\text{-}256}(\mathit{ss}_M \,\|\, \mathit{ss}_X \,\|\, \mathit{ct}_X \,\|\, \mathit{pk}_X \,\|\, \mathit{label})$, where the label is the six bytes of \texttt{\textbackslash.//\^{}\textbackslash}, a drawing of the X-Wing. It is an individual submission on the Independent stream, not an \gls{ietf} standard. The research group draft draft-irtf-cfrg-concrete-hybrid-kems defines the same construction as MLKEM768-X25519, and the post-quantum \gls{hpke} draft (draft-ietf-hpke-pq) uses it.
+    \item \textbf{Composite ML-KEM} (draft-ietf-lamps-pq-composite-kem, version~24, December 2026), a draft of the \gls{ietf} LAMPS working group for certificates and \gls{cms}, combines ML-KEM-768 or ML-KEM-1024 with X25519, X448, \gls{ecdh} on several curves or \gls{rsaoaep}. It uses the same form of combiner with SHA3-256 and a label for each combination; for ML-KEM-768 with X25519 the label is the same as X-Wing's. Each combination has its own \gls{oid}, so that it can appear in a certificate.
+\end{itemize}
+
+The \gls{jdk} has neither, but it has all the parts, so X-Wing can be built from them. The draft publishes test vectors with every intermediate value. The \gls{jdk}'s \gls{mlkem} key generator reads $d \,\|\, z$ (64 bytes) from its \texttt{SecureRandom}, and the encapsulator reads $m$ (32 bytes), so Listing~\ref{lst:ch8-pq-xwing} passes the values of the first vector through a fixed \texttt{SecureRandom}, as Listing~\ref{lst:ch8-dhkem} did for DHKEM. SHAKE256 comes from \gls{bc}'s lightweight \gls{api}, because the \gls{jdk} has no \gls{xof} in its public \gls{api}. At the end, \gls{bc}'s own \texttt{X-WING} \gls{kem} decapsulates the same ciphertext.
+
+\captionof{listing}{X-Wing built from the JDK's ML-KEM, X25519 and SHA3-256, checked against the draft and Bouncy Castle}
+\label{lst:ch8-pq-xwing}
+\begin{minted}{java}
+package com.crypto.ch8;
+
+import java.io.ByteArrayOutputStream;
+import java.math.BigInteger;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.spec.NamedParameterSpec;
+import java.security.spec.XECPublicKeySpec;
+import java.util.Arrays;
+import java.util.HexFormat;
+import javax.crypto.KEM;
+import javax.crypto.KeyAgreement;
+import org.bouncycastle.crypto.digests.SHAKEDigest;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+
+/** X-Wing (ML-KEM-768 + X25519) built from JDK parts, checked against the draft. */
+public class XWingVector {
+    static final HexFormat HEX = HexFormat.of();
+    static final byte[] LABEL = HEX.parseHex("5c2e2f2f5e5c");        // \.//^\
+
+    /** Hands out the given values, one per call, instead of random bytes. */
+    static class Fixed extends SecureRandom {
+        private static final long serialVersionUID = 1L;
+        private final byte[][] values;
+        private int next;
+
+        Fixed(byte[]... values) { this.values = values; }
+
+        @Override
+        public void nextBytes(byte[] bytes) {
+            System.arraycopy(values[next++], 0, bytes, 0, bytes.length);
+        }
+    }
+
+    static byte[] raw(PublicKey key, int len) {                  // strip X.509 header
+        byte[] x509 = key.getEncoded();
+        return Arrays.copyOfRange(x509, x509.length - len, x509.length);
+    }
+
+    static KeyPair pair(String alg, String set, byte[] seed) throws Exception {
+        KeyPairGenerator gen = KeyPairGenerator.getInstance(alg);
+        gen.initialize(new NamedParameterSpec(set), new Fixed(seed));
+        return gen.generateKeyPair();
+    }
+
+    static byte[] x25519(PrivateKey mine, PublicKey theirs) throws Exception {
+        KeyAgreement ka = KeyAgreement.getInstance("X25519");
+        ka.init(mine);
+        ka.doPhase(theirs, true);
+        return ka.generateSecret();
+    }
+
+    static String sha256(byte[] data) throws Exception {
+        return HEX.formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+    }
+
+    public static void main(String[] args) throws Exception {
+        // draft-connolly-cfrg-xwing-kem-11, Appendix C, first vector
+        byte[] seed = HEX.parseHex(
+            "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26");
+        byte[] eseed = HEX.parseHex(
+            "3cb1eea988004b93103cfb0aeefd2a686e01fa4a58e8a3639ca8a1e3f9ae57e2"
+            + "35b8cc873c23dc62b8d260169afa2f75ab916a58d974918835d25e6a435085b2");
+        String pkHash =                        // SHA-256 of the 1216-byte pk
+            "2e816deebcd76c5c80d0cd2d174478871658e8e2ff42bc9d4a6e486372e856bb";
+        String ctHash =                        // SHA-256 of the 1120-byte ct
+            "17cd532d657e44c897ca6583e548a5424fc70bf54f99515a4d2bcf99e3469f33";
+        byte[] ss = HEX.parseHex(
+            "d2df0522128f09dd8e2c92b1e905c793d8f57a54c3da25861f10bf4ca613e384");
+
+        // key generation: SHAKE256(seed) gives d || z for ML-KEM and the X25519 key
+        byte[] expanded = new byte[96];
+        SHAKEDigest shake = new SHAKEDigest(256);
+        shake.update(seed, 0, seed.length);
+        shake.doFinal(expanded, 0, 96);
+        KeyPair m = pair("ML-KEM", "ML-KEM-768", Arrays.copyOf(expanded, 64));
+        KeyPair x = pair("X25519", "X25519", Arrays.copyOfRange(expanded, 64, 96));
+        byte[] pkM = raw(m.getPublic(), 1184), pkX = raw(x.getPublic(), 32);
+        ByteArrayOutputStream pk = new ByteArrayOutputStream();
+        pk.writeBytes(pkM);
+        pk.writeBytes(pkX);
+        System.out.println("public key " + pk.size() + " bytes, matches: "
+            + sha256(pk.toByteArray()).equals(pkHash));
+
+        // encapsulation: m = eseed[0..32) for ML-KEM, eseed[32..64) for X25519
+        KEM.Encapsulated mlkem = KEM.getInstance("ML-KEM").newEncapsulator(
+            m.getPublic(), new Fixed(Arrays.copyOf(eseed, 32))).encapsulate();
+        KeyPair eph = pair("X25519", "X25519", Arrays.copyOfRange(eseed, 32, 64));
+        byte[] ctX = raw(eph.getPublic(), 32);
+        ByteArrayOutputStream ct = new ByteArrayOutputStream();
+        ct.writeBytes(mlkem.encapsulation());
+        ct.writeBytes(ctX);
+        System.out.println("ciphertext " + ct.size() + " bytes, matches: "
+            + sha256(ct.toByteArray()).equals(ctHash));
+
+        // combiner: SHA3-256(ss_M || ss_X || ct_X || pk_X || label)
+        MessageDigest sha3 = MessageDigest.getInstance("SHA3-256");
+        sha3.update(mlkem.key().getEncoded());
+        sha3.update(x25519(eph.getPrivate(), x.getPublic()));
+        sha3.update(ctX);
+        sha3.update(pkX);
+        sha3.update(LABEL);
+        System.out.println("shared secret matches: "
+            + Arrays.equals(sha3.digest(), ss));
+
+        // the recipient's side: decapsulate ML-KEM, X25519 with ct_X
+        byte[] ssM = KEM.getInstance("ML-KEM").newDecapsulator(m.getPrivate())
+            .decapsulate(mlkem.encapsulation()).getEncoded();
+        byte[] le = ctX.clone();
+        for (int i = 0; i < 16; i++) {
+            byte t = le[i]; le[i] = le[31 - i]; le[31 - i] = t;
+        }
+        PublicKey ephPub = KeyFactory.getInstance("X25519").generatePublic(
+            new XECPublicKeySpec(NamedParameterSpec.X25519, new BigInteger(1, le)));
+        sha3.update(ssM);
+        sha3.update(x25519(x.getPrivate(), ephPub));
+        sha3.update(ctX);
+        sha3.update(pkX);
+        sha3.update(LABEL);
+        System.out.println("recipient agrees: " + Arrays.equals(sha3.digest(), ss));
+
+        // Bouncy Castle's X-WING from the same seed decapsulates the same ciphertext
+        KeyPairGenerator bcGen = KeyPairGenerator.getInstance("X-WING",
+            new BouncyCastleProvider());
+        bcGen.initialize(null, new Fixed(seed));
+        PrivateKey bcKey = bcGen.generateKeyPair().getPrivate();
+        byte[] bcSs = KEM.getInstance("X-WING", new BouncyCastleProvider())
+            .newDecapsulator(bcKey).decapsulate(ct.toByteArray()).getEncoded();
+        System.out.println("BC X-WING agrees: " + Arrays.equals(bcSs, ss));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of XWingVector (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch8-pq-xwing-output}
+\begin{minted}[linenos=false]{text}
+public key 1216 bytes, matches: true
+ciphertext 1120 bytes, matches: true
+shared secret matches: true
+recipient agrees: true
+BC X-WING agrees: true
+\end{minted}
+\end{listing}
+
+The public key, the ciphertext and the secret all match the draft (Listing~\ref{lst:ch8-pq-xwing-output}), so the \gls{jdk}'s \gls{mlkem} reproduces the internal values of FIPS 203 from the same seeds, and \gls{bc} agrees. In \gls{bc}~1.87, X-Wing is \texttt{X-WING}, and the composites have names such as \texttt{MLKEM768-X25519-SHA3-256} and \texttt{MLKEM768-ECDH-P256-SHA3-256}; all of them work with the \texttt{KEM} class like \gls{mlkem}. Since the drafts may still change, keep such keys out of long-lived storage until they are final.
+
+\subsubsection{Other Post-Quantum KEMs}
+
+\gls{mlkem} rests on lattices, and \gls{nist} wants a second family as a fallback. Three \glspl{kem} built on error-correcting codes or other lattices are available in \gls{bc} (Table~\ref{tab:ch8-pq}):
+
+\begin{table}[htbp]
+\caption{Post-quantum and hybrid KEMs at category 3, with sizes from Bouncy Castle 1.87}
+\label{tab:ch8-pq}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}p{1.8cm}>{\raggedright\arraybackslash}p{1.9cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{3.1cm}}
+\hline
+\textbf{KEM} & \textbf{Public key (bytes)} & \textbf{Ciphertext (bytes)} & \textbf{Status (Dec 2026)} & \textbf{Java support} \\ \hline\hline
+ML-KEM-768 & 1184 & 1088 & FIPS 203 (2024) & JDK 24, BC 1.79 \\ \hline
+X25519MLKEM768 & 1216 & 1120 & RFC 10024 (2026), TLS only & JDK 27 (JSSE), BC JSSE \\ \hline
+X-Wing & 1216 & 1120 & Internet-Draft (CFRG, individual) & BC (\texttt{X-WING}); JDK parts \\ \hline
+Composite ML-KEM & 1216 or more & 1120 or more & Internet-Draft (LAMPS) & BC 1.87 \\ \hline
+HQC-192 & 4522 & 8978 & Selected 2025, standard in preparation & BC (BCPQC provider) \\ \hline
+Classic McEliece 460896 & 524 160 & 156 & ISO, in preparation & BC (\texttt{CMCE}) \\ \hline
+FrodoKEM-976 & 15 632 & 15 792 & ISO, in preparation & BC (\texttt{FRODOKEM}) \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{\gls{hqc}}, based on codes, was selected by \gls{nist} in March 2025 as a backup for \gls{mlkem}. \gls{nist} planned a draft standard about a year later and a final one in 2027; until then the parameters may change, so use it only for experiments. At category~3, its public key is about four times and its ciphertext about eight times the size of \gls{mlkem}'s.
+    \item \textbf{Classic McEliece}, from 1978, has the longest history of all: its ciphertexts are tiny (156 bytes at category~3), but a public key takes half a megabyte. It suits static keys that are distributed once, not handshakes.
+    \item \textbf{FrodoKEM} is a lattice scheme without the structure that makes \gls{mlkem} fast and small, so it is a conservative choice with 15-kilobyte keys and ciphertexts.
+\end{itemize}
+
+Classic McEliece and FrodoKEM were not selected by \gls{nist}, but they are being standardised by \gls{iso} and are recommended by the German \gls{bsi}. \gls{mlkem} for \gls{cms} messages (\texttt{KEMRecipientInfo}, \gls{rfc}~9629) is covered in the chapter on \gls{cms}.
+
+\subsubsection{Moving to Post-Quantum Key Establishment}
+
+\begin{itemize}
+    \item \textbf{Start with the data that must stay secret longest.} Anything sent today over \gls{rsa} or \gls{ecdh} alone can be recorded and read later. \gls{nist} IR~8547 deprecates the classical schemes at 112 bits after 2030 and disallows them after 2035.
+    \item \textbf{Use a hybrid} with X25519 or \gls{ecdh} while \gls{mlkem} is young, and \gls{mlkem}-768 or larger. In \gls{tls}, that means X25519MLKEM768: move to JDK~27, or use the \gls{bc} \gls{jsse} provider.
+    \item \textbf{Use a combiner that is standardised}, and one that hashes the ciphertexts and public keys as well as the secrets when it is used outside a protocol that already does (X-Wing, composite ML-KEM). Do not invent one.
+    \item \textbf{Plan for size.} Keys and ciphertexts grow from 32 bytes to more than a kilobyte. Check message limits, database columns and packet sizes.
+    \item \textbf{Keep the authentication in mind.} A post-quantum key exchange protects against recording now; the signatures and certificates that authenticate it only have to resist a quantum computer once one exists, so they can move later (Section~\ref{sec:ch7-pq}).
+\end{itemize}
+
+\subsection{Choosing a Key Establishment Method}
+\label{sec:ch8-choose}
+
+Table~\ref{tab:ch8-methods} compares the methods of this chapter by the bytes they send, their strength, their support in Java and their status, and Table~\ref{tab:ch8-choose} gives a recommendation for each situation.
+
+Listing~\ref{lst:ch8-speed} times the operations that each side performs. For \gls{rsa}, the sender wraps a key and the recipient unwraps it. For \gls{ecdh} and X25519, the sender generates an ephemeral key pair and agrees with the recipient's static key, and the recipient only agrees. For \gls{mlkem}, the sender encapsulates and the recipient decapsulates.
+
+\begin{table}[H]
+\caption{The key establishment methods of this chapter compared}
+\label{tab:ch8-methods}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.8cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{1.9cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{3.2cm}}
+\hline
+\textbf{Method} & \textbf{Sent (bytes)} & \textbf{Strength (bits)} & \textbf{Java support} & \textbf{Status} \\ \hline\hline
+RSA PKCS\#1 v1.5 & 384 (RSA-3072) & 128 & JDK, BC & Disallowed by NIST since 2024; padding oracles \\ \hline
+RSA-OAEP & 384 (RSA-3072) & 128 & JDK, BC & Approved; Shor breaks it \\ \hline
+RSA-KEM & 384 + wrapped key & 128 & BC; JDK parts & RFC 9690 for CMS; not in SP 800-56B Rev. 2 \\ \hline
+ElGamal & 2 $\times$ 384 & 128 & BC & Legacy \\ \hline
+ECDH P-256, ephemeral & 65 each way & 128 & JDK, BC & Approved; Shor breaks it \\ \hline
+X25519 / DHKEM & 32 each way & 128 & JDK 11 / JDK 21 & Widely used; Shor breaks it \\ \hline
+Unified Model, MQV & 65 each way, plus certificates & 128 & BC & Approved; little used \\ \hline
+ML-KEM-768 & 1184 and 1088 & Category 3 & JDK 24, BC 1.79 & FIPS 203; post-quantum \\ \hline
+X25519MLKEM768 & 1216 and 1120 & Category 3 and 128 & JDK 27 (TLS), BC & RFC 10024; post-quantum and classical \\ \hline
+X-Wing & 1216 and 1120 & Category 3 and 128 & BC; JDK parts & Internet-Draft \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\caption{Choosing a key establishment method}
+\label{tab:ch8-choose}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{4.8cm}>{\raggedright\arraybackslash}p{9.0cm}}
+\hline
+\textbf{Situation} & \textbf{Use} \\ \hline\hline
+A connection between two programs & TLS 1.3 with X25519MLKEM768 (JDK 27 or the BC JSSE provider); do not build your own handshake \\ \hline
+Encrypt data or a key to a recipient's public key & ML-KEM-768 with a KEM-DEM construction (Listing~\ref{lst:ch5-pq-seal}), in a hybrid such as X-Wing for long-lived data; HPKE (Java 26) where classical security is enough \\ \hline
+Interoperate with existing RSA key transport & RSA-OAEP with explicit \texttt{OAEPParameterSpec} (SHA-256 for both hashes); never PKCS\#1 v1.5 for new data \\ \hline
+Decrypt old PKCS\#1 v1.5 data & Only where it cannot be avoided, with one error for every failure and constant time; plan to re-encrypt \\ \hline
+Authenticated key agreement with static keys & Ephemeral X25519 or ECDH, signed as in TLS; or the Unified Model C(2e, 2s) with key confirmation (BC) \\ \hline
+Derive keys from any shared secret & A KDF with the identities and the purpose in its context: HKDF through the \texttt{KDF} class, or the one-step KDF of SP 800-56C \\ \hline
+Avoid & Textbook RSA, PKCS\#1 v1.5 encryption, static-static DH without a nonce, ElGamal, finite-field DH below 3072 bits, home-made hybrid combiners \\ \hline
+\end{tabular}
+\end{table}
+
+\captionof{listing}{The cost of each side of a key establishment with the JDK}
+\label{lst:ch8-speed}
+\begin{minted}{java}
+package com.crypto.ch8;
+
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.spec.AlgorithmParameterSpec;
+import java.security.spec.ECGenParameterSpec;
+import java.security.spec.NamedParameterSpec;
+import javax.crypto.Cipher;
+import javax.crypto.KEM;
+import javax.crypto.KeyAgreement;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+
+/** Rough cost of one key establishment, sender and recipient, with the JDK. */
+public class KeyEstablishmentSpeed {
+    interface Op { void run() throws Exception; }
+
+    static double micros(Op op) throws Exception {
+        for (int i = 0; i < 300; i++) op.run();                 // warm up
+        int n = 0;
+        long start = System.nanoTime(), end = start + 1_000_000_000L;
+        while (System.nanoTime() < end) { op.run(); n++; }
+        return (System.nanoTime() - start) / 1000.0 / n;
+    }
+
+    static KeyPair pair(String alg, AlgorithmParameterSpec spec) throws Exception {
+        KeyPairGenerator gen = KeyPairGenerator.getInstance(alg);
+        gen.initialize(spec);
+        return gen.generateKeyPair();
+    }
+
+    static void print(String name, double send, double receive) {
+        System.out.printf("%-20s sender %8.1f us, recipient %8.1f us%n",
+            name, send, receive);
+    }
+
+    public static void main(String[] args) throws Exception {
+        KeyGenerator aes = KeyGenerator.getInstance("AES");
+        aes.init(256);
+        SecretKey cek = aes.generateKey();
+
+        // RSA-OAEP: wrap with the public key, unwrap with the private key
+        KeyPairGenerator rsaGen = KeyPairGenerator.getInstance("RSA");
+        rsaGen.initialize(3072);
+        KeyPair rsa = rsaGen.generateKeyPair();
+        Cipher wrap = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
+        wrap.init(Cipher.WRAP_MODE, rsa.getPublic());
+        Cipher unwrap = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
+        unwrap.init(Cipher.UNWRAP_MODE, rsa.getPrivate());
+        byte[] wrapped = wrap.wrap(cek);
+        print("RSA-3072 OAEP", micros(() -> wrap.wrap(cek)),
+            micros(() -> unwrap.unwrap(wrapped, "AES", Cipher.SECRET_KEY)));
+
+        // ephemeral-static ECDH and X25519: the sender makes a key pair each time
+        for (String[] c : new String[][] {{"EC", "secp256r1", "ECDH", "ECDH P-256"},
+                {"X25519", "X25519", "X25519", "X25519"}}) {
+            AlgorithmParameterSpec spec = c[0].equals("EC")
+                ? new ECGenParameterSpec(c[1]) : new NamedParameterSpec(c[1]);
+            KeyPair recipient = pair(c[0], spec);
+            KeyPair sender = pair(c[0], spec);
+            KeyAgreement ka = KeyAgreement.getInstance(c[2]);
+            print(c[3], micros(() -> {
+                ka.init(pair(c[0], spec).getPrivate());
+                ka.doPhase(recipient.getPublic(), true);
+                ka.generateSecret();
+            }), micros(() -> {
+                ka.init(recipient.getPrivate());
+                ka.doPhase(sender.getPublic(), true);
+                ka.generateSecret();
+            }));
+        }
+
+        // ML-KEM-768: encapsulate and decapsulate
+        KeyPair mlkem = pair("ML-KEM", new NamedParameterSpec("ML-KEM-768"));
+        KEM.Encapsulator enc = KEM.getInstance("ML-KEM").newEncapsulator(
+            mlkem.getPublic());
+        KEM.Decapsulator dec = KEM.getInstance("ML-KEM").newDecapsulator(
+            mlkem.getPrivate());
+        byte[] c = enc.encapsulate().encapsulation();
+        print("ML-KEM-768", micros(enc::encapsulate),
+            micros(() -> dec.decapsulate(c)));
+        System.out.printf("%-20s %8.1f us%n", "ML-KEM-768 key pair",
+            micros(() -> pair("ML-KEM", new NamedParameterSpec("ML-KEM-768"))));
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of KeyEstablishmentSpeed on an Apple M1 Pro (Java 25.0.5.1); the times vary from run to run}
+\label{lst:ch8-speed-output}
+\begin{minted}[linenos=false]{text}
+RSA-3072 OAEP        sender     78.8 us, recipient   2818.3 us
+ECDH P-256           sender    668.5 us, recipient    557.9 us
+X25519               sender    227.0 us, recipient    105.5 us
+ML-KEM-768           sender     15.7 us, recipient     18.4 us
+ML-KEM-768 key pair      17.0 us
+\end{minted}
+\end{listing}
+
+\gls{mlkem}-768 is the fastest of all, faster even than X25519, and a new key pair costs less than an X25519 exchange (Listing~\ref{lst:ch8-speed-output}). \gls{rsa} is fast for the sender and slow for the recipient: the private-key operation of a 3072-bit key takes almost 3~ms, which matters for a server that must unwrap many keys. The \gls{jdk}'s P-256 is slower than its X25519, because the formulas of a curve in Weierstrass form need more work than the ladder of Curve25519. A hybrid costs the sum of its parts, so X25519MLKEM768 costs about as much as X25519; its price is in bytes, not in time.
+
+
+
+In short: use \gls{tls}~1.3 with its hybrid group for connections, and \gls{mlkem} in a hybrid, through the \texttt{KEM} class, for everything else. Derive every key through a \gls{kdf} with context, authenticate the exchange with signatures, certificates or static keys, and confirm the key where the protocol does not already do so. Keep \gls{rsa} only for interoperability, and then only with \gls{oaep}.
+
+\subsection{Summary}
+
+\begin{itemize}
+    \item There are three ways to share a key: key transport (one side chooses the key and encrypts it), key agreement (both sides contribute, as in \gls{dh}) and key encapsulation (a \gls{kem} produces a fresh secret and a ciphertext for one public key).
+    \item Textbook \gls{rsa} is deterministic and malleable. \gls{pkcs}~\#1 v1.5 encryption adds random padding, but any way of telling whether the padding was right is an oracle: Bleichenbacher's attack recovered an \gls{aes} key from the \gls{jdk}'s own error with 224\,037 queries in 40 seconds. ROBOT and Marvin show that the oracle keeps coming back; \gls{nist} disallowed v1.5 key transport after 2023.
+    \item OAEP randomises the block with a two-round Feistel network and checks it as a whole. Give its parameters explicitly with \texttt{OAEPParameterSpec}: the \gls{jdk}'s \texttt{OAEPWithSHA-256AndMGF1Padding} uses SHA-1 for \gls{mgfone}, and \gls{bc} uses SHA-256, so they do not interoperate.
+    \item RSA-KEM encrypts a random number instead of the key and derives a key-wrapping key from it (\gls{rfc}~9690). A \gls{kem} is the general form: the \texttt{KEM} class (Java 21) offers DHKEM and \gls{mlkem}, and \gls{hpke} (Java 26) adds the encryption on top.
+    \item SP 800-56A names key agreement schemes by their ephemeral and static keys: static keys authenticate, ephemeral keys give forward secrecy, and C(2e, 2s) gives both. Validate every public key, derive keys with a \gls{kdf} over $Z$ and \textit{FixedInfo}, and add key confirmation with a \gls{mac} over both identities and public keys.
+    \item Shor's algorithm breaks every classical method in this chapter, and harvest now, decrypt later makes key establishment the first thing to migrate. Use \gls{mlkem} in a hybrid: X25519MLKEM768 in \gls{tls}~1.3 (\gls{rfc}~10024, JDK~27), and X-Wing or composite ML-KEM (both drafts) elsewhere. Combiners must follow SP~800-227, and should hash the ciphertexts and public keys as well as the secrets.
+\end{itemize}
+
+\subsection{Further Reading}
+
+Documentation, specifications and articles:
+\begin{itemize}
+    \item \href{https://www.rfc-editor.org/rfc/rfc8017}{RFC 8017: PKCS \#1: RSA Cryptography Specifications Version 2.2}, with v1.5 encryption and OAEP
+    \item D. Bleichenbacher, \href{https://link.springer.com/chapter/10.1007/BFb0055716}{Chosen Ciphertext Attacks Against Protocols Based on the RSA Encryption Standard PKCS \#1} (CRYPTO '98)
+    \item J. Manger, \href{https://link.springer.com/chapter/10.1007/3-540-44647-8_14}{A Chosen Ciphertext Attack on RSA Optimal Asymmetric Encryption Padding (OAEP) as Standardized in PKCS \#1 v2.0} (CRYPTO 2001)
+    \item \href{https://robotattack.org/}{The ROBOT Attack: Return of Bleichenbacher's Oracle Threat} and H. Kario, \href{https://people.redhat.com/~hkario/marvin/}{The Marvin Attack}, with the paper \href{https://eprint.iacr.org/2023/1442}{Everlasting ROBOT: the Marvin Attack}
+    \item \href{https://csrc.nist.gov/pubs/sp/800/56/a/r3/final}{NIST SP 800-56A Rev. 3}, \href{https://csrc.nist.gov/pubs/sp/800/56/b/r2/final}{SP 800-56B Rev. 2} and \href{https://csrc.nist.gov/pubs/sp/800/56/c/r2/final}{SP 800-56C Rev. 2}: key establishment with discrete logarithms, with \gls{rsa}, and key derivation
+    \item \href{https://csrc.nist.gov/pubs/sp/800/131/a/r2/final}{NIST SP 800-131A Rev. 2: Transitioning the Use of Cryptographic Algorithms and Key Lengths}, which disallows \gls{pkcs}~\#1 v1.5 key transport
+    \item \href{https://www.rfc-editor.org/rfc/rfc9690}{RFC 9690: Use of the RSA-KEM Algorithm in the Cryptographic Message Syntax (CMS)}
+    \item \href{https://www.rfc-editor.org/rfc/rfc9180}{RFC 9180: Hybrid Public Key Encryption}, with DHKEM and the test vectors of Listing~\ref{lst:ch8-dhkem}
+    \item \href{https://openjdk.org/jeps/452}{JEP 452: Key Encapsulation Mechanism API} (Java 21) and the \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KEM.html}{Java 25 API: \texttt{KEM}}
+    \item \href{https://csrc.nist.gov/pubs/fips/203/final}{FIPS 203: Module-Lattice-Based Key-Encapsulation Mechanism Standard} and \href{https://csrc.nist.gov/pubs/sp/800/227/final}{NIST SP 800-227: Recommendations for Key-Encapsulation Mechanisms}, with the approved combiners
+    \item \href{https://www.rfc-editor.org/rfc/rfc10024}{RFC 10024: Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3} and \href{https://openjdk.org/jeps/527}{JEP 527: Post-Quantum Hybrid Key Exchange for TLS 1.3} (Java 27)
+    \item \href{https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/}{X-Wing: general-purpose hybrid post-quantum KEM} (Internet-Draft) and the paper \href{https://eprint.iacr.org/2024/039}{X-Wing: The Hybrid KEM You've Been Looking For}
+    \item \href{https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-kem/}{Composite ML-KEM for use in X.509 Public Key Infrastructure} (Internet-Draft)
+    \item \href{https://blog.cloudflare.com/pq-2025/}{State of the post-quantum Internet in 2025}, Cloudflare's report on deploying hybrid key exchange and on the cost of post-quantum certificates
+\end{itemize}
+
+\subsubsection{Books}
+
+\begin{itemize}
+    \item Jean-Philippe Aumasson, \href{https://nostarch.com/serious-cryptography-2nd-edition}{\emph{Serious Cryptography}, 2nd edition} (No Starch Press), with chapters on \gls{rsa}, \gls{dh} and post-quantum cryptography.
+    \item David Wong, \href{https://www.manning.com/books/real-world-cryptography}{\emph{Real-World Cryptography}} (Manning), with chapters on key exchange, hybrid encryption and post-quantum cryptography.
+    \item Dan Boneh and Victor Shoup, \href{https://toc.cryptobook.us/}{\emph{A Graduate Course in Applied Cryptography}}, free online, with the security proofs of \gls{oaep}, RSA-KEM and key exchange protocols.
+\end{itemize}
+
+\subsubsection{Videos}
+
+\begin{itemize}
+    \item USENIX, \href{https://www.youtube.com/watch?v=037D7YZCpSM}{\emph{USENIX Security '18 - Return Of Bleichenbacher's Oracle Threat (ROBOT)}} (YouTube).
+    \item Computerphile, \href{https://www.youtube.com/watch?v=_MoRcYLN-7U}{\emph{Post Quantum Cryptography}} (YouTube).
+    \item Chalk Talk, \href{https://www.youtube.com/watch?v=QDdOoYdb748}{\emph{Lattice-based cryptography: The tricky math of dots}} (YouTube), the idea behind \gls{mlkem}.
+\end{itemize}
+
+\subsubsection{Online Courses}
+
+\begin{itemize}
+    \item Coursera, Stanford: \href{https://www.coursera.org/learn/crypto}{\emph{Cryptography I}}, taught by Dan Boneh, with weeks on public-key encryption, key exchange and the attacks on \gls{pkcs}~\#1.
+    \item \href{https://cryptohack.org/courses/public-key/course_details/}{CryptoHack: Public-Key Cryptography}, with challenges on padding and on the mistakes of textbook \gls{rsa}.
+\end{itemize}
+
+\subsubsection{Practice}
+
+\begin{itemize}
+    \item Solve \href{https://cryptopals.com/sets/6}{Cryptopals set 6}, challenges 47 and 48, which build Bleichenbacher's attack step by step, and compare your solution with Listing~\ref{lst:ch8-bleichenbacher}.
+    \item Change the oracle of Listing~\ref{lst:ch8-bleichenbacher} so that it also requires the message to be exactly 32 bytes, as a server expecting an \gls{aes} key would, and count how many more queries the attack needs.
+    \item Decrypt the ciphertext of Listing~\ref{lst:ch8-oaep} with \gls{bc} by passing the \gls{jdk}'s real parameters (SHA-256 and \gls{mgfone} with SHA-1) in an \texttt{OAEPParameterSpec}.
+    \item Check DHKEM with P-256 against the test vectors of Appendix~A.3 of \gls{rfc}~9180, by changing Listing~\ref{lst:ch8-dhkem}.
+    \item Extend Listing~\ref{lst:ch8-kc} with \gls{mqv} from Listing~\ref{lst:ch8-unified}, so that the two parties confirm a key from C(2e, 2s).
+    \item Run all the test vectors of the X-Wing draft through Listing~\ref{lst:ch8-pq-xwing}, then encrypt a file with X-Wing and \gls{aes}-\gls{gcm} as Listing~\ref{lst:ch5-pq-seal} does with \gls{mlkem}.
+    \item Write the SecP256r1MLKEM768 shares of Table~\ref{tab:ch8-pq-tls} by hand, as Listing~\ref{lst:ch8-pq-tls} does for X25519MLKEM768, with the \gls{ecdh} part first.
+\end{itemize}

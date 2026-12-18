@@ -8,7 +8,7 @@ case "${1:-}" in
   *) echo "usage: $0 [--all]" >&2; exit 2 ;;
 esac
 
-exts=(aux log out toc lof lot fls fdb_latexmk synctex.gz 'synctex(busy)'
+exts=(aux log out toc lof lot lol fls fdb_latexmk synctex.gz 'synctex(busy)'
       acn acr alg glo gls glg glsdefs ist xdy idx ind ilg bbl bcf blg run.xml)
 for ext in "${exts[@]}"; do
   find . -path ./.git -prune -o -type f -name "*.$ext" -exec rm -f {} +

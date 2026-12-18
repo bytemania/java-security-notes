@@ -144,7 +144,7 @@ public class KeyPairs {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch7-keypairs}}
+\caption{Output of KeyPairs}
 \label{lst:ch7-keypairs-output}
 \begin{minted}[linenos=false]{text}
 RSA       public X.509   422 bytes, private PKCS#8  1794 bytes, same: true
@@ -161,17 +161,7 @@ A private key should rarely be stored as plain \gls{pkcs}~\#8 bytes. Keep it in 
 \subsection{The Signature Class}
 \label{sec:ch7-class}
 
-All signature algorithms in the \gls{jca} share one class, \texttt{java.security.Signature}. It works in three steps, like \texttt{Mac} and \texttt{MessageDigest}:
-
-\begin{enumerate}
-    \item \texttt{Signature.getInstance(name)} chooses the algorithm.
-    \item \texttt{initSign(privateKey)} or \texttt{initVerify(publicKey)} chooses the direction and the key. \texttt{initSign} can also take a \texttt{SecureRandom} for the algorithms that need random numbers.
-    \item \texttt{update(data)}, as often as needed, and then \texttt{sign()}, which returns the signature, or \texttt{verify(signature)}, which returns \texttt{true} or \texttt{false}.
-\end{enumerate}
-
-The name of the algorithm usually joins the digest and the signature scheme, as in \texttt{SHA256withECDSA}. Table~\ref{tab:ch7-names} lists the names used in this chapter.
-
-\begin{table}[htbp]
+\begin{table}[H]
 \caption{Signature algorithm names used in this chapter}
 \label{tab:ch7-names}
 \centering
@@ -189,6 +179,16 @@ The name of the algorithm usually joins the digest and the signature scheme, as 
 \texttt{SLH-DSA-SHA2-128S} and others & \gls{bc} & \gls{slhdsa}, post-quantum \\ \hline
 \end{tabular}
 \end{table}
+
+All signature algorithms in the \gls{jca} share one class, \texttt{java.security.Signature}. It works in three steps, like \texttt{Mac} and \texttt{MessageDigest}:
+
+\begin{enumerate}
+    \item \texttt{Signature.getInstance(name)} chooses the algorithm.
+    \item \texttt{initSign(privateKey)} or \texttt{initVerify(publicKey)} chooses the direction and the key. \texttt{initSign} can also take a \texttt{SecureRandom} for the algorithms that need random numbers.
+    \item \texttt{update(data)}, as often as needed, and then \texttt{sign()}, which returns the signature, or \texttt{verify(signature)}, which returns \texttt{true} or \texttt{false}.
+\end{enumerate}
+
+The name of the algorithm usually joins the digest and the signature scheme, as in \texttt{SHA256withECDSA}. Table~\ref{tab:ch7-names} lists the names used in this chapter.
 
 Listing~\ref{lst:ch7-signverify} signs a payment order with \gls{ecdsa} and checks it in three situations: with the right data and key, with changed data, and with the public key of someone else.
 
@@ -249,7 +249,7 @@ public class SignVerify {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-signverify}}
+\caption{Output of SignVerify}
 \label{lst:ch7-signverify-output}
 \begin{minted}[linenos=false]{text}
 signature length : 71 bytes
@@ -451,7 +451,7 @@ public class DhByHand {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-dh}}
+\caption{Output of DhByHand}
 \label{lst:ch7-dh-output}
 \begin{minted}[linenos=false]{text}
 p bits            : 2048
@@ -554,7 +554,7 @@ public class X25519Exchange {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-x25519}}
+\caption{Output of X25519Exchange}
 \label{lst:ch7-x25519-output}
 \begin{minted}[linenos=false]{text}
 public key (X.509)  : 44 bytes
@@ -702,7 +702,7 @@ public class SignedExchange {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-mitm}}
+\caption{Output of SignedExchange}
 \label{lst:ch7-mitm-output}
 \begin{minted}[linenos=false]{text}
 without signatures
@@ -885,7 +885,7 @@ public class DsaByHand {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-dsa}}
+\caption{Output of DsaByHand}
 \label{lst:ch7-dsa-output}
 \begin{minted}[linenos=false]{text}
 p, q bits      : 2048, 224
@@ -1085,7 +1085,7 @@ public class EcdsaFormats {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch7-ecdsa}}
+\caption{Output of EcdsaFormats}
 \label{lst:ch7-ecdsa-output}
 \begin{minted}[linenos=false]{text}
 DER lengths   : {69=2, 70=251, 71=463, 72=284} (length=count, 1000 signatures)
@@ -1269,7 +1269,7 @@ Figure~\ref{fig:ch7-eddsa-detail} opens the boxes of Figure~\ref{fig:ch7-eddsa},
     \item \textbf{Verification.} The verifier splits the 64 bytes into $R$ and $S$. It rejects the signature if $S \geq \ell$, which blocks the $S + \ell$ twin that would otherwise also verify, or if $R$ or $A$ is not a valid point. Then it recomputes $k$ and checks $[S]B = R + [k]A$. \gls{rfc}~8032 also allows the check with both sides multiplied by 8, which ignores small-subgroup components; implementations differ here, so rare edge-case signatures can be accepted by one library and refused by another.
 \end{itemize}
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \caption{Inside Ed25519 (RFC 8032): key expansion with clamping, the nonce from the prefix, point encoding, and the checks made by the verifier}
 \label{fig:ch7-eddsa-detail}
 \centering
@@ -1383,7 +1383,7 @@ public class Ed25519Vector {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch7-ed25519}}
+\caption{Output of Ed25519Vector}
 \label{lst:ch7-ed25519-output}
 \begin{minted}[linenos=false]{text}
 signature : e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155
@@ -1532,6 +1532,8 @@ The older encoding, from the early 1990s, is still the most widely used, for exa
 \end{tikzpicture}
 \end{figure}
 
+The smallest modulus is $t_{\mathrm{Len}} + 11$ bytes, far below any key in use today: a 2048-bit key leaves 202 bytes of padding for SHA-256. Some old signers left out the NULL parameter. The \gls{jdk} accepts that form too, but without parsing: when the first comparison fails, it builds the block a second time without the NULL and compares again. Listing~\ref{lst:ch7-pkcs1} signs with the \gls{jdk} and then undoes the signature with the public key, to show the block.
+
 \begin{table}[H]
 \caption{DigestInfo prefixes for PKCS 1 v1.5 (RFC 8017, Section 9.2; SHA3-256 from the JDK), checked by opening JDK signatures. $T$ is the prefix followed by the hash}
 \label{tab:ch7-digestinfo}
@@ -1549,8 +1551,6 @@ SHA-512/256 & \texttt{3031300d060960864801650304020605000420} & 51 & 62 bytes \\
 SHA3-256 & \texttt{3031300d060960864801650304020805000420} & 51 & 62 bytes \\ \hline
 \end{tabular}
 \end{table}
-
-The smallest modulus is $t_{\mathrm{Len}} + 11$ bytes, far below any key in use today: a 2048-bit key leaves 202 bytes of padding for SHA-256. Some old signers left out the NULL parameter. The \gls{jdk} accepts that form too, but without parsing: when the first comparison fails, it builds the block a second time without the NULL and compares again. Listing~\ref{lst:ch7-pkcs1} signs with the \gls{jdk} and then undoes the signature with the public key, to show the block.
 
 \captionof{listing}{Opening a PKCS 1 v1.5 signature with the public key}
 \label{lst:ch7-pkcs1}
@@ -1604,7 +1604,7 @@ public class RsaPkcs1 {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-pkcs1}}
+\caption{Output of RsaPkcs1}
 \label{lst:ch7-pkcs1-output}
 \begin{minted}[linenos=false]{text}
 EM length    : 256 bytes
@@ -1636,7 +1636,7 @@ and $s = 5 + 53 \cdot 11 = 588$, which is indeed $65^{2753} \bmod 3233$.
 \]
 One faulty signature and the message are enough to factor $n$. With the toy key, $s_p' = 40$ gives $h' = 49$ and $s' = 2602$; then $2602^{17} \bmod 3233 = 1496$, and $\gcd(1496 - 65, 3233) = \gcd(1431, 3233) = 53$. PKCS~\#1 v1.5 makes this easy, because it is deterministic: the attacker computes $m$ from the message alone. The defence is to check every signature before releasing it. The \gls{jdk} does this: its \texttt{RSACore} recomputes $s^e \bmod n$ after every signature made with the \gls{crt} and throws an exception if it differs from $m$. It also \emph{blinds} the input, multiplying $m$ by $r^e$ for a random $r$ before the exponentiation and dividing by $r$ afterwards, so that the time taken does not depend on $m$.
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \caption{Signing with the Chinese remainder theorem: two exponentiations modulo the primes, joined by Garner's formula (top). If a fault spoils the half modulo $p$, the signature is still right modulo $q$, and a greatest common divisor gives away the factor $q$ (bottom)}
 \label{fig:ch7-rsa-crt}
 \centering
@@ -1767,7 +1767,7 @@ public class Pkcs1ByHand {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-pkcs1-hand}}
+\caption{Output of Pkcs1ByHand}
 \label{lst:ch7-pkcs1-hand-output}
 \begin{minted}[linenos=false]{text}
 CRT result = m^d mod n  : true
@@ -1779,17 +1779,7 @@ gcd(s'^e - m, n) = q    : true
 
 The signature by hand equals the one from the \gls{jdk}, which shows that its blinding leaves the result unchanged. The faulty signature fails verification, as it should, but it has already given away $q$, and with it $p = n / q$ and the private key.
 
-\paragraph{Forging signatures for loose verifiers.} The second danger is on the verifier's side. Some verifiers did not build and compare the block. They parsed it from the left: check \texttt{00 01}, skip the \texttt{0xff} bytes, find the \texttt{00}, read the DigestInfo, compare the hash, and stop. Such a verifier never looks at what follows the hash, and does not check that the padding fills the gap. In 2006 Daniel Bleichenbacher showed how to forge signatures for it, without the private key, when $e = 3$ (Figure~\ref{fig:ch7-pkcs1-forgery}):
-
-\begin{enumerate}
-    \item Build a target $X$ of $k$ bytes: $\texttt{00 01 FF 00} \,\|\, T \,\|\, \texttt{00} \ldots \texttt{00}$. With SHA-256 and a 3072-bit key, the forger chooses the first 55 bytes, and the other 329 bytes are free.
-    \item Compute $s = \lceil \sqrt[3]{X} \, \rceil$, an ordinary integer cube root.
-    \item Then $0 \le s^3 - X < 3s^2 + 3s + 1$. Since $X < 2^{3057}$, the difference is below about $2^{2040}$, far smaller than $2^{8 \cdot 329} = 2^{2632}$. So $s^3$ starts with the same 55 bytes as $X$, and only the free bytes change. Because $s^3 < n$, the reduction modulo $n$ does nothing.
-\end{enumerate}
-
-The loose verifier computes $s^3 \bmod n = s^3$, finds \texttt{00 01}, one \texttt{0xff}, \texttt{00}, the right DigestInfo and the right hash, and accepts. A strict verifier compares $s^3$ with EM$'$, which has 330 \texttt{0xff} bytes, and rejects it at the fourth byte. The trick needs a small exponent: with $e = 65537$, no $s > 1$ has $s^e < n$, so there is no exact root to take. The flaw was real. OpenSSL had it (CVE-2006-4339), and in 2014 a variant, called BERserk, hid the garbage inside a loosely parsed DigestInfo in \gls{nss}, the cryptographic library of Firefox (CVE-2014-1568). Listing~\ref{lst:ch7-pkcs1-forgery} repeats the attack against a loose verifier and against the \gls{jdk}. The \gls{jdk} still allows $e = 3$ in \texttt{RSAKeyGenParameterSpec}, which makes the demonstration possible.
-
-\begin{figure}[htbp]
+\begin{figure}[H]
 \caption{Bleichenbacher's forgery with $e = 3$ and a 3072-bit key. Top: the block a strict verifier expects. Bottom: the forger puts the same DigestInfo and hash near the top of a number, fills the rest with garbage, and takes a cube root; a verifier that skips the FF bytes and never reads the end accepts it}
 \label{fig:ch7-pkcs1-forgery}
 \centering
@@ -1825,6 +1815,16 @@ The loose verifier computes $s^3 \bmod n = s^3$, finds \texttt{00 01}, one \text
 \end{scope}
 \end{tikzpicture}
 \end{figure}
+
+\paragraph{Forging signatures for loose verifiers.} The second danger is on the verifier's side. Some verifiers did not build and compare the block. They parsed it from the left: check \texttt{00 01}, skip the \texttt{0xff} bytes, find the \texttt{00}, read the DigestInfo, compare the hash, and stop. Such a verifier never looks at what follows the hash, and does not check that the padding fills the gap. In 2006 Daniel Bleichenbacher showed how to forge signatures for it, without the private key, when $e = 3$ (Figure~\ref{fig:ch7-pkcs1-forgery}):
+
+\begin{enumerate}
+    \item Build a target $X$ of $k$ bytes: $\texttt{00 01 FF 00} \,\|\, T \,\|\, \texttt{00} \ldots \texttt{00}$. With SHA-256 and a 3072-bit key, the forger chooses the first 55 bytes, and the other 329 bytes are free.
+    \item Compute $s = \lceil \sqrt[3]{X} \, \rceil$, an ordinary integer cube root.
+    \item Then $0 \le s^3 - X < 3s^2 + 3s + 1$. Since $X < 2^{3057}$, the difference is below about $2^{2040}$, far smaller than $2^{8 \cdot 329} = 2^{2632}$. So $s^3$ starts with the same 55 bytes as $X$, and only the free bytes change. Because $s^3 < n$, the reduction modulo $n$ does nothing.
+\end{enumerate}
+
+The loose verifier computes $s^3 \bmod n = s^3$, finds \texttt{00 01}, one \texttt{0xff}, \texttt{00}, the right DigestInfo and the right hash, and accepts. A strict verifier compares $s^3$ with EM$'$, which has 330 \texttt{0xff} bytes, and rejects it at the fourth byte. The trick needs a small exponent: with $e = 65537$, no $s > 1$ has $s^e < n$, so there is no exact root to take. The flaw was real. OpenSSL had it (CVE-2006-4339), and in 2014 a variant, called BERserk, hid the garbage inside a loosely parsed DigestInfo in \gls{nss}, the cryptographic library of Firefox (CVE-2014-1568). Listing~\ref{lst:ch7-pkcs1-forgery} repeats the attack against a loose verifier and against the \gls{jdk}. The \gls{jdk} still allows $e = 3$ in \texttt{RSAKeyGenParameterSpec}, which makes the demonstration possible.
 
 \needspace{6\baselineskip}
 \captionof{listing}{Bleichenbacher's forgery against a loose PKCS 1 v1.5 verifier, with e = 3}
@@ -1924,7 +1924,7 @@ public class Pkcs1Forgery {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-pkcs1-forgery}}
+\caption{Output of Pkcs1Forgery}
 \label{lst:ch7-pkcs1-forgery-output}
 \begin{minted}[linenos=false]{text}
 e = 3, n has 3072 bits
@@ -1938,7 +1938,7 @@ JDK verifier accepts        : false
 
 The forger never touches the private key: one cube root on public numbers is enough. Two rules prevent it, and both are already the defaults in the \gls{jdk}: verify by building the expected block and comparing all $k$ bytes, as \gls{rfc}~8017 says, and use the public exponent 65537.
 
-\paragraph{PKCS 1 v1.5 encryption.} The same standard has an encryption padding, block type 02: $\texttt{00 02} \,\|\, \text{at least 8 random non-zero bytes} \,\|\, \texttt{00} \,\|\, \text{message}$. Its weakness is different. A server that reveals whether a decrypted block starts with \texttt{00 02}, by an error message or by its timing, is a padding oracle. Bleichenbacher's attack of 1998 uses about a million such queries to decrypt a message, and the ROBOT study of 2017 found the oracle still present in the \gls{tls} servers of several vendors. The chapter on key transport covers this attack and its replacement, \gls{oaep}. The signature encoding of this section does not have this weakness.
+\paragraph{PKCS 1 v1.5 encryption.} The same standard has an encryption padding, block type 02: $\texttt{00 02} \,\|\, \text{at least 8 random non-zero bytes} \,\|\, \texttt{00} \,\|\, \text{message}$. Its weakness is different. A server that reveals whether a decrypted block starts with \texttt{00 02}, by an error message or by its timing, is a padding oracle. Bleichenbacher's attack of 1998 uses about a million such queries to decrypt a message, and the ROBOT study of 2017 found the oracle still present in the \gls{tls} servers of several vendors. Section~\ref{sec:ch8-bleichenbacher} covers this attack, and Section~\ref{sec:ch8-oaep} its replacement, \gls{oaep}. The signature encoding of this section does not have this weakness.
 
 \subsubsection{PSS}
 
@@ -1981,7 +1981,7 @@ The \gls{pss}, from 1996 and added in \gls{pkcs}~\#1 v2.1, is randomised and has
 \end{tikzpicture}
 \end{figure}
 
-The salt is random for each signature, so two signatures of the same message differ, like \gls{ecdsa}. The verifier needs no copy of the salt: it removes the mask with MGF1 of $H$, finds the salt at the end of DB, rebuilds $M'$ and checks that its hash equals $H$. In Java the algorithm is \texttt{RSASSA-PSS}, and its parameters are given with a \texttt{PSSParameterSpec}: the digest, the mask function and its digest, the salt length, and the trailer field. Both sides must use the same values. The usual choice is SHA-256 everywhere and a salt as long as the digest. Listing~\ref{lst:ch7-pss} signs with the \gls{jdk} and verifies with a hand-written version of the check.
+The salt is random for each signature, so two signatures of the same message differ, like \gls{ecdsa}. The verifier needs no copy of the salt: it removes the mask with \gls{mgfone} of $H$, finds the salt at the end of DB, rebuilds $M'$ and checks that its hash equals $H$. In Java the algorithm is \texttt{RSASSA-PSS}, and its parameters are given with a \texttt{PSSParameterSpec}: the digest, the mask function and its digest, the salt length, and the trailer field. Both sides must use the same values. The usual choice is SHA-256 everywhere and a salt as long as the digest. Listing~\ref{lst:ch7-pss} signs with the \gls{jdk} and verifies with a hand-written version of the check.
 
 \captionof{listing}{RSA-PSS in the JDK and the verification done by hand}
 \label{lst:ch7-pss}
@@ -2080,7 +2080,7 @@ public class RsaPss {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-pss}}
+\caption{Output of RsaPss}
 \label{lst:ch7-pss-output}
 \begin{minted}[linenos=false]{text}
 signature length : 384 bytes
@@ -2099,7 +2099,7 @@ The hand-written check accepts both random signatures and rejects a changed mess
 
 Some countries define their own signature algorithms, usually variants of \gls{ecdsa} on their own curves, often with a national hash function. They are required for some government and banking systems in those countries. The \gls{jdk} does not include them, but \gls{bc} does (Table~\ref{tab:ch7-national}).
 
-\begin{table}[h]
+\begin{table}[H]
 \caption{National signature algorithms in Bouncy Castle, with the names used in Listing~\ref{lst:ch7-national}}
 \label{tab:ch7-national}
 \centering
@@ -2157,7 +2157,7 @@ public class Regional {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch7-national}}
+\caption{Output of Regional}
 \label{lst:ch7-national-output}
 \begin{minted}[linenos=false]{text}
 SM3withSM2                                 71 bytes, valid true
@@ -2251,7 +2251,7 @@ public class BcContentSigner {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-bc}}
+\caption{Output of BcContentSigner}
 \label{lst:ch7-bc-output}
 \begin{minted}[linenos=false]{text}
 algorithm id   : 1.2.840.10045.4.3.2
@@ -2350,7 +2350,7 @@ public class PostQuantum {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-pq}}
+\caption{Output of PostQuantum}
 \label{lst:ch7-pq-output}
 \begin{minted}[linenos=false]{text}
 ML-DSA-44          JDK  public  1334, signature  2420 bytes, valid true, sign 12 ms
@@ -2641,7 +2641,7 @@ public class MlDsaKeyGen {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch7-pq-mldsa} (Java 25.0.5.1)}
+\caption{Output of MlDsaKeyGen (Java 25.0.5.1)}
 \label{lst:ch7-pq-mldsa-output}
 \begin{minted}[linenos=false]{text}
 Public key: 1952 bytes = rho (32) + t1 (1920 = 6 x 256 x 10 bits / 8)
@@ -2881,7 +2881,7 @@ public class FalconByHand {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-pq-falcon} (Java 25.0.5.1, Bouncy Castle 1.87)}
+\caption{Output of FalconByHand (Java 25.0.5.1, Bouncy Castle 1.87)}
 \label{lst:ch7-pq-falcon-output}
 \begin{minted}[linenos=false]{text}
 Public key 897 bytes; 1000 signatures: 649 to 661 bytes, mean 655
@@ -2967,7 +2967,7 @@ The parameter $w$ trades size for time. With $w = 1$, a one-time signature has $
 \end{tikzpicture}
 \end{figure}
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \caption{Why LM-OTS has a checksum, with $w = 4$: anyone can hash forward, so a signature of digit 5 gives one of digit 8 (left); raising a message digit lowers the checksum digit, which would mean going back along its chain (right)}
 \label{fig:ch7-pq-wots-checksum}
 \centering
@@ -3204,7 +3204,7 @@ public class LmsSignature {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch7-pq-lms}}
+\caption{Output of LmsSignature}
 \label{lst:ch7-pq-lms-output}
 \begin{minted}[linenos=false]{text}
 Public key: 80 bytes, signatures left: 32
@@ -3372,7 +3372,7 @@ public class LmsByHand {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-pq-lms-hand} (Java 25.0.5.1, Bouncy Castle 1.87)}
+\caption{Output of LmsByHand (Java 25.0.5.1, Bouncy Castle 1.87)}
 \label{lst:ch7-pq-lms-hand-output}
 \begin{minted}[linenos=false]{text}
 1 level(s): signature 2352 bytes, by hand true, JDK true, other message false
@@ -3529,7 +3529,7 @@ public class XmssSignature {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch7-pq-xmss} on a laptop (Java 25, Apple M1 Pro, Bouncy Castle 1.87); the times change from run to run}
+\caption{Output of XmssSignature on a laptop (Java 25, Apple M1 Pro, Bouncy Castle 1.87); the times change from run to run}
 \label{lst:ch7-pq-xmss-output}
 \begin{minted}[linenos=false]{text}
 XMSS-SHA2_10_256     keys   1775 ms, pub 68, sig 2500, valid true, left 1023
@@ -3680,7 +3680,7 @@ A \gls{fors} key, unlike a one-time key, can sign a few times (Figure~\ref{fig:c
 
 Because the leaf is chosen by a hash, two signatures sometimes use the same \gls{fors} key. The parameters are chosen so that this stays safe up to $2^{64}$ signatures per key, the limit in \gls{fips}~205. The \texttt{s} sets use few, tall trees ($d = 7$ layers of height 9 for 128s): small signatures but slow signing, since every signature computes $d$ trees of $2^{h'}$ leaves. The \texttt{f} sets use many short trees, for fast signing and signatures more than twice as large (Table~\ref{tab:ch7-pq-slhdsa}). Each set exists with SHA-2 and with SHAKE, with the same sizes.
 
-\begin{table}[H]
+\begin{table}[htbp]
 \caption{SLH-DSA parameter sets with SHA-2 (FIPS 205); the SHAKE sets have the same sizes}
 \label{tab:ch7-pq-slhdsa}
 \centering
@@ -3763,7 +3763,7 @@ public class SlhDsaKeyGen {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch7-pq-slhdsa} (Java 25.0.5.1, Bouncy Castle 1.87)}
+\caption{Output of SlhDsaKeyGen (Java 25.0.5.1, Bouncy Castle 1.87)}
 \label{lst:ch7-pq-slhdsa-output}
 \begin{minted}[linenos=false]{text}
 Public key: 32 bytes = PK.seed + PK.root
@@ -3922,7 +3922,7 @@ public class CompositeSignature {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-pq-composite}}
+\caption{Output of CompositeSignature}
 \label{lst:ch7-pq-composite-output}
 \begin{minted}[linenos=false]{text}
 OID 1.3.6.1.5.5.7.6.48, public key 1984 bytes, signature 3373 bytes
@@ -4040,7 +4040,7 @@ public class SignSpeed {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch7-speed} on a laptop (Java 25, Apple M1 Pro); the numbers change from machine to machine and run to run}
+\caption{Output of SignSpeed on a laptop (Java 25, Apple M1 Pro); the numbers change from machine to machine and run to run}
 \label{lst:ch7-speed-output}
 \begin{minted}[linenos=false]{text}
 RSA-2048 PSS   sign   1020/s  verify  24584/s  signature  256 bytes

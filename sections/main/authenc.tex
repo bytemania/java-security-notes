@@ -115,7 +115,7 @@ public class Malleable {
 \end{listing}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch5-malleable}}
+\caption{Output of Malleable}
 \label{lst:ch5-malleable-output}
 \begin{minted}[linenos=false]{text}
 CTR decrypts to: pay 900 EUR to alice
@@ -411,7 +411,7 @@ public class GcmByHand {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch5-gcm-hand}}
+\caption{Output of GcmByHand}
 \label{lst:ch5-gcm-hand-output}
 \begin{minted}[linenos=false]{text}
 TC2 cipher  : 0388dace60b6a392f328c2b971b2fe78
@@ -424,9 +424,7 @@ The ciphertext \texttt{0388dace\ldots} and the tag \texttt{ab6e47d4\ldots} are t
 
 \subsubsection{GCM in Java}
 
-The \gls{jdk} provides \gls{gcm} as \texttt{AES/GCM/NoPadding}. The parameters are passed in a \texttt{GCMParameterSpec}, which holds the tag length in \emph{bits} and the nonce. The \gls{aad} is passed with \texttt{updateAAD()} \emph{before} any plaintext. The output of \texttt{doFinal()} is the ciphertext with the tag appended (Figure~\ref{fig:ch5-gcm-out}); on decryption, the cipher expects the same layout and splits it itself.
-
-\begin{figure}[htbp]
+\begin{figure}[H]
 \caption{The output of \texttt{doFinal()} for a 12-byte plaintext}
 \label{fig:ch5-gcm-out}
 \centering
@@ -437,6 +435,8 @@ The \gls{jdk} provides \gls{gcm} as \texttt{AES/GCM/NoPadding}. The parameters a
 \node[font=\scriptsize,below=0.1cm of c] {nonce and AAD are not included: send them separately};
 \end{tikzpicture}
 \end{figure}
+
+The \gls{jdk} provides \gls{gcm} as \texttt{AES/GCM/NoPadding}. The parameters are passed in a \texttt{GCMParameterSpec}, which holds the tag length in \emph{bits} and the nonce. The \gls{aad} is passed with \texttt{updateAAD()} \emph{before} any plaintext. The output of \texttt{doFinal()} is the ciphertext with the tag appended (Figure~\ref{fig:ch5-gcm-out}); on decryption, the cipher expects the same layout and splits it itself.
 
 Listing~\ref{lst:ch5-gcm-basics} encrypts a 12-byte body with a header as \gls{aad}, decrypts it, and then tries two forgeries: one flipped ciphertext bit, and a changed header.
 
@@ -495,7 +495,7 @@ public class GcmBasics {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch5-gcm-basics}}
+\caption{Output of GcmBasics}
 \label{lst:ch5-gcm-basics-output}
 \begin{minted}[linenos=false]{text}
 plaintext 12 bytes -> output 28 bytes (12 ciphertext + 16 tag)
@@ -608,7 +608,7 @@ public class GcmRules {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch5-gcm-rules}}
+\caption{Output of GcmRules}
 \label{lst:ch5-gcm-rules-output}
 \begin{minted}[linenos=false]{text}
 SunJCE: InvalidAlgorithmParameterException: Cannot reuse iv for GCM encryption
@@ -806,7 +806,7 @@ public class GfMultiply {
 \end{listing}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch5-gf-multiply}}
+\caption{Output of GfMultiply}
 \label{lst:ch5-gf-multiply-output}
 \begin{minted}[linenos=false]{text}
 a = 57 = x^6 + x^4 + x^2 + x + 1, b = 83 = x^7 + x + 1
@@ -993,7 +993,7 @@ public class ForbiddenAttack {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch5-forbidden}}
+\caption{Output of ForbiddenAttack}
 \label{lst:ch5-forbidden-output}
 \begin{minted}[linenos=false]{text}
 recovered H : c6a13b37878f5b826f4f8162a1c8d879
@@ -1221,7 +1221,7 @@ public class Poly1305ByHand {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch5-poly-hand}}
+\caption{Output of Poly1305ByHand}
 \label{lst:ch5-poly-hand-output}
 \begin{minted}[linenos=false]{text}
 r clamped   : 85d6be0854556d037c44520e40d50608
@@ -1287,7 +1287,7 @@ public class ChaChaPolyExample {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch5-chachapoly}}
+\caption{Output of ChaChaPolyExample}
 \label{lst:ch5-chachapoly-output}
 \begin{minted}[linenos=false]{text}
 ChaCha20-Poly1305: 12 bytes -> 28 bytes
@@ -1730,7 +1730,7 @@ public class OtherModes {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch5-other-modes}}
+\caption{Output of OtherModes}
 \label{lst:ch5-other-modes-output}
 \begin{minted}[linenos=false]{text}
 GCM      12 bytes -> 28 bytes, round trip: true
@@ -2400,7 +2400,7 @@ public class AsconAead {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch5-ascon} (Java 25.0.5.1, Bouncy Castle 1.87)}
+\caption{Output of AsconAead (Java 25.0.5.1, Bouncy Castle 1.87)}
 \label{lst:ch5-ascon-output}
 \begin{minted}[linenos=false]{text}
 By hand = KAT: true, BC = KAT: true
@@ -2531,7 +2531,7 @@ That is $6n = 12$ calls to \gls{aes} for a 128-bit key. After the last step the 
 
 \paragraph{A complete run.}\raggedright Table~\ref{tab:ch5-kw-trace} lists all twelve steps for the 128-bit key \texttt{00112233445566778899aabbccddeeff}, wrapped with the \gls{kek} \texttt{000102030405060708090a0b0c0d0e0f} (test vector 4.1 of \gls{rfc}~3394). The values come from a short program that follows the algorithm above and prints $A$, $R_1$ and $R_2$ after every step. The last row is the wrapped key given in the \gls{rfc}. Watch how $R_1$ changes only in the odd steps and $R_2$ only in the even steps, while $A$ changes in every step and carries the effect of one register into the next.\par
 
-\begin{table}[htbp]
+\begin{table}[H]
 \caption{AES Key Wrap of a 128-bit key: the registers after every step}
 \label{tab:ch5-kw-trace}
 \centering
@@ -2653,7 +2653,7 @@ public class KeyWrapByHand {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch5-kw-hand}}
+\caption{Output of KeyWrapByHand}
 \label{lst:ch5-kw-hand-output}
 \begin{minted}[linenos=false]{text}
 wrapped     : 1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5
@@ -2698,7 +2698,7 @@ On unwrapping, the receiver checks the first four bytes of $A$, that the length 
 
 Table~\ref{tab:ch5-wrap-names} lists the names under which the SunJCE provider of \gls{jdk}~25 offers the algorithms. Bouncy Castle has \texttt{AESWrap} and \texttt{AESWrapPad} as well.
 
-\begin{table}[htbp]
+\begin{table}[H]
 \caption{Key wrap algorithm names in the JDK}
 \label{tab:ch5-wrap-names}
 \centering
@@ -2766,7 +2766,7 @@ public class KeyWrapJce {
 \end{minted}
 
 \begin{listing}[H]
-\caption{Output of Listing~\ref{lst:ch5-kw-jce}}
+\caption{Output of KeyWrapJce}
 \label{lst:ch5-kw-jce-output}
 \begin{minted}[linenos=false]{text}
 AES-KW : 32-byte key -> 40 bytes
@@ -2777,7 +2777,7 @@ AES-KW with 20 bytes: IllegalBlockSizeException
 \end{minted}
 \end{listing}
 
-The 32-byte key becomes 40 bytes, the KWP result is the value printed in \gls{rfc}~5649, and KW refuses 20 bytes. For an \gls{aes} key, use KW; for anything whose length is not a multiple of 8, use KWP. Private keys of asymmetric algorithms can be wrapped too, as their encoded bytes, with KWP. Wrapping with a public key, so that only the holder of the private key can unwrap, uses \gls{rsa} or key agreement and is covered in a later chapter.
+The 32-byte key becomes 40 bytes, the KWP result is the value printed in \gls{rfc}~5649, and KW refuses 20 bytes. For an \gls{aes} key, use KW; for anything whose length is not a multiple of 8, use KWP. Private keys of asymmetric algorithms can be wrapped too, as their encoded bytes, with KWP. Wrapping with a public key, so that only the holder of the private key can unwrap, uses \gls{rsa} or key agreement (Section~\ref{sec:kex}).
 
 \subsection{The SealedObject Class}
 \label{sec:ch5-sealed}
@@ -2877,7 +2877,7 @@ public class SealedObjectExample {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch5-sealed}}
+\caption{Output of SealedObjectExample}
 \label{lst:ch5-sealed-output}
 \begin{minted}[linenos=false]{text}
 algorithm stored in the object: AES/GCM/NoPadding
@@ -2983,7 +2983,7 @@ public class SealedAlternative {
 \end{minted}
 
 \begin{listing}[htbp]
-\caption{Output of Listing~\ref{lst:ch5-sealed-alt}}
+\caption{Output of SealedAlternative}
 \label{lst:ch5-sealed-alt-output}
 \begin{minted}[linenos=false]{text}
 stored bytes: 43 (12 nonce + 15 data + 16 tag)
@@ -3015,16 +3015,7 @@ What does change is how the key arrives. An \gls{aead} key is usually agreed wit
 
 \subsubsection{Encrypting to an ML-KEM Public Key}
 
-A \gls{kem} replaces public-key encryption with a simpler task: it makes a fresh random secret and an \emph{encapsulation} of it, which only the holder of the private key can turn back into the same secret. To encrypt a message, combine it with the tools of this chapter, a pattern called KEM-DEM (key encapsulation, then data encapsulation), shown in Figure~\ref{fig:ch5-pq-kemdem}:
-
-\begin{enumerate}
-    \item \textbf{Encapsulate.} The sender runs \gls{mlkem} with the recipient's public key and gets a 32-byte secret $K$ and an encapsulation $c$ of 1,088 bytes (\gls{mlkem}-768).
-    \item \textbf{Derive.} HKDF turns $K$ into an \gls{aes}-256 key. The \emph{info} string names the purpose and the algorithms, so that the same secret could never serve as a key for something else (Section~\ref{sec:ch4-hkdf}).
-    \item \textbf{Encrypt.} \gls{aes}-\gls{gcm} encrypts the message with that key. Because every message has its own $K$, every key is used once, and a fixed nonce is safe.
-    \item \textbf{Open.} The recipient decapsulates $c$ with the private key, derives the same key, and decrypts.
-\end{enumerate}
-
-\begin{figure}[htbp]
+\begin{figure}[H]
 \caption{KEM-DEM encryption with ML-KEM, HKDF and AES-GCM: sealing with the recipient's public key (top) and opening with the private key (bottom)}
 \label{fig:ch5-pq-kemdem}
 \centering
@@ -3072,6 +3063,15 @@ A \gls{kem} replaces public-key encryption with a simpler task: it makes a fresh
 \end{scope}
 \end{tikzpicture}
 \end{figure}
+
+A \gls{kem} replaces public-key encryption with a simpler task: it makes a fresh random secret and an \emph{encapsulation} of it, which only the holder of the private key can turn back into the same secret. To encrypt a message, combine it with the tools of this chapter, a pattern called KEM-DEM (key encapsulation, then data encapsulation), shown in Figure~\ref{fig:ch5-pq-kemdem}:
+
+\begin{enumerate}
+    \item \textbf{Encapsulate.} The sender runs \gls{mlkem} with the recipient's public key and gets a 32-byte secret $K$ and an encapsulation $c$ of 1,088 bytes (\gls{mlkem}-768).
+    \item \textbf{Derive.} HKDF turns $K$ into an \gls{aes}-256 key. The \emph{info} string names the purpose and the algorithms, so that the same secret could never serve as a key for something else (Section~\ref{sec:ch4-hkdf}).
+    \item \textbf{Encrypt.} \gls{aes}-\gls{gcm} encrypts the message with that key. Because every message has its own $K$, every key is used once, and a fixed nonce is safe.
+    \item \textbf{Open.} The recipient decapsulates $c$ with the private key, derives the same key, and decrypts.
+\end{enumerate}
 
 \gls{mlkem} never reports an error when it decapsulates. If the encapsulation was changed, or belongs to another key, FIPS 203 returns a pseudorandom secret derived from a hidden value in the private key, a technique called \emph{implicit rejection}. An attacker who sends modified encapsulations therefore learns nothing from the decapsulation itself. The consequence for the programmer is that the \gls{kem} does not authenticate anything: the \gls{aead} tag is what detects a changed encapsulation, a wrong key or a changed message.
 
@@ -3180,7 +3180,7 @@ public class MlKemSeal {
 Listing~\ref{lst:ch5-pq-seal-output} shows the output with Java 25.0.5.1 and Bouncy Castle 1.87. The 12-byte message becomes 28 bytes, plus the 1,088-byte encapsulation, and the \gls{jdk} opens what either provider sealed. The changed encapsulation gives a different key, so \gls{gcm} rejects the message, as it does for the wrong private key.
 
 \begin{listing}[htbp]
-\caption{Output of the ML-KEM sealing program}
+\caption{Output of MlKemSeal}
 \label{lst:ch5-pq-seal-output}
 \begin{minted}[linenos=false]{text}
 encapsulation 1088 bytes, ciphertext 28 bytes
@@ -3811,7 +3811,7 @@ public class MlKemByHand {
 Listing~\ref{lst:ch5-pq-mlkem-output} shows the output with Java 25.0.5.1 and Bouncy Castle 1.87. Every check passes, and the largest noise is about a third of the limit; it changes from run to run, because the keys and messages are random.
 
 \begin{listing}[htbp]
-\caption{Output of the ML-KEM by-hand program}
+\caption{Output of MlKemByHand}
 \label{lst:ch5-pq-mlkem-output}
 \begin{minted}[linenos=false]{text}
 ACVP tcId 26, ek and dk match: true

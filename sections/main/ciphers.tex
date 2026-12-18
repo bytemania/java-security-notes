@@ -3175,7 +3175,7 @@ public class AesKeySizes {
 Listing~\ref{lst:ch2-pq-keysizes-output} shows the output with Java 25.0.5.1 and Bouncy Castle 1.87. A program that relies on the default gets a different key size depending on which provider is installed first.
 
 \begin{listing}[H]
-\caption{Output of the AES key size program}
+\caption{Output of AesKeySizes}
 \label{lst:ch2-pq-keysizes-output}
 \begin{minted}[linenos=false]{text}
 SunJCE default:  AES-256
@@ -3191,7 +3191,7 @@ The rest of the practical advice follows from Table~\ref{tab:ch2-pq-cost}:
     \item \textbf{\gls{aes}-128 is not broken by a quantum computer.} It meets category~1, the same level as \gls{mlkem}-512.
     \item \textbf{Name the key size.} Do not rely on the default of a provider.
     \item \textbf{Prefer 256-bit keys for data that must stay secret for decades.} \gls{aes}-256 and ChaCha20, whose key is always 256 bits, leave a wide margin against any improvement in quantum attacks, at a cost of about 40\% more rounds for \gls{aes} (14 instead of 10) and none for ChaCha20.
-    \item \textbf{Match the key size to the key exchange.} A symmetric key is only as safe as the way it was delivered. An \gls{aes}-256 key agreed with \gls{ecdh} falls to Shor's algorithm, and with it everything it encrypted. This is the real post-quantum risk for symmetric encryption, and \gls{mlkem} solves it; it is covered with key agreement in a later chapter.
+    \item \textbf{Match the key size to the key exchange.} A symmetric key is only as safe as the way it was delivered. An \gls{aes}-256 key agreed with \gls{ecdh} falls to Shor's algorithm, and with it everything it encrypted. This is the real post-quantum risk for symmetric encryption, and \gls{mlkem} solves it (Section~\ref{sec:ch8-pq}).
 \end{itemize}
 
 There are no post-quantum replacements for \gls{aes} or ChaCha20, and none are planned: the replacements in FIPS 203 to 205 concern public-key algorithms. The post-quantum standards rely on symmetric primitives themselves; \gls{mlkem} and \gls{mldsa} are built from SHA-3 and SHAKE, and \gls{slhdsa} from SHA-2 or SHAKE (Section~\ref{sec:digests}).
