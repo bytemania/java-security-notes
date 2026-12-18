@@ -1,25 +1,46 @@
+% Front cover: a full-page drawing; the colours, fonts and the lattice and
+% padlock drawings are in preamble/covers.tex.
 \begin{titlepage}
-\setlength\headheight{0pt} 
-\begin{center}
-\includegraphics[width=0.5\linewidth]{img/front/locker.jpg}        
+\thispagestyle{empty}
+\begin{tikzpicture}[remember picture, overlay]
+\begin{scope}[covercanvas]
+  \coverbackground{(10.8,18.8)}
+  \coverlattice{(16.2,22.8)}{9.5}
+  \coverlock{(10.8,18.4)}{1.25}{27227b9e 618e68b6 152882c5 faac043f e03a6516 f49a713e
+    b0707ea5 5cec8132 f36c9ce2 df8a8361 a7407d65 fef4902a 823485e3 c602f99a 99ae9fba
+    088a068b 8a43938e 1c7ed7ad\ }
 
-{\large \color{blue}{\textsc{Personal Study Notes}} \par}
+  % top line: label and draft tag
+  \node[anchor=west, text=coveramber, inner sep=0,
+    font=\coversans\fontseries{sb}\selectfont\small] at (2.4,26.2)
+    {\coverspaced{PERSONAL STUDY NOTES}};
+  \node[anchor=east, draw=coveramber, text=coveramber, rounded corners=1.5pt,
+    line width=0.6pt, inner sep=3pt, font=\covermono\scriptsize] at (19.2,26.2)
+    {DRAFT};
 
-\vspace{3cm}
+  % title
+  \node[anchor=south west, text=white, inner sep=0,
+    font=\coversans\fontseries{l}\fontsize{66}{66}\selectfont] at (2.25,9.7) {Java};
+  \node[anchor=south west, text=white, inner sep=0,
+    font=\coversans\fontseries{b}\fontsize{66}{66}\selectfont] at (2.25,7.35)
+    {Security};
+  \fill[coveramber] (2.4,6.55) rectangle ++(3.2,0.14);
+  \node[anchor=north west, text=coverpale, inner sep=0, text width=16.5cm,
+    align=left, font=\coversans\fontseries{l}\fontsize{15}{20}\selectfont]
+    at (2.4,6.0) {Cryptography with the JCA, the JCE and Bouncy Castle,\\
+    from ASN.1 to post-quantum key exchange};
 
-{\Large \textsc{Java Security} \par}
-
-
-{\LARGE \textsc{Study Notes} \par}
-        
-\vspace{7cm}
-\end{center}
-
-{\large
-\begin{tabular}{l@{\hspace{2em}}l}
-Author: & Antonio Silva, \\
-Date: & \today
-\end{tabular}
-}
-
+  % footer
+  \draw[coverpale, opacity=0.25, line width=0.4pt] (2.4,3.0) -- (19.2,3.0);
+  \node[anchor=north west, text=white, inner sep=0,
+    font=\coversans\fontseries{sb}\selectfont] at (2.4,2.55) {Antonio Silva};
+  \node[anchor=north west, text=coverpale, inner sep=0,
+    font=\coversans\fontseries{l}\selectfont\small] at (2.4,1.95) {\today};
+  \node[anchor=north east, text=coverpale, inner sep=0, align=right,
+    font=\covermono\small] at (19.2,2.55)
+    {Java 25 \textperiodcentered{} Bouncy Castle 1.87\\[2pt]
+     ML-KEM \textperiodcentered{} ML-DSA \textperiodcentered{} SLH-DSA};
+\end{scope}
+\end{tikzpicture}
 \end{titlepage}
+\newpage

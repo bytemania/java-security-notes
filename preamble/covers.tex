@@ -1,0 +1,92 @@
+% ---------------------------------------------------------------------------
+% Front and back cover: shared colours, fonts and drawings.
+% The covers are full-page TikZ overlays (remember picture), so they need two
+% LaTeX runs; latexmk does this. Their background hides the DRAFT watermark,
+% so the front cover carries its own small DRAFT tag.
+% ---------------------------------------------------------------------------
+\usetikzlibrary{fadings,decorations.text}
+
+\definecolor{covernavy}{HTML}{0B1D3A}
+\definecolor{coverdeep}{HTML}{040A16}
+\definecolor{coverblue}{HTML}{2F6FE0}
+\definecolor{coverline}{HTML}{4A6FA8}
+\definecolor{coverpale}{HTML}{C9D6EA}
+\definecolor{coveramber}{HTML}{F7B32B}
+\definecolor{coverorange}{HTML}{E0661B}
+
+% Fira Sans and Fira Mono on the covers only; the body text keeps its fonts
+\newcommand{\coversans}{\fontfamily{FiraSans-TLF}\selectfont
+  \hyphenpenalty=10000 \exhyphenpenalty=10000 }
+\newcommand{\covermono}{\fontfamily{FiraMono-TLF}\selectfont}
+% Letter-spaced capitals for small labels (plain letters and spaces only);
+% soul cannot be used here, because it does not work inside TikZ nodes
+\makeatletter
+\newcommand{\coverspaced}[1]{\cover@words#1 \@nil}
+\def\cover@words#1 #2\@nil{\cover@letters#1\@empty
+  \if\relax\detokenize{#2}\relax\else\hspace{.6em}\cover@words#2\@nil\fi}
+\def\cover@letters#1{\ifx#1\@empty\else#1\kern.22em\expandafter\cover@letters\fi}
+\makeatother
+
+\tikzfading[name=coverglow, inner color=transparent!0, outer color=transparent!100]
+
+% The page as a 21.59 cm x 27.94 cm canvas with the origin at the bottom left
+\tikzset{covercanvas/.style={shift={(current page.south west)}}}
+
+% Full-page background: a dark gradient and a soft glow at #1
+\newcommand{\coverbackground}[1]{%
+  \shade[top color=covernavy, bottom color=coverdeep] (0,0) rectangle (21.59,27.94);
+  \fill[coverblue, path fading=coverglow, opacity=0.45] #1 circle (9.5);}
+
+% A lattice of points that fades out with the distance from #1, with radius #2.
+% The amber arrow is a short vector of the lattice, shorter than both basis
+% vectors (in grey): finding such vectors is what lattice cryptography relies on
+% being hard.
+\newcommand{\coverlattice}[2]{%
+  \begin{scope}[shift={#1}]
+    \foreach \i in {-11,...,11}{%
+      \foreach \j in {-11,...,11}{%
+        \pgfmathsetmacro\lx{1.15*\i+0.42*\j}%
+        \pgfmathsetmacro\ly{0.28*\i+1.05*\j}%
+        \pgfmathsetmacro\lop{max(0,0.6*(1-sqrt(\lx*\lx+\ly*\ly)/#2))}%
+        \ifdim\lop pt>0.02pt
+          \draw[coverline, opacity=0.55*\lop, line width=0.35pt]
+            (\lx,\ly) -- ++(1.15,0.28) (\lx,\ly) -- ++(0.42,1.05);
+          \fill[coverpale, opacity=\lop] (\lx,\ly) circle (0.05);
+        \fi}}
+    \draw[-{Stealth[length=2.2mm]}, coverpale, opacity=0.5, line width=0.8pt]
+      (0,0) -- (1.15,0.28);
+    \draw[-{Stealth[length=2.2mm]}, coverpale, opacity=0.5, line width=0.8pt]
+      (0,0) -- (0.42,1.05);
+    \draw[-{Stealth[length=2.6mm]}, coveramber, line width=1.2pt]
+      (0,0) -- (0.73,-0.77);
+    \fill[coveramber] (0,0) circle (0.08);
+  \end{scope}}
+
+% A padlock at #1, scaled by #2, inside a ring of hexadecimal bytes
+% (SHA-256 output) when #3 is not empty.
+\newcommand{\coverlock}[3]{%
+  \begin{scope}[shift={#1}, scale=#2]
+    \fill[coveramber, path fading=coverglow, opacity=0.25] (0,0) circle (3.6);
+    \if\relax\detokenize{#3}\relax\else
+      \draw[coverpale, opacity=0.25, line width=0.4pt] (0,0) circle (3.05);
+      \draw[coverpale, opacity=0.25, line width=0.4pt] (0,0) circle (3.75);
+      \path[decorate, decoration={text along path, text align=fit to path,
+          text={|\covermono\scriptsize\color{coverpale!70}|#3}}]
+        (0,3.25) arc[start angle=90, end angle=-270, radius=3.25];
+    \fi
+    % shackle, with a highlight
+    \draw[line width=#2*6.5mm, coverpale!85!white]
+      (-1.15,0.3) -- (-1.15,1.25) arc[start angle=180, end angle=0, radius=1.15]
+      -- (1.15,0.3);
+    \draw[line width=#2*1.6mm, white, opacity=0.55]
+      (-1.27,0.3) -- (-1.27,1.25) arc[start angle=180, end angle=95, radius=1.27];
+    % body
+    \shade[top color=coveramber, bottom color=coverorange,
+      rounded corners=#2*4mm] (-1.95,-2.05) rectangle (1.95,0.75);
+    \draw[white, opacity=0.35, line width=#2*0.8mm, rounded corners=#2*3mm]
+      (-1.7,0.45) -- (1.7,0.45);
+    % keyhole
+    \fill[covernavy] (0,-0.35) circle (0.36);
+    \fill[covernavy] (-0.17,-0.5) -- (0.17,-0.5) -- (0.26,-1.45) -- (-0.26,-1.45)
+      -- cycle;
+  \end{scope}}

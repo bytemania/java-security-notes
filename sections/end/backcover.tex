@@ -1,55 +1,78 @@
 % Back cover: the last page of the document. On a printed book it is a left
 % (even) page, so an empty page is added when the next page would be a right
 % (odd) one. Not a titlepage environment: that resets the page number and
-% would give two pages the same name.
+% would give two pages the same name. The colours, fonts and drawings are in
+% preamble/covers.tex.
 \clearpage
 \ifodd\value{page}
   \null\thispagestyle{empty}\clearpage
 \fi
 \thispagestyle{empty}
+\begin{tikzpicture}[remember picture, overlay]
+\begin{scope}[covercanvas]
+  \coverbackground{(14.5,7.5)}
+  \coverlattice{(17.6,6.8)}{7.5}
 
-\vspace*{1.5cm}
-\begin{center}
-{\large \color{blue}{\textsc{Personal Study Notes}} \par}
+  % top line: label and a small padlock
+  \node[anchor=west, text=coveramber, inner sep=0,
+    font=\coversans\fontseries{sb}\selectfont\small] at (2.4,26.2)
+    {\coverspaced{PERSONAL STUDY NOTES}};
+  \coverlock{(18.7,26.25)}{0.22}{}
 
-\vspace{0.8cm}
+  % title and description
+  \node[anchor=west, text=white, inner sep=0,
+    font=\coversans\fontsize{32}{32}\selectfont] at (2.35,24.3)
+    {{\fontseries{l}\selectfont Java} {\fontseries{b}\selectfont Security}};
+  \fill[coveramber] (2.4,23.25) rectangle ++(2.4,0.11);
+  \node[anchor=north west, text=coverpale, inner sep=0, text width=16.8cm,
+    align=left, font=\coversans\fontseries{l}\fontsize{12.5}{18}\selectfont]
+    at (2.4,22.6)
+    {Notes on cryptography in Java, from how keys are encoded to how they are
+     exchanged. Each algorithm is explained step by step, often worked by hand
+     and checked against the official test vectors, and every example was
+     compiled and run on Java 25 with Bouncy Castle 1.87.};
 
-{\LARGE \textsc{Java Security} \par}
-\vspace{0.2cm}
-{\Large \textsc{Study Notes} \par}
-\end{center}
+  % chapters
+  \node[anchor=west, text=coveramber, inner sep=0,
+    font=\coversans\fontseries{sb}\selectfont\small] at (2.4,18.75)
+    {\coverspaced{INSIDE THESE NOTES}};
+  \foreach \n/\t [count=\k] in {
+      01/{ASN.1 and the encoding of keys and signatures},
+      02/{The provider architecture of the Java Cryptography Architecture},
+      03/{Block and stream ciphers, and their modes},
+      04/{Message digests, MACs, key derivation and XOFs},
+      05/{Authenticated encryption, key wrapping and SealedObject},
+      06/{Password-based keys and secret sharing},
+      07/{Digital signatures},
+      08/{Key transport, key agreement and key exchange}} {
+    \pgfmathsetmacro\yy{18.0-0.86*(\k-1)}
+    \node[anchor=west, text=coveramber, inner sep=0, font=\covermono\small]
+      at (2.4,\yy) {\n};
+    \node[anchor=west, text=white, inner sep=0,
+      font=\coversans\fontseries{m}\fontsize{12.5}{15}\selectfont]
+      at (3.4,\yy) {\t};
+    \draw[coverpale, opacity=0.12, line width=0.4pt]
+      (2.4,\yy-0.43) -- (14.6,\yy-0.43);
+  }
 
-\vspace{1.2cm}
+  % post-quantum note
+  \node[anchor=north west, draw=coveramber, line width=0.6pt, rounded corners=4pt,
+    fill=coveramber, fill opacity=0.07, text opacity=1, text=coverpale,
+    inner sep=9pt, text width=12.6cm, align=left,
+    font=\coversans\fontseries{l}\fontsize{11.5}{16}\selectfont] at (2.4,10.4)
+    {{\color{coveramber}\fontseries{sb}\selectfont Post-quantum throughout.}
+     Every chapter shows what a quantum computer would break, and how to move
+     to ML-KEM, ML-DSA, SLH-DSA, LMS, XMSS and the hybrid schemes that combine
+     them with today's algorithms.};
 
-\begin{center}
-\begin{minipage}{0.8\linewidth}
-\setlength{\parskip}{6pt}
-Notes on cryptography in Java, from how keys are encoded to how they are
-exchanged. Each algorithm is explained step by step, often worked by hand,
-and every example was compiled and run on Java 25 with Bouncy Castle 1.87.
-
-\begin{itemize}
-    \item ASN.1 and the encoding of keys and signatures
-    \item The provider architecture of the Java Cryptography Architecture
-    \item Block and stream ciphers, and their modes
-    \item Message digests, MACs, key derivation and XOFs
-    \item Authenticated encryption, key wrapping and SealedObject
-    \item Password-based keys and secret sharing
-    \item Digital signatures
-    \item Key transport, key agreement and key exchange
-\end{itemize}
-
-Every chapter also looks at what quantum computers change, and at the
-post-quantum replacements: ML-KEM, ML-DSA, SLH-DSA, LMS, XMSS and the
-hybrid schemes.
-\end{minipage}
-\end{center}
-
-\vspace*{\fill}
-\begin{center}
-\includegraphics[width=0.16\linewidth]{img/front/locker.jpg}
-
-\vspace{0.6cm}
-{\small Antonio Silva \quad\textperiodcentered\quad \today \par}
-\end{center}
-\vspace*{1cm}
+  % footer
+  \draw[coverpale, opacity=0.25, line width=0.4pt] (2.4,3.0) -- (19.2,3.0);
+  \node[anchor=north west, text=white, inner sep=0,
+    font=\coversans\fontseries{sb}\selectfont] at (2.4,2.55) {Antonio Silva};
+  \node[anchor=north west, text=coverpale, inner sep=0,
+    font=\coversans\fontseries{l}\selectfont\small] at (2.4,1.95) {\today};
+  \node[anchor=north east, text=coverpale, opacity=0.55, inner sep=0,
+    font=\covermono\scriptsize] at (19.2,2.5)
+    {a790ba15371ba15fd4b59dbd8eaa1c43fe1d4f383faee736cfbdcab1a0210ed4};
+\end{scope}
+\end{tikzpicture}
