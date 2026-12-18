@@ -1,0 +1,55 @@
+% Back cover: the last page of the document. On a printed book it is a left
+% (even) page, so an empty page is added when the next page would be a right
+% (odd) one. Not a titlepage environment: that resets the page number and
+% would give two pages the same name.
+\clearpage
+\ifodd\value{page}
+  \null\thispagestyle{empty}\clearpage
+\fi
+\thispagestyle{empty}
+
+\vspace*{1.5cm}
+\begin{center}
+{\large \color{blue}{\textsc{Personal Study Notes}} \par}
+
+\vspace{0.8cm}
+
+{\LARGE \textsc{Java Security} \par}
+\vspace{0.2cm}
+{\Large \textsc{Study Notes} \par}
+\end{center}
+
+\vspace{1.2cm}
+
+\begin{center}
+\begin{minipage}{0.8\linewidth}
+\setlength{\parskip}{6pt}
+Notes on cryptography in Java, from how keys are encoded to how they are
+exchanged. Each algorithm is explained step by step, often worked by hand,
+and every example was compiled and run on Java 25 with Bouncy Castle 1.87.
+
+\begin{itemize}
+    \item ASN.1 and the encoding of keys and signatures
+    \item The provider architecture of the Java Cryptography Architecture
+    \item Block and stream ciphers, and their modes
+    \item Message digests, MACs, key derivation and XOFs
+    \item Authenticated encryption, key wrapping and SealedObject
+    \item Password-based keys and secret sharing
+    \item Digital signatures
+    \item Key transport, key agreement and key exchange
+\end{itemize}
+
+Every chapter also looks at what quantum computers change, and at the
+post-quantum replacements: ML-KEM, ML-DSA, SLH-DSA, LMS, XMSS and the
+hybrid schemes.
+\end{minipage}
+\end{center}
+
+\vspace*{\fill}
+\begin{center}
+\includegraphics[width=0.16\linewidth]{img/front/locker.jpg}
+
+\vspace{0.6cm}
+{\small Antonio Silva \quad\textperiodcentered\quad \today \par}
+\end{center}
+\vspace*{1cm}
