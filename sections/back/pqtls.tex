@@ -1,0 +1,586 @@
+\clearpage
+% ---- Styles for the diagrams of this appendix ----
+\tikzset{
+  dbox/.style={draw,rounded corners=2pt,minimum height=0.75cm,minimum width=1.9cm,align=center,font=\small},
+  ddata/.style={dbox,fill=green!15},
+  dkey/.style={dbox,fill=yellow!30},
+  dfn/.style={dbox,fill=blue!15,thick},
+  dout/.style={dbox,fill=orange!20},
+  dgray/.style={dbox,fill=gray!15},
+  dxor/.style={circle,draw,thick,fill=white,inner sep=0pt,minimum size=5mm,path picture={
+    \draw (path picture bounding box.north) -- (path picture bounding box.south)
+          (path picture bounding box.west) -- (path picture bounding box.east);}},
+  dmul/.style={circle,draw,thick,fill=white,inner sep=0pt,minimum size=5mm,path picture={
+    \draw (path picture bounding box.north west) -- (path picture bounding box.south east)
+          (path picture bounding box.south west) -- (path picture bounding box.north east);}},
+  cell/.style={draw,minimum height=0.6cm,font=\scriptsize,align=center,inner sep=2pt},
+}
+
+\section{A Post-Quantum TLS Hello with Spring Boot}
+\label{app:pqtls}
+
+This appendix is a tutorial. It builds two Spring Boot programs that run on the same machine, a server and a client, and makes the client send a hello to the server over mutual \gls{tls}~1.3 with post-quantum cryptography. It puts together three earlier parts of these notes: the key stores and trust stores of Section~\ref{sec:ch10-tls}, the hybrid key exchange X25519MLKEM768 of Section~\ref{sec:ch8-pq}, and the \gls{mldsa} certificates of Section~\ref{sec:ch9-pq}.
+
+The tutorial has two stages:
+
+\begin{enumerate}
+    \item \textbf{Post-quantum key exchange, with the \gls{jdk} alone.} The certificates use classical \gls{ecdsa} keys, and the key exchange is the hybrid X25519MLKEM768. This protects the traffic against harvest now, decrypt later (Section~\ref{sec:ch1-pq}): a recording of the connection stays secret even after a quantum computer arrives. It needs only Java~25.0.5 or later.
+    \item \textbf{Post-quantum authentication as well.} The certificates and the signatures of the handshake use \gls{mldsa}-65, so that nothing in the connection rests on a classical algorithm alone. The \gls{jdk}'s \gls{jsse} cannot do this yet, so this stage uses the \gls{bc} \gls{jsse} provider.
+\end{enumerate}
+
+Every command and every output in this appendix comes from a real run on macOS, with the versions of Table~\ref{tab:app-tls-versions} in Section~\ref{sec:app-tls-build}.
+
+\subsection{What You Will Build}
+
+Figure~\ref{fig:app-tls-setup} shows the whole setup. A script makes a private \gls{ca} with \texttt{keytool}, and the \gls{ca} issues one certificate to the server and one to the client. Each side gets a key store with its own key and chain, and a trust store that holds only the \gls{ca}'s certificate. The server, \texttt{HelloServer}, runs Tomcat on port 8443, asks every client for a certificate, and answers \texttt{POST /hello} with the name it finds in that certificate. The client, \texttt{HelloClient}, sends one request and prints the answer.
+
+\begin{figure}[H]
+\caption{The tutorial: a private CA issues the certificates of both sides (left), and the client sends its hello over mutual TLS 1.3 with a hybrid key exchange (right)}
+\label{fig:app-tls-setup}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  msg/.style={-{Latex[length=1.5mm]}},
+  arr/.style={-{Latex[length=1.5mm]},thick},
+  st/.style={font=\scriptsize,minimum width=2.0cm,text width=1.9cm,minimum height=0.55cm},
+]
+% ---------------- Panel 1: making the stores ----------------
+\begin{scope}[xshift=0cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-5.35);
+\node[font=\small\bfseries] at (3.3,0.7) {Making the stores};
+\node[dkey,font=\scriptsize,minimum width=3.4cm,text width=3.3cm] (ca) at (2.2,-0.1) {ca.p12: the CA's key and certificate};
+\node[dfn,font=\scriptsize,minimum width=3.4cm,text width=3.3cm] (gen) at (2.2,-1.35) {keytool -gencert signs each request};
+\node[dkey,st] (srv) at (1.05,-2.75) {server.p12};
+\node[dkey,st] (cli) at (3.3,-2.75) {client.p12};
+\node[ddata,st] (tru) at (5.55,-2.75) {trust.p12};
+\draw[arr] (ca) -- (gen);
+\draw[arr] (gen.south west) ++(0.5,0) -- (srv.north);
+\draw[arr] (gen.south) ++(0.9,0) -- (cli.north);
+\draw[arr] (ca.east) -| node[pos=0.75,left,align=right] {CA\\certificate} (tru.north);
+\node[text width=2.0cm,align=center] at (1.05,-3.55) {its key, and the chain server, CA};
+\node[text width=2.0cm,align=center] at (3.3,-3.55) {its key, and the chain client, CA};
+\node[text width=2.0cm,align=center] at (5.55,-3.55) {the CA's certificate only};
+\node[dout,font=\scriptsize,text width=6.2cm] at (3.3,-4.7) {Run once with EC P-256 keys (stores) and once with ML-DSA-65 keys (stores-pq)};
+\end{scope}
+% ---------------- Panel 2: the hello ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-5.35);
+\node[font=\small\bfseries] at (3.3,0.7) {The hello};
+\node[dfn,st] at (0.85,-0.1) {HelloClient};
+\node[dfn,st] at (5.75,-0.1) {HelloServer};
+\node[dkey,st] at (0.85,-0.9) {client.p12};
+\node[ddata,st] at (0.85,-1.6) {trust.p12};
+\node[dkey,st] at (5.75,-0.9) {server.p12};
+\node[ddata,st] at (5.75,-1.6) {trust.p12};
+\draw[gray] (0.85,-1.95) -- (0.85,-4.15);
+\draw[gray] (5.75,-1.95) -- (5.75,-4.15);
+\draw[msg] (0.85,-2.3) -- node[above=-1pt] {hybrid and x25519 key shares} (5.75,-2.3);
+\draw[msg] (5.75,-2.75) -- node[above=-1pt] {hybrid share, server chain} (0.85,-2.75);
+\draw[msg] (0.85,-3.2) -- node[above=-1pt] {client chain, signature} (5.75,-3.2);
+\draw[msg] (0.85,-3.65) -- node[above=-1pt] {POST /hello} (5.75,-3.65);
+\draw[msg] (5.75,-4.1) -- node[above=-1pt] {Hello, CN=client} (0.85,-4.1);
+\node[dout,font=\scriptsize,text width=6.2cm] at (3.3,-4.7) {Each side checks the other's chain against its trust.p12};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Both stages use the same two programs. The first stage reads its stores from the folder \texttt{stores}, and the second from \texttt{stores-pq}, which the Spring profile \texttt{pq} selects (Section~\ref{sec:app-tls-mldsa}). The programs open these folders relative to the folder where they are started, so run every command from the project's root folder.
+
+\subsection{The Key Stores and Trust Stores}
+\label{sec:app-tls-stores}
+
+A real server gets its certificate from a public or a company \gls{ca}. For a test on one machine, a private \gls{ca} is better than self-signed certificates: each side trusts the \gls{ca} rather than the other side's certificate, so a new certificate needs no change to any trust store, and the chains look like real ones. Listing~\ref{lst:app-tls-stores} makes all the stores with \texttt{keytool} (Section~\ref{sec:ch10-keytool}). It takes the folder and the \texttt{keytool} options of the key type as arguments, so that the same script makes the \gls{ec} stores of the first stage and the \gls{mldsa} stores of the second. The password comes from the environment variable \texttt{STORE\_PASSWORD}, so that it appears neither in the script nor in the process list.
+
+\Needspace{8\baselineskip}
+\captionof{listing}{make-stores.sh: a private CA, a key store for each side and a shared trust store, made with keytool}
+\label{lst:app-tls-stores}
+\begin{minted}{bash}
+#!/bin/bash
+# make-stores.sh <dir> <keytool key options>; the password is in $STORE_PASSWORD
+set -e
+dir=$1; shift; key=("$@")
+mkdir -p "$dir"; cd "$dir"
+kt() { keytool "$@" -storepass "$STORE_PASSWORD"; }
+
+# 1. A private CA, and a trust store that holds only its certificate
+kt -genkeypair -keystore ca.p12 -alias ca "${key[@]}" -dname "CN=Hello Root CA" \
+   -ext bc:c -validity 365
+kt -exportcert -keystore ca.p12 -alias ca -rfc -file ca.pem
+kt -importcert -keystore trust.p12 -alias ca -file ca.pem -noprompt
+
+# 2. For each side: a key pair, a request, and a certificate from the CA
+issue() {   # issue <name> <extended key usage> [subject alternative names]
+  kt -genkeypair -keystore "$1.p12" -alias "$1" "${key[@]}" -dname "CN=$1"
+  kt -certreq -keystore "$1.p12" -alias "$1" -file "$1.csr"
+  kt -gencert -keystore ca.p12 -alias ca -infile "$1.csr" -outfile "$1.pem" -rfc \
+     -validity 90 -ext ku=digitalSignature -ext "eku=$2" ${3:+-ext "san=$3"}
+  cat "$1.pem" ca.pem > "$1-chain.pem"     # its certificate, then the CA's
+  kt -importcert -keystore "$1.p12" -alias "$1" -file "$1-chain.pem" -noprompt
+}
+issue server serverAuth dns:localhost,ip:127.0.0.1
+issue client clientAuth
+rm -f ./*.csr ./*-chain.pem
+\end{minted}
+
+The script does the following:
+
+\begin{itemize}
+    \item \textbf{The \gls{ca}.} \texttt{-ext bc:c} marks the \gls{ca}'s self-signed certificate as a \gls{ca} certificate (Basic Constraints). The \gls{ca}'s certificate goes into \texttt{trust.p12} as a trusted certificate entry, without its key.
+    \item \textbf{The requests.} Each side gets a new key pair in its own key store, and \texttt{-certreq} writes a \gls{csr} for it. The private keys of the two sides never leave their files.
+    \item \textbf{The certificates.} \texttt{-gencert} signs each request with the \gls{ca}'s key. The \gls{eku} limits the server's certificate to server authentication and the client's to client authentication. The server's certificate also gets a \gls{san} with the names that clients use to reach it, \texttt{localhost} and \texttt{127.0.0.1}: the client checks the name of the \gls{url} against it (Section~\ref{sec:ch9-chain}).
+    \item \textbf{The chains.} \texttt{-importcert} with the file of two certificates replaces the self-signed certificate of the key entry with the chain of the side's certificate and then the \gls{ca}'s, which is the chain that the side sends in the handshake.
+\end{itemize}
+
+Listing~\ref{lst:app-tls-stores-output} runs the script from the project's root folder for the first stage, with \gls{ec} P-256 keys. Table~\ref{tab:app-tls-files} lists the files it leaves.
+
+\Needspace{8\baselineskip}
+\captionof{listing}{Output of make-stores.sh with EC P-256 keys (Java 25.0.5.1)}
+\label{lst:app-tls-stores-output}
+\begin{minted}[linenos=false,breaklines]{text}
+$ export STORE_PASSWORD=changeit
+$ ./make-stores.sh stores -keyalg EC -groupname secp256r1
+Generating 256-bit EC (secp256r1) key pair and self-signed certificate (SHA384withECDSA) with a validity of 365 days
+	for: CN=Hello Root CA
+Certificate stored in file <ca.pem>
+Certificate was added to keystore
+Generating 256-bit EC (secp256r1) key pair and self-signed certificate (SHA384withECDSA) with a validity of 90 days
+	for: CN=server
+Certificate reply was installed in keystore
+Generating 256-bit EC (secp256r1) key pair and self-signed certificate (SHA384withECDSA) with a validity of 90 days
+	for: CN=client
+Certificate reply was installed in keystore
+\end{minted}
+
+\begin{table}[H]
+\caption{The files that make-stores.sh writes, and which program uses each one}
+\label{tab:app-tls-files}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{6.4cm}>{\raggedright\arraybackslash}p{4.6cm}}
+\hline
+\textbf{File} & \textbf{Holds} & \textbf{Used by} \\ \hline\hline
+ca.p12 & The CA's private key and certificate & Only the script; keep it apart from the programs \\ \hline
+ca.pem & The CA's certificate & Copied into trust.p12 \\ \hline
+trust.p12 & The CA's certificate, as a trusted certificate entry & Both sides, as the trust store \\ \hline
+server.p12 & The server's key, and the chain server, CA; SAN localhost and 127.0.0.1, EKU serverAuth & The server, as the key store \\ \hline
+client.p12 & The client's key, and the chain client, CA; EKU clientAuth & The client, as the key store \\ \hline
+server.pem, client.pem & The certificates that the CA issued & Nothing; kept to inspect them \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{The Build}
+\label{sec:app-tls-build}
+
+Table~\ref{tab:app-tls-versions} lists the software that the tutorial uses. Gradle downloads Spring Boot and \gls{bc} from Maven Central; only the \gls{jdk} and Gradle must be installed.
+
+The project has the layout of Listing~\ref{lst:app-tls-tree}: a Gradle build with two subprojects, and the script of Listing~\ref{lst:app-tls-stores} in the root folder.
+
+\Needspace{12\baselineskip}
+\captionof{listing}{The files of the tutorial project}
+\label{lst:app-tls-tree}
+\begin{minted}[linenos=false]{text}
+pq-hello/
+  settings.gradle.kts           build.gradle.kts           make-stores.sh
+  server/build.gradle.kts       client/build.gradle.kts
+  server/src/main/java/com/crypto/hello/server/HelloServer.java
+  server/src/main/resources/application.properties
+  server/src/main/resources/application-pq.properties
+  client/src/main/java/com/crypto/hello/client/HelloClient.java
+  client/src/main/resources/application.properties
+  client/src/main/resources/application-pq.properties
+\end{minted}
+
+\begin{table}[H]
+\caption{The software used in the tutorial, and what each part needs it for}
+\label{tab:app-tls-versions}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{6.2cm}}
+\hline
+\textbf{Software} & \textbf{Version used} & \textbf{Needed for} \\ \hline\hline
+JDK (Temurin) & 25.0.5.1 & keytool, ML-DSA keys, X25519MLKEM768 in TLS: 25.0.5 or later, or 27 \\ \hline
+Spring Boot & 4.2.1 & The server (Tomcat 11.0.30) and the client (RestClient), with SSL bundles \\ \hline
+Gradle & 9.9.2 & Building the two programs \\ \hline
+Bouncy Castle (bctls) & 1.87 & ML-DSA certificates in TLS 1.3 (second stage only) \\ \hline
+\end{tabular}
+\end{table}
+
+Listing~\ref{lst:app-tls-gradle} shows the Gradle build in the Kotlin syntax. The root project only declares the Spring Boot plugin, and each subproject applies it. The plugin's \texttt{BOM\_COORDINATES} import the versions that Spring Boot manages, so that the starters need no version; \gls{bc} is not one of them and needs its own. \texttt{bctls} brings \texttt{bcprov} and \texttt{bcutil} with it. The client's build file is the same as the server's, with \texttt{spring-boot-starter-restclient} instead of \texttt{spring-boot-starter-webmvc}: since Spring Boot~4, the HTTP clients have starters of their own.
+
+\Needspace{8\baselineskip}
+\captionof{listing}{The Gradle build: settings.gradle.kts, build.gradle.kts and server/build.gradle.kts}
+\label{lst:app-tls-gradle}
+\begin{minted}{kotlin}
+// settings.gradle.kts
+rootProject.name = "pq-hello"
+include("server", "client")
+
+// build.gradle.kts
+plugins {
+    id("org.springframework.boot") version "4.2.1" apply false
+}
+
+// server/build.gradle.kts
+import org.springframework.boot.gradle.plugin.SpringBootPlugin
+
+plugins {
+    java
+    id("org.springframework.boot")
+}
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+repositories { mavenCentral() }
+tasks.withType<JavaCompile> { options.compilerArgs.add("-Xlint:all") }
+
+dependencies {
+    implementation(platform(SpringBootPlugin.BOM_COORDINATES))
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("org.bouncycastle:bctls-jdk18on:1.87")   // only for ML-DSA
+}
+\end{minted}
+
+\subsection{The Server}
+\label{sec:app-tls-server}
+
+Spring Boot configures \gls{tls} with \emph{\gls{ssl} bundles}. A bundle has a name, and groups a key store, a trust store, the alias of the key and options such as the protocols; the properties \texttt{spring.ssl.bundle.jks.<name>.*} define a bundle from Java key store files of any type, and \texttt{spring.ssl.bundle.pem.<name>.*} from \gls{pem} files. Spring Boot loads the stores with \texttt{KeyStore.getInstance}, and gives the bundle to the embedded web server or to an \gls{http} client. Listing~\ref{lst:app-tls-server-props} shows the server's configuration.
+
+\begin{listing}[H]
+\caption{The server's configuration: server/src/main/resources/application.properties}
+\label{lst:app-tls-server-props}
+\begin{minted}{properties}
+server.port=8443
+server.ssl.bundle=server
+server.ssl.client-auth=need
+hello.groups=X25519MLKEM768
+spring.ssl.bundle.jks.server.keystore.location=file:stores/server.p12
+spring.ssl.bundle.jks.server.keystore.password=${STORE_PASSWORD}
+spring.ssl.bundle.jks.server.key.alias=server
+spring.ssl.bundle.jks.server.truststore.location=file:stores/trust.p12
+spring.ssl.bundle.jks.server.truststore.password=${STORE_PASSWORD}
+spring.ssl.bundle.jks.server.options.enabled-protocols=TLSv1.3
+\end{minted}
+\end{listing}
+
+Each property has one job:
+
+\begin{itemize}
+    \item \texttt{server.ssl.bundle} gives the bundle named \texttt{server} to Tomcat, which then accepts only \gls{https} on the port.
+    \item \texttt{server.ssl.client-auth=need} makes the connection mutual: the server asks for a client certificate and refuses a client without one, like \texttt{setNeedClientAuth(true)} in Section~\ref{sec:ch10-tls}. The value \texttt{want} would only ask.
+    \item \texttt{keystore} and \texttt{truststore} name the two files of Table~\ref{tab:app-tls-files}. The type is not given, so Spring Boot uses the default type of the \gls{jdk}, PKCS\#12. \texttt{\$\{STORE\_PASSWORD\}} reads the password from the environment; in production it would come from a secret store.
+    \item \texttt{key.alias} picks the key entry, which matters when a key store holds more than one.
+    \item \texttt{options.enabled-protocols=TLSv1.3} turns off \gls{tls}~1.2. The hybrid key exchange exists only in \gls{tls}~1.3, so a server that allowed 1.2 could be pushed back to a classical key exchange.
+    \item \texttt{hello.groups} is not a Spring Boot property, but one of the program's own (Listing~\ref{lst:app-tls-server}). It limits the key exchange to X25519MLKEM768, so that a client that cannot do the hybrid is refused rather than served with a classical key exchange.
+\end{itemize}
+
+Spring Boot has no property for the named groups. Tomcat has one, the \texttt{groups} attribute of its \texttt{SSLHostConfig}, which passes the list to \gls{jsse}; when it is not set, \gls{jsse} uses the system property \texttt{jdk.tls.namedGroups}, which would change every \gls{tls} connection of the \gls{jvm}, outgoing ones included. Listing~\ref{lst:app-tls-server} sets the attribute with a \texttt{TomcatConnectorCustomizer}, a bean that Spring Boot applies to Tomcat's connector after its own \gls{ssl} settings. The controller reads three attributes that Tomcat adds to every request over \gls{tls}: the client's certificate chain, the protocol and the cipher suite. The rest of the class (the start in \texttt{main} and the second customizer) serves the second stage, and Section~\ref{sec:app-tls-mldsa} explains it.
+
+\Needspace{8\baselineskip}
+\captionof{listing}{HelloServer: a Spring Boot server that answers a hello over mutual TLS 1.3}
+\label{lst:app-tls-server}
+\begin{minted}{java}
+package com.crypto.hello.server;
+
+import jakarta.servlet.http.HttpServletRequest;
+import java.security.Security;
+import java.security.cert.X509Certificate;
+import org.apache.tomcat.util.net.SSLHostConfig;
+import org.apache.tomcat.util.net.SSLHostConfigCertificate;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.jsse.provider.BouncyCastleJsseProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.tomcat.TomcatConnectorCustomizer;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Profile;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+/** A Spring Boot server that answers a hello over mutual TLS 1.3. */
+@SpringBootApplication
+@RestController
+public class HelloServer {
+
+    public static void main(String[] args) {
+        if (Boolean.getBoolean("bcjsse")) {      // -Dbcjsse=true: TLS from BC
+            Security.insertProviderAt(new BouncyCastleJsseProvider(), 1);
+            Security.addProvider(new BouncyCastleProvider());   // last, not first
+        }
+        SpringApplication.run(HelloServer.class, args);
+    }
+
+    /** The key exchange groups that the server accepts, such as X25519MLKEM768. */
+    @Bean
+    @ConditionalOnProperty("hello.groups")
+    TomcatConnectorCustomizer namedGroups(@Value("${hello.groups}") String groups) {
+        return connector -> {
+            for (SSLHostConfig host : connector.findSslHostConfigs()) {
+                host.setGroups(groups);
+            }
+        };
+    }
+
+    /** Tomcat copies the key to a store in memory: make it a BC store, not JKS. */
+    @Bean
+    @Profile("pq")
+    TomcatConnectorCustomizer keepBouncyCastleKeys() {
+        return connector -> {
+            for (SSLHostConfig host : connector.findSslHostConfigs()) {
+                for (SSLHostConfigCertificate cert : host.getCertificates()) {
+                    cert.setCertificateKeystoreType("PKCS12");
+                    cert.setCertificateKeystoreProvider("BC");
+                }
+            }
+        };
+    }
+
+    @PostMapping("/hello")
+    public String hello(@RequestBody String text, HttpServletRequest request) {
+        X509Certificate client = ((X509Certificate[]) request.getAttribute(
+            "jakarta.servlet.request.X509Certificate"))[0];
+        Object protocol = request.getAttribute(
+            "org.apache.tomcat.util.net.secure_protocol_version");
+        Object suite = request.getAttribute("jakarta.servlet.request.cipher_suite");
+        return "Hello, " + client.getSubjectX500Principal().getName()
+            + " (" + client.getSigAlgName() + ")! You said: " + text
+            + "\n" + protocol + ", " + suite + ", server TLS provider: "
+            + Security.getProviders("SSLContext.TLS")[0].getName();
+    }
+}
+\end{minted}
+
+\subsection{The Client}
+
+The client is a Spring Boot program without a web server: it starts, sends its request from an \texttt{ApplicationRunner}, prints the answer and ends. Listing~\ref{lst:app-tls-client-props} defines its bundle, named \texttt{client}, with its own key store and the same trust store as the server.
+
+\begin{listing}[H]
+\caption{The client's configuration: client/src/main/resources/application.properties}
+\label{lst:app-tls-client-props}
+\begin{minted}{properties}
+spring.main.web-application-type=none
+spring.main.banner-mode=off
+logging.level.root=warn
+hello.url=https://localhost:8443
+spring.ssl.bundle.jks.client.keystore.location=file:stores/client.p12
+spring.ssl.bundle.jks.client.keystore.password=${STORE_PASSWORD}
+spring.ssl.bundle.jks.client.key.alias=client
+spring.ssl.bundle.jks.client.truststore.location=file:stores/trust.p12
+spring.ssl.bundle.jks.client.truststore.password=${STORE_PASSWORD}
+spring.ssl.bundle.jks.client.options.enabled-protocols=TLSv1.3
+\end{minted}
+\end{listing}
+
+A client bundle is not used by itself: the code must apply it to the client that it builds. \texttt{RestClientSsl.fromBundle} in Listing~\ref{lst:app-tls-client} does that for a \texttt{RestClient}: it builds an \texttt{SSLContext} from the bundle's two stores and gives it to the \gls{http} library underneath, here the \gls{jdk}'s \texttt{HttpClient}. The client sets no named groups, so it offers the default list of its \gls{jsse} provider.
+
+\Needspace{8\baselineskip}
+\captionof{listing}{HelloClient: a Spring Boot client that sends a hello over mutual TLS 1.3}
+\label{lst:app-tls-client}
+\begin{minted}{java}
+package com.crypto.hello.client;
+
+import java.security.Security;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.jsse.provider.BouncyCastleJsseProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.restclient.autoconfigure.RestClientSsl;
+import org.springframework.context.annotation.Bean;
+import org.springframework.web.client.RestClient;
+
+/** A Spring Boot client that sends a hello over mutual TLS 1.3. */
+@SpringBootApplication
+public class HelloClient {
+
+    public static void main(String[] args) {
+        if (Boolean.getBoolean("bcjsse")) {      // -Dbcjsse=true: TLS from BC
+            Security.insertProviderAt(new BouncyCastleJsseProvider(), 1);
+            Security.addProvider(new BouncyCastleProvider());   // last, not first
+        }
+        SpringApplication.run(HelloClient.class, args);
+    }
+
+    @Bean
+    ApplicationRunner sayHello(RestClient.Builder builder, RestClientSsl ssl,
+            @Value("${hello.url}") String url) {
+        return args -> {
+            RestClient client = builder.baseUrl(url)
+                .apply(ssl.fromBundle("client"))     // key store and trust store
+                .build();
+            String reply = client.post().uri("/hello")
+                .body("Hello from the client")
+                .retrieve()
+                .body(String.class);
+            System.out.println(reply);
+        };
+    }
+}
+\end{minted}
+
+\subsection{Running the Hello}
+
+Listing~\ref{lst:app-tls-run} builds the two programs, starts the server in the background and runs the client, from the project's root folder and with \texttt{STORE\_PASSWORD} still set. Spring Boot's log prefix is removed from the server's line.
+
+\Needspace{8\baselineskip}
+\captionof{listing}{Output of HelloClient, after the build and the start of HelloServer (Java 25.0.5.1, Spring Boot 4.2.1)}
+\label{lst:app-tls-run}
+\begin{minted}[linenos=false]{text}
+$ gradle clean bootJar
+BUILD SUCCESSFUL in 1s
+10 actionable tasks: 10 executed
+$ java -jar server/build/libs/server.jar &
+Tomcat started on port 8443 (https) with context path '/'
+$ java -jar client/build/libs/client.jar
+Hello, CN=client (SHA384withECDSA)! You said: Hello from the client
+TLSv1.3, TLS_AES_256_GCM_SHA384, server TLS provider: SunJSSE
+\end{minted}
+
+The hello worked, and the answer shows that the server found the client's certificate, issued by the \gls{ca} with \gls{ecdsa}, and that the connection uses \gls{tls}~1.3 with \gls{aes}-256-\gls{gcm}, from the \gls{jdk}'s provider SunJSSE. The client has checked the server's chain and name in the same way, or the request would have failed.
+
+\textbf{Which key exchange?} Neither the answer nor the standard \gls{jsse} \gls{api} tells the named group of a connection. The debug output of \gls{jsse} does: in Listing~\ref{lst:app-tls-groups}, the client sends two key shares, X25519MLKEM768 and a classical x25519 in case the server does not know the hybrid, and the server answers with an X25519MLKEM768 share. The connection's keys therefore come from both \gls{mlkem}-768 and X25519, as Section~\ref{sec:ch8-pq} describes. Java has put X25519MLKEM768 first in its default list since \gls{jdk}~27 and since the update 25.0.5 of Java~25, which received JEP~527 as a backport; the client needs no setting at all.
+
+\begin{listing}[H]
+\caption{Output of HelloClient with JSSE debug output: the groups of the client's key shares and of the server's (Java 25.0.5.1)}
+\label{lst:app-tls-groups}
+\begin{minted}[linenos=false]{text}
+$ java -Djavax.net.debug=ssl:handshake -jar client/build/libs/client.jar 2>&1 \
+    | grep '"named group"'
+          "named group": X25519MLKEM768
+          "named group": x25519
+        "named group": X25519MLKEM768
+\end{minted}
+\end{listing}
+
+\textbf{A client without the hybrid.} The server accepts only X25519MLKEM768, because of \texttt{hello.groups}. Listing~\ref{lst:app-tls-refused} limits the client to x25519 with \texttt{jdk.tls.namedGroups}, as a Java release without JEP~527 would be, and the server refuses it. The server's own debug output gives the reason, \texttt{No common named group}; SunJSSE reports it with the alert \texttt{unexpected\_message}, which is all the client learns. Remove \texttt{hello.groups} to accept such clients with a classical key exchange during a migration, and log which group they use.
+
+\begin{listing}[H]
+\caption{Output of HelloClient limited to the classical group x25519, refused by HelloServer (Java 25.0.5.1)}
+\label{lst:app-tls-refused}
+\begin{minted}[linenos=false,breaklines]{text}
+$ java -Djdk.tls.namedGroups=x25519 -jar client/build/libs/client.jar 2>&1 \
+    | grep -m1 Exception
+org.springframework.web.client.ResourceAccessException: I/O error on POST request for "https://localhost:8443/hello": (unexpected_message) Received fatal alert: unexpected_message
+\end{minted}
+\end{listing}
+
+\subsection{Post-Quantum Certificates with ML-DSA}
+\label{sec:app-tls-mldsa}
+
+The first stage protects the secrecy of the traffic, but the handshake is still signed with \gls{ecdsa}. That is no danger today, because a signature must be forged during the handshake to matter, and a recording gives an attacker nothing to forge later. It will be one when a quantum computer can forge \gls{ecdsa} signatures in real time, and certificates and their \glspl{ca} take years to replace (Section~\ref{sec:ch9-pq}). The second stage therefore moves the certificates and the handshake signatures to \gls{mldsa}-65.
+
+\textbf{Why \gls{bc}.} \gls{mldsa} in \gls{tls}~1.3 is defined by the Internet-Draft \texttt{draft-ietf-tls-mldsa}, which gives \gls{mldsa}-65 the signature scheme \texttt{mldsa65} (0x0905); in December 2026 it waits in the queue of the \gls{rfc} Editor, and is still a draft. OpenJDK is adding it to \gls{jsse} (JDK-8381641), but Java~25.0.5 does not have it: a SunJSSE server whose key is an \gls{mldsa} key ends every handshake with \texttt{No available authentication scheme}. The \gls{bc} \gls{jsse} provider, \texttt{BCJSSE}, supports \texttt{mldsa44}, \texttt{mldsa65} and \texttt{mldsa87}, as well as X25519MLKEM768, so the second stage runs both programs on \texttt{BCJSSE}. Four details make it work:
+
+\begin{enumerate}
+    \item \textbf{The order of the providers.} With \texttt{-Dbcjsse=true}, \texttt{main} in Listings~\ref{lst:app-tls-server} and~\ref{lst:app-tls-client} installs \texttt{BCJSSE} first, so that both Tomcat and the client's bundle get their \texttt{SSLContext} from it, and the \gls{bc} provider \emph{last}. Placed first, the \gls{bc} provider would also serve the \gls{jdk}'s own PKCS\#12 code, which then fails to open its own files with \texttt{keystore password was incorrect}, the right password notwithstanding.
+    \item \textbf{\gls{bc} key objects.} The \gls{jdk} reads an \gls{mldsa} key as a key whose algorithm is \texttt{ML-DSA}, while \texttt{BCJSSE} looks for the key type \texttt{ML-DSA-65}, and cannot sign with the \gls{jdk}'s key class. The \texttt{pq} profile therefore loads the stores with the \gls{bc} provider (Listing~\ref{lst:app-tls-pq-props}), which reads the same files, made by \texttt{keytool}, into \gls{bc} keys.
+    \item \textbf{Tomcat's copy of the key.} Tomcat copies the server's key into a key store in memory before it builds its key manager. That store is a \gls{jks} store unless it is told otherwise, and reading the key back from it turns it into a \gls{jdk} key again; the handshake then fails with \texttt{'privateKey' type not supported}. The customizer \texttt{keepBouncyCastleKeys} in Listing~\ref{lst:app-tls-server} makes the copy a \gls{bc} PKCS\#12 store, which keeps the \gls{bc} key.
+    \item \textbf{The signature schemes.} \texttt{BCJSSE} does not offer the \gls{mldsa} schemes by default. The system properties \texttt{jdk.tls.client.SignatureSchemes} and \texttt{jdk.tls.server.SignatureSchemes}, which \texttt{BCJSSE} reads like SunJSSE, turn them on. Here they allow \texttt{mldsa65} alone; a server that must also serve classical clients lists more, such as \texttt{mldsa65,ecdsa\_secp256r1\_sha256}, and holds an \gls{ec} key beside its \gls{mldsa} key.
+\end{enumerate}
+
+\Needspace{8\baselineskip}
+\captionof{listing}{The pq profile of the server and of the client: application-pq.properties}
+\label{lst:app-tls-pq-props}
+\begin{minted}{properties}
+# server/src/main/resources/application-pq.properties
+spring.ssl.bundle.jks.server.keystore.location=file:stores-pq/server.p12
+spring.ssl.bundle.jks.server.keystore.provider=BC
+spring.ssl.bundle.jks.server.truststore.location=file:stores-pq/trust.p12
+spring.ssl.bundle.jks.server.truststore.provider=BC
+
+# client/src/main/resources/application-pq.properties
+spring.ssl.bundle.jks.client.keystore.location=file:stores-pq/client.p12
+spring.ssl.bundle.jks.client.keystore.provider=BC
+spring.ssl.bundle.jks.client.truststore.location=file:stores-pq/trust.p12
+spring.ssl.bundle.jks.client.truststore.provider=BC
+logging.level.org.bouncycastle.jsse=error
+\end{minted}
+
+A profile file only overrides the properties that it names, so the passwords, the alias, \gls{tls}~1.3 and \texttt{hello.groups} still come from Listings~\ref{lst:app-tls-server-props} and~\ref{lst:app-tls-client-props}. The last line keeps the client's output short: at start-up, \texttt{BCJSSE} warns about a few entries of the \gls{jdk}'s \texttt{jdk.tls.disabledAlgorithms} that it does not understand. Listing~\ref{lst:app-tls-pq-run} makes the \gls{mldsa} stores with the same script, and runs the two programs with the \texttt{pq} profile; the server's log prefixes are removed again.
+
+\Needspace{8\baselineskip}
+\captionof{listing}{Output of make-stores.sh with ML-DSA-65 keys, and of HelloClient with the pq profile on BCJSSE (Java 25.0.5.1, Spring Boot 4.2.1, Bouncy Castle 1.87)}
+\label{lst:app-tls-pq-run}
+\begin{minted}[linenos=false,breaklines]{text}
+$ ./make-stores.sh stores-pq -keyalg ML-DSA-65
+Generating ML-DSA-65 key pair and self-signed certificate (ML-DSA-65) with a validity of 365 days
+	for: CN=Hello Root CA
+Certificate stored in file <ca.pem>
+Certificate was added to keystore
+Generating ML-DSA-65 key pair and self-signed certificate (ML-DSA-65) with a validity of 90 days
+	for: CN=server
+Certificate reply was installed in keystore
+Generating ML-DSA-65 key pair and self-signed certificate (ML-DSA-65) with a validity of 90 days
+	for: CN=client
+Certificate reply was installed in keystore
+$ java -Dbcjsse=true -Djdk.tls.server.SignatureSchemes=mldsa65 \
+    -jar server/build/libs/server.jar --spring.profiles.active=pq &
+The following 1 profile is active: "pq"
+Tomcat started on port 8443 (https) with context path '/'
+$ java -Dbcjsse=true -Djdk.tls.client.SignatureSchemes=mldsa65 \
+    -jar client/build/libs/client.jar --spring.profiles.active=pq
+Hello, CN=client (ML-DSA-65)! You said: Hello from the client
+TLSv1.3, TLS_CHACHA20_POLY1305_SHA256, server TLS provider: BCJSSE
+\end{minted}
+
+Now every part of the connection is post-quantum. Both certificate chains are \gls{mldsa}-65 from end to end, each side has signed the handshake with \gls{mldsa}-65, and the key exchange is still X25519MLKEM768: the server's \texttt{hello.groups} accepts nothing else, and a \texttt{BCJSSE} client limited to x25519 is refused with \texttt{handshake\_failure}. The cipher suite is now ChaCha20-Poly1305, which \texttt{BCJSSE} lists before the \gls{aes} suites; both are fine.
+
+\textbf{The cost in bytes.} \gls{mldsa} is fast, but large. Table~\ref{tab:app-tls-sizes} compares the files of the two stages. Each side sends a chain of two certificates in the handshake, about 11~KB with \gls{mldsa}-65 against under 800 bytes with P-256, and a signature of 3309 bytes against about 72. With the key shares of X25519MLKEM768 (1216 and 1120 bytes, Table~\ref{tab:ch8-pq-tls}), a mutual handshake now moves about 30~KB. That is nothing on a local connection, but it adds round trips on a slow network, and it is the reason for the work on smaller certificates and chains in Section~\ref{sec:ch9-pq}.
+
+\begin{table}[H]
+\caption{The sizes of the certificates and stores of the two stages, in bytes (certificates in DER)}
+\label{tab:app-tls-sizes}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{5.6cm}>{\raggedleft\arraybackslash}p{3.4cm}>{\raggedleft\arraybackslash}p{3.4cm}}
+\hline
+\textbf{File} & \textbf{EC P-256} & \textbf{ML-DSA-65} \\ \hline\hline
+CA certificate & 347 & 5474 \\ \hline
+Server certificate & 421 & 5545 \\ \hline
+Client certificate & 392 & 5517 \\ \hline
+Chain that the server sends & 768 & 11019 \\ \hline
+server.p12 (key and chain) & 1556 & 11779 \\ \hline
+trust.p12 (CA certificate) & 710 & 5846 \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{Before Production}
+
+A real deployment changes a few things. The server's certificate comes from a real \gls{ca}, or a company \gls{ca} whose key lives in an \gls{hsm}, and \texttt{ca.p12} never sits next to the programs. The passwords come from a secret store rather than an environment variable that every child process inherits. Certificates of 90 days need automatic renewal: with \texttt{spring.ssl.bundle.jks.<name>.reload-on-update=true}, Spring Boot reloads a bundle when its files change, without a restart. The system properties of the second stage apply to the whole \gls{jvm}, so list classical schemes beside \texttt{mldsa65} where the program also talks to other services. And once \gls{jsse} supports \gls{mldsa}, drop \texttt{BCJSSE} and the customizer, and keep the stores: the same PKCS\#12 files will work.
+
+\Needspace{0.6\textheight}
+\subsection{When It Fails}
+
+\gls{tls} errors are terse, and the side that sees the problem is often not the side that reports it (Section~\ref{sec:ch10-tls}). Table~\ref{tab:app-tls-errors} lists the errors met while writing this tutorial, with their causes. For more detail, start the server with \texttt{-Djavax.net.debug=ssl:handshake} on SunJSSE; on \texttt{BCJSSE}, read the server's log, where \texttt{BCJSSE} logs every alert that it sends, often with the reason.
+
+\begin{table}[H]
+\caption{Errors of the tutorial's programs, their causes and their fixes (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{tab:app-tls-errors}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{4.2cm}}
+\hline
+\textbf{Error} & \textbf{Cause} & \textbf{Fix} \\ \hline\hline
+Client: \texttt{unexpected\_message}; server debug: \texttt{No common named group} & The client offers no group of hello.groups (SunJSSE) & Java 25.0.5 or later on the client, or remove hello.groups \\ \hline
+Client: \texttt{handshake\_failure(40)} on BCJSSE & No common group, or no common signature scheme & Read the server's log; check the groups and both SignatureSchemes properties \\ \hline
+Server: \texttt{found no selectable cipher suite} & The client does not offer mldsa65 & Add mldsa65 to the client's SignatureSchemes property \\ \hline
+Server: \texttt{No available authentication scheme} & SunJSSE with an ML-DSA key & Use BCJSSE (-Dbcjsse=true) \\ \hline
+Server: \texttt{'privateKey' type not supported: ...NamedPKCS8Key} & A JDK key object reached BCJSSE & Load the stores with provider BC, and keep the customizer \\ \hline
+\texttt{no such provider: BC} at start-up & The pq profile without -Dbcjsse=true & Start with -Dbcjsse=true \\ \hline
+\texttt{keystore password was incorrect}, with the right password & The BC provider was installed first & Add it last, with Security.addProvider \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{Further Reading}
+
+\begin{itemize}
+    \item Spring Boot reference: \href{https://docs.spring.io/spring-boot/reference/features/ssl.html}{SSL}, with the bundle properties, and \href{https://docs.spring.io/spring-boot/reference/io/rest-client.html}{Calling REST Services}, with \texttt{RestClientSsl}
+    \item \href{https://docs.spring.io/spring-boot/how-to/webserver.html}{Spring Boot How-to: Embedded Web Servers}, on configuring \gls{ssl} and Tomcat
+    \item \href{https://tomcat.apache.org/tomcat-11.0-doc/ssl-howto.html}{Apache Tomcat 11: SSL/TLS Configuration How-To}, and the \texttt{groups} attribute in the \href{https://tomcat.apache.org/tomcat-11.0-doc/config/http.html}{HTTP Connector reference}
+    \item \href{https://openjdk.org/jeps/527}{JEP 527: Post-Quantum Hybrid Key Exchange for TLS 1.3}, and \href{https://github.com/openjdk/jdk/pull/32529}{the OpenJDK pull request for ML-DSA in TLS 1.3} (JDK-8381641)
+    \item \href{https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/}{draft-ietf-tls-mldsa: Use of ML-DSA in TLS 1.3}, an Internet-Draft
+    \item The \href{https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html}{JSSE Reference Guide} for Java~25, with \texttt{jdk.tls.namedGroups}, the signature scheme properties and the debug options
+    \item \href{https://www.bouncycastle.org/documentation/documentation-java/}{Bouncy Castle Java documentation}, with the guide to the \gls{bc} \gls{jsse} provider
+\end{itemize}

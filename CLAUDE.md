@@ -14,8 +14,8 @@ LaTeX study notes on Java security.
 - `preamble/`: packages, styles, title and DRAFT watermark. `covers.tex` holds what the two covers share: the colours, the Fira Sans and Fira Mono fonts (used only on the covers), the background, the lattice and the padlock.
 - **Covers.** The front cover (`sections/front/cover.tex`) and the back cover (`sections/end/backcover.tex`) are full-page TikZ drawings (`remember picture, overlay`), drawn on a page canvas in centimetres with the origin at the bottom left. Their dark background hides the DRAFT watermark, so the front cover has its own DRAFT tag. Keep both in the same style, render both after any change and check that no text is hyphenated or clipped. Use `\coverspaced` for letter-spaced labels: `soul` does not work inside TikZ nodes.
 - `sections/front/`: cover, printed acronym list, table of contents (`toc.tex`), and then the List of Figures, the List of Tables and the List of Listings (`lists.tex`, imported in `main.tex` right after `toc`). Each list starts on a new page with `\clearpage`, inside the front matter (roman page numbers). Keep them in this order. The lists are built from the captions, so every figure, table and listing needs a caption, and a caption must make sense on its own in the list. The float package sets `\parskip` to 0 in the List of Listings; `preamble/preamble.tex` writes `\parskip` back into the `.lol` file so that all lists have the same spacing as the table of contents.
-- `sections/main/`: chapters, in order: `asn1.tex`, `overview.tex`, `ciphers.tex`, `digests.tex`, `authenc.tex`, `pbkdf.tex`, `signatures.tex`, `keytransport.tex`, `x509.tex`. Each new chapter follows the next chapter of the reference PDF.
-- `sections/back/`: appendices, included after `\appendix` and `\appendixseparator` (the "Appendices" divider page defined in `preamble/preamble.tex`) in `main.tex`.
+- `sections/main/`: chapters, in order: `asn1.tex`, `overview.tex`, `ciphers.tex`, `digests.tex`, `authenc.tex`, `pbkdf.tex`, `signatures.tex`, `keytransport.tex`, `x509.tex`, `keystore.tex`. Each new chapter follows the next chapter of the reference PDF, with one exception chosen by the user: Key and Certificate Storage (chapter 10) comes before Certificate Revocation and Paths (chapter 11).
+- `sections/back/`: appendices, included after `\appendix` and `\appendixseparator` (the "Appendices" divider page defined in `preamble/preamble.tex`) in `main.tex`. In order: `installation.tex`, `troubleshooting.tex`, `merkle.tex` and `pqtls.tex` (`app:pqtls`), a Spring Boot tutorial for mutual TLS 1.3 with X25519MLKEM768 and ML-DSA certificates, referred to from `sec:ch10-tls`.
 - `sections/end/backcover.tex`: the back cover, the last page of the document, imported in `main.tex` after the appendices. It matches the front cover and lists the chapters, numbered: add a line to its `\foreach` list for every new chapter, and move the post-quantum box down if the list grows. It must fall on a left (even) page; it adds an empty page when needed. Do not use `titlepage` for it, because that resets the page number and gives two pages the same name.
 - Every chapter and every appendix starts on a new page: its file begins with `\clearpage`, before anything else (the `\tikzset` block comes after it). Add it to every new chapter or appendix, and never remove it. Appendices also start on a right page, because `\backmatter` adds `\cleardoublepage` before each `\section`.
 - The reference PDF in the root is copyrighted and ignored by git. Summarise it in your own words.
@@ -61,6 +61,9 @@ Every `minted` or `\inputminted` block goes inside a `listing`, starting with th
     - A table or figure that a listing's output refers to may follow the output listing; it must not come between the two.
     - Check every page that holds a long listing, in the full build, after any change to floats, because each change moves the pages after it.
   - Do this with the full build (every chapter enabled), because the local build, with chapters commented out, breaks its pages differently.
+- **Page breaks.** Look at the rendered pages, not only the log:
+  - **Orphan headings.** A section, subsection or subsubsection heading must not sit at the bottom of a page followed by only one or two lines of its text, with the rest on the next page. Move the heading to the next page together with its text, for example by reordering a paragraph or a float before it, or with `\needspace` (or `\Needspace`) before the heading. Do not fix it with `\newpage`, which breaks once the pages before it change.
+  - **Stretched lines.** The space between lines, paragraphs and list items must look the same on every page. When a page shows wide gaps to fill it, because the figure, table or listing after it did not fit and went to the next page, fix that float as described in Float placement. Check every page that ends just before a float.
 - Do not mention the reference book (title, authors or "the book") in chapters or appendices. It will be credited in the introduction once that is written.
 - Add acronyms whenever they are needed: any new or edited text that uses one must define it in `preamble/acronyms.tex`, if it is missing, and use `\gls{key}` or `\glspl{key}`. Do not wait to be asked. Leave headings, captions, code, diagrams and product or keyword names as plain text.
 - Show program output only from a real run, or say where it came from.
@@ -84,7 +87,7 @@ These are the practices the existing chapters follow. Use them for every new cha
   - Print short, labelled results (`true`/`false`, lengths, counts) rather than long values, so that the output is easy to read.
   - Show the JDK way first, then Bouncy Castle when it adds something. Where possible, also do the operation by hand and compare it with the library or a test vector.
   - Timings come from a real run on the user's machine; say which machine in the caption.
-- **Checks before reporting.** The build must finish with no errors, no new overfull boxes, no undefined references (except to chapters that are commented out locally) and no `destination with the same identifier`. No page may be stretched by a float that did not fit (see Float placement). Also build once with every chapter enabled, in a copy of the project.
+- **Checks before reporting.** The build must finish with no errors, no new overfull boxes, no undefined references (except to chapters that are commented out locally) and no `destination with the same identifier`. No page may be stretched by a float that did not fit, and no heading may be left at the bottom of a page with only one or two lines of its text (see Float placement and Page breaks). Also build once with every chapter enabled, in a copy of the project.
 
 ## Post-quantum cryptography
 
@@ -102,12 +105,12 @@ Post-quantum cryptography (PQC) is part of every chapter, not a separate topic. 
 - **Topics for the coming chapters** (following the reference PDF):
   - Key Transport, Key Agreement and Key Exchange: written (`keytransport.tex`, `sec:kex`). ML-KEM in use, hybrids, X-Wing and composite ML-KEM are in `sec:ch8-pq`; later chapters refer to it instead of repeating it.
   - X.509 Certificates: written (`x509.tex`, `sec:x509`). ML-DSA, SLH-DSA, ML-KEM and composite certificates, the RFC examples, their sizes, hybrid certificates and Merkle Tree Certificates are in `sec:ch9-pq`.
-  - Certificate Revocation and Paths: sizes of CRLs and OCSP responses, chains that mix classical and post-quantum keys.
-  - Key and Certificate Storage: post-quantum keys in `KeyStore` and PKCS\#12, seed versus expanded private keys.
+  - Key and Certificate Storage: written as chapter 10 (`keystore.tex`, `sec:keystore`), before Revocation by the user's choice. Key stores and trust stores in TLS, moved from the X.509 chapter, are in `sec:ch10-tls`. Seed, expanded and both forms of ML-DSA and ML-KEM keys, their sizes in PKCS\#12, stateful LMS keys and backups, and composite keys are in `sec:ch10-pq`.
+  - Certificate Revocation and Paths (chapter 11, next): sizes of CRLs and OCSP responses, chains that mix classical and post-quantum keys.
   - CMS, S/MIME and TSP: ML-DSA and SLH-DSA in SignedData, ML-KEM recipients.
   - Certification Requests and Certificate Management: PKCS\#10 with ML-DSA, proof of possession for KEM keys.
   - OpenPGP: post-quantum keys in OpenPGP and their support in Bouncy Castle.
-  - Transport Layer Security: hybrid key exchange and ML-DSA certificates in JSSE and the Bouncy Castle JSSE provider.
+  - Transport Layer Security: hybrid key exchange and ML-DSA certificates in JSSE and the Bouncy Castle JSSE provider. Appendix `app:pqtls` already runs both with Spring Boot 4.2 (JDK 25.0.5 has X25519MLKEM768 through the JEP 527 backport, but no ML-DSA in TLS; BCJSSE 1.87 needs `jdk.tls.*.SignatureSchemes=mldsa65`, BC key objects and the BC provider added last); refer to it instead of repeating it.
   - The Future: a summary of the migration.
 
 ## Tables
