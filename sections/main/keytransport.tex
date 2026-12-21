@@ -90,7 +90,7 @@ The difference matters in three ways:
 
 \begin{itemize}
     \item \textbf{Forward secrecy.} If the recipient's long-term private key leaks, every key ever transported to it can be decrypted from recordings. Key agreement with \emph{ephemeral} key pairs, made for one exchange and then destroyed, does not have this problem (Section~\ref{sec:ch8-schemes}). This is why \gls{tls}~1.3 removed \gls{rsa} key transport.
-    \item \textbf{Number of messages.} Key transport needs one message to a recipient whose public key is known, which suits email, files and the \gls{cms} of a later chapter. Key agreement with fresh keys on both sides needs a message in each direction.
+    \item \textbf{Number of messages.} Key transport needs one message to a recipient whose public key is known, which suits email, files and \gls{cms} messages. Key agreement with fresh keys on both sides needs a message in each direction.
     \item \textbf{Post-quantum algorithms.} \gls{mlkem}, like the other post-quantum candidates, is a \gls{kem}, not a key agreement. Protocols built around \gls{dh} have to be adapted to send a public key one way and a ciphertext back (Section~\ref{sec:ch8-pq}).
 \end{itemize}
 
@@ -858,7 +858,7 @@ JDK unwraps BC    : true
 \end{minted}
 \end{listing}
 
-The 256-bit key travels in 424 bytes: 384 for $c$ and 40 for the wrapped key (Listing~\ref{lst:ch8-rsakem-output}). Each side unwraps what the other wrapped, so the hand-built version and \gls{bc} agree on every detail: the range of $z$, its length as $k$ bytes, the counter of KDF3 and the key wrap. In \gls{cms} the \textit{OtherInfo} is a \gls{der} structure that names the wrap algorithm and the key length, so that a \gls{kek} derived for one purpose cannot be used for another; the chapter on \gls{cms} shows it.
+The 256-bit key travels in 424 bytes: 384 for $c$ and 40 for the wrapped key (Listing~\ref{lst:ch8-rsakem-output}). Each side unwraps what the other wrapped, so the hand-built version and \gls{bc} agree on every detail: the range of $z$, its length as $k$ bytes, the counter of KDF3 and the key wrap. In \gls{cms} the \textit{OtherInfo} is a \gls{der} structure that names the wrap algorithm and the key length, so that a \gls{kek} derived for one purpose cannot be used for another.
 
 \subsubsection{ElGamal}
 
@@ -2024,7 +2024,7 @@ FrodoKEM-976 & 15 632 & 15 792 & ISO, in preparation & BC (\texttt{FRODOKEM}) \\
     \item \textbf{FrodoKEM} is a lattice scheme without the structure that makes \gls{mlkem} fast and small, so it is a conservative choice with 15-kilobyte keys and ciphertexts.
 \end{itemize}
 
-Classic McEliece and FrodoKEM were not selected by \gls{nist}, but they are being standardised by \gls{iso} and are recommended by the German \gls{bsi}. \gls{mlkem} for \gls{cms} messages (\texttt{KEMRecipientInfo}, \gls{rfc}~9629) is covered in the chapter on \gls{cms}.
+Classic McEliece and FrodoKEM were not selected by \gls{nist}, but they are being standardised by \gls{iso} and are recommended by the German \gls{bsi}. \gls{cms} messages carry \gls{mlkem} in a \texttt{KEMRecipientInfo} (\gls{rfc}~9629 and \gls{rfc}~9936).
 
 \subsubsection{Moving to Post-Quantum Key Establishment}
 

@@ -1,0 +1,2055 @@
+\clearpage
+% ---- Styles for the diagrams of this chapter ----
+\tikzset{
+  dbox/.style={draw,rounded corners=2pt,minimum height=0.75cm,minimum width=1.9cm,align=center,font=\small},
+  ddata/.style={dbox,fill=green!15},
+  dkey/.style={dbox,fill=yellow!30},
+  dfn/.style={dbox,fill=blue!15,thick},
+  dout/.style={dbox,fill=orange!20},
+  dgray/.style={dbox,fill=gray!15},
+  dxor/.style={circle,draw,thick,fill=white,inner sep=0pt,minimum size=5mm,path picture={
+    \draw (path picture bounding box.north) -- (path picture bounding box.south)
+          (path picture bounding box.west) -- (path picture bounding box.east);}},
+  dmul/.style={circle,draw,thick,fill=white,inner sep=0pt,minimum size=5mm,path picture={
+    \draw (path picture bounding box.north west) -- (path picture bounding box.south east)
+          (path picture bounding box.south west) -- (path picture bounding box.north east);}},
+  cell/.style={draw,minimum height=0.6cm,font=\scriptsize,align=center,inner sep=2pt},
+}
+
+\section{Certification Requests and Certificate Management}
+\label{sec:certreq}
+
+A \gls{ca} rarely makes the keys it certifies. The subject makes its own key pair, keeps the private key, and sends the public key to the \gls{ca} in a \emph{certification request}, often called a \gls{csr}. The \gls{ca} answers with a certificate, or with a refusal. This exchange is the start of a certificate's life, and the same kind of message comes back when the certificate is renewed, when the key is replaced and when the certificate is revoked. This chapter covers the messages of that life and the protocols that carry them.
+
+Two request formats exist. \gls{pkcs}~\#10 is a public key and a name, signed with the matching private key. \gls{crmf} is richer: it lets the requester propose more of the certificate, and it can prove possession of keys that cannot sign. Around them are the protocols. \gls{cmp} manages the whole life of a certificate with messages of its own; \gls{cmc} wraps requests in \gls{cms}; \gls{est} enrols devices over \gls{https}; \gls{scep} is an older protocol that many devices still speak; and \gls{acme}, covered in Section~\ref{sec:ch9-acme}, automates certificates for web servers.
+
+The chapter starts with what a \gls{ca} must check before it issues a certificate. It then builds a \gls{pkcs}~\#10 request with \texttt{keytool}, reads it byte by byte with the \gls{jdk} alone, and builds one with \gls{bc}, with a \gls{ca} that applies its own policy to what was requested. \gls{crmf} follows, with its four kinds of proof of possession, and then a complete \gls{cmp} enrolment, a short look at \gls{cmc} and \gls{scep}, and an \gls{est} client talking to a small \gls{est} server. The post-quantum section shows what changes when the key to be certified is an \gls{mlkem} key, which cannot sign its own request.
+
+\subsection{What a CA Checks}
+\label{sec:ch12-checks}
+
+A certificate is the \gls{ca}'s signed statement that a public key belongs to a subject (Section~\ref{sec:ch9-structure}). Before it makes that statement, the \gls{ca}, or a \gls{ra} that works for it, answers three questions (Figure~\ref{fig:ch12-roles}):
+
+\begin{itemize}
+    \item \textbf{Who is asking, and may they have this name?} The request names a subject, but anyone can write any name. The \gls{ca} authenticates the requester by other means: a password or one-time code given out of band, an existing certificate, a \gls{tls} client certificate, a person checking papers, or for web servers a proof of control of the domain (Section~\ref{sec:ch9-acme}). This is usually the hardest part, and the request formats leave it to the protocol around them.
+    \item \textbf{Does the requester hold the private key?} This is \gls{pop}. Without it, someone could ask for a certificate for another person's public key under their own name. They cannot sign or decrypt with that key, but they could, for example, claim another person's signed documents as their own, because the signatures verify under a certificate that names them. \gls{rfc}~9810 requires \glspl{ca} to check \gls{pop} by some means, and \gls{nist} SP~800-57 Part~1 asks for it at key registration.
+    \item \textbf{What goes into the certificate?} The requester may propose names and extensions, but the \gls{ca} decides. Its policy sets the validity, the key usage, which names it has verified and whether the certificate may sign other certificates. A \gls{ca} that copies a request into a certificate is issuing whatever the requester wanted.
+\end{itemize}
+
+\begin{figure}[htbp]
+\caption{The life of a request. The end entity makes its key and sends a request; the RA checks who is asking; the CA checks proof of possession and applies its policy before it signs}
+\label{fig:ch12-roles}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  arr/.style={-{Latex[length=1.5mm]}},
+]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (14.35,-3.35);
+\node[font=\small\bfseries] at (7.0,0.7) {From key pair to certificate};
+\node[dkey,text width=1.6cm] (key) at (0.95,-0.35) {end entity makes a key pair};
+\node[ddata,text width=2.0cm] (req) at (3.75,-0.35) {request: public key, name, proof of possession};
+\node[dfn,text width=2.3cm] (ra) at (7.75,-0.35) {RA: who is asking? may they have this name?};
+\node[dfn,text width=2.5cm] (ca) at (12.0,-0.35) {CA: proof of possession, policy, then sign};
+\draw[arr] (key) -- (req);
+\draw[arr] (req) -- node[above] {credentials} (ra);
+\draw[arr] (ra) -- node[above] {approved} (ca);
+\node[dout,text width=2.5cm] (cert) at (12.0,-2.2) {certificate: issuer, serial, validity, chosen extensions};
+\draw[arr] (ca) -- (cert);
+\node[dgray,text width=2.0cm] (use) at (3.75,-2.2) {end entity stores the chain with its key};
+\draw[arr] (cert) -- node[above] {response} (use);
+\node[text width=1.8cm,align=left] at (0.95,-2.2) {renew, rekey and revoke use the same path};
+\end{tikzpicture}
+\end{figure}
+
+The \gls{ra} and the \gls{ca} may be one program or two. A large \gls{pki} often has many \glspl{ra}, one per site or per kind of device, that check requests and pass the approved ones to one \gls{ca}, which keeps its key in an \gls{hsm} and never talks to end entities. The \gls{ra} then vouches for the \gls{pop} it checked, which \gls{crmf} calls \texttt{raVerified}.
+
+The requests come back throughout the certificate's life. \emph{Renewal} gets a new certificate for the same key, \emph{rekey} or key update gets one for a new key, often authenticated with the old certificate, and \emph{revocation} asks the \gls{ca} to end a certificate early (Section~\ref{sec:revocation}). Short lifetimes make these frequent: public \gls{tls} certificates are limited to 200 days in 2026 and will be limited to 47 days in 2029 (Table~\ref{tab:ch9-lifetimes}), so the requests must be automated. Table~\ref{tab:ch12-formats} lists the formats and protocols of this chapter.
+
+\begin{table}[htbp]
+\caption{Certification request formats and certificate management protocols}
+\label{tab:ch12-formats}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.6cm}>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}p{5.1cm}>{\raggedright\arraybackslash}p{3.5cm}}
+\hline
+\textbf{Name} & \textbf{Defined in} & \textbf{What it is} & \textbf{Typical use} \\ \hline\hline
+PKCS \#10 & RFC 2986 & A request signed with the key it certifies; only for keys that can sign & Everywhere, often inside the protocols below \\ \hline
+CRMF & RFC 4211, RFC 9045 & A request with a certificate template, controls and four kinds of proof of possession & Inside CMP and CMC \\ \hline
+CMP & RFC 9810, 9811, 9481, 9483 & ASN.1 messages for the whole life of a certificate, protected by a MAC or a signature & Industrial and IoT devices, telecom networks \\ \hline
+CMC & RFC 10002, 10003, 10004 & Requests and responses inside CMS SignedData & Enterprise CAs; EST's full CMC \\ \hline
+EST & RFC 7030, 8951, 9908, 9148 & Simple enrolment over HTTPS, with TLS for authentication & Devices and enterprise networks \\ \hline
+SCEP & RFC 8894 (informational) & PKCS \#10 inside CMS, with a shared challenge password & Mobile device management, routers; legacy \\ \hline
+ACME & RFC 8555, 9773 & Automated issuance with proof of domain control & Public web server certificates (Section 9) \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{PKCS \#10 Certification Requests}
+\label{sec:ch12-pkcs10}
+
+\gls{pkcs}~\#10 began as one of RSA Laboratories' Public-Key Cryptography Standards and is now \gls{rfc}~2986 (2000); \gls{rfc}~5967 registers its \gls{mime} type, \texttt{application/pkcs10}. A request has the same shape as a certificate: a body, an algorithm and a signature over the body (Listing~\ref{lst:ch12-pkcs10-asn1}). The body, \texttt{CertificationRequestInfo}, holds only what the requester can say about itself: a version, the subject name, the public key, and a set of attributes. There is no issuer, serial number or validity: those are the \gls{ca}'s to choose.
+
+\begin{listing}[htbp]
+\caption{The ASN.1 definition of a PKCS \#10 request in RFC 2986}
+\label{lst:ch12-pkcs10-asn1}
+\begin{minted}[linenos=false]{text}
+CertificationRequest ::= SEQUENCE {
+    certificationRequestInfo  CertificationRequestInfo,
+    signatureAlgorithm        AlgorithmIdentifier,
+    signature                 BIT STRING }       -- over the DER of the info
+
+CertificationRequestInfo ::= SEQUENCE {
+    version        INTEGER { v1(0) },
+    subject        Name,
+    subjectPKInfo  SubjectPublicKeyInfo,          -- the key to be certified
+    attributes     [0] IMPLICIT SET OF Attribute }
+
+-- the two common attributes, from PKCS #9 (RFC 2985)
+extensionRequest   1.2.840.113549.1.9.14  -- Extensions the subject would like
+challengePassword  1.2.840.113549.1.9.7   -- a password, e.g. to revoke later
+\end{minted}
+\end{listing}
+
+The signature is made with the private key that matches \texttt{subjectPKInfo}, and the \gls{ca} verifies it with the public key in the same request (Figure~\ref{fig:ch12-csr}). If it verifies, whoever made the request held the private key: this is \gls{pkcs}~\#10's only \gls{pop}. It also protects the request in transit, since a changed name or key breaks the signature. It says nothing about who the requester is: anyone can make a valid request for any name with a key of their own.
+
+\begin{figure}[H]
+\caption{The requester signs the request with the private key it wants certified (left). The CA verifies it with the public key inside, which proves possession, then checks the request against its policy and signs a certificate with its own key (right)}
+\label{fig:ch12-csr}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  arr/.style={-{Latex[length=1.5mm]}},
+]
+% ---------------- Panel 1: requester ----------------
+\begin{scope}[xshift=0cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.75);
+\node[font=\small\bfseries] at (3.3,0.7) {Requester: build and sign};
+\node[dkey,text width=1.8cm] (kp) at (1.1,-0.3) {new key pair};
+\node[ddata,text width=2.7cm] (info) at (4.8,-0.3) {request body: subject, public key, attributes};
+\draw[arr] (kp) -- node[above] {public} (info);
+\node[dfn,text width=2.7cm] (sign) at (4.8,-1.95) {sign the DER of the body};
+\draw[arr] (info) -- (sign);
+\draw[arr] (kp) |- node[pos=0.25,left] {private} (sign);
+\node[dout,text width=2.7cm] (csr) at (4.8,-3.75) {CSR: body, algorithm, signature};
+\draw[arr] (sign) -- (csr);
+\node[text width=2.0cm,align=left] at (1.3,-3.75) {the private key never leaves};
+\end{scope}
+% ---------------- Panel 2: CA ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.75);
+\node[font=\small\bfseries] at (3.3,0.7) {CA: verify, decide, issue};
+\node[dout,text width=1.8cm] (in) at (1.1,-0.3) {CSR};
+\node[dfn,text width=2.7cm] (pop) at (4.8,-0.3) {verify with the key inside: proof of possession};
+\draw[arr] (in) -- (pop);
+\node[dfn,text width=2.7cm] (pol) at (4.8,-1.95) {check the identity and each requested extension};
+\draw[arr] (pop) -- (pol);
+\node[dkey,text width=1.8cm] (cak) at (1.1,-1.95) {CA private key};
+\node[dout,text width=2.7cm] (cert) at (4.8,-3.75) {certificate: issuer, serial, validity, chosen extensions};
+\draw[arr] (pol) -- (cert);
+\draw[arr] (cak) |- node[pos=0.25,left] {signs} (cert);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+Attributes carry everything else. The \texttt{extensionRequest} attribute holds X.509 extensions the subject would like in its certificate, most often the \gls{san} with the host names of a server (Section~\ref{sec:ch9-ext}). The \texttt{challengePassword} attribute is a password that some \glspl{ca} use to authenticate a later revocation request, and that \gls{scep} and \gls{est} use for their own purposes (Sections~\ref{sec:ch12-cmc} and~\ref{sec:ch12-est}). The attributes are inside the signed body, so they cannot be changed in transit, but they are not encrypted: a password in a request can be read by anyone who sees it.
+
+\gls{pkcs}~\#10 has one limit that matters more and more. The request must be signed with the key it certifies, so it works only for keys that can sign. An \gls{rsa} key meant only for encryption, an X25519 or \gls{ecdh} key, and an \gls{mlkem} key cannot make the signature. For \gls{rsa} and elliptic curve keys, the usual way out is to sign anyway: \gls{nist} SP~800-57 Part~1 Rev.~5 (Sections~5.2 and~8.1.5.1.1.2) allows the private key of a key-establishment pair to sign its own first certificate request, although it calls this not the preferred method, and a key in its \emph{pre-activation} state may be used for nothing else. The \gls{bc} \gls{fips} provider normally refuses to use one \gls{rsa} modulus both to sign and to decrypt; setting the system property \texttt{org.bouncycastle.rsa.allow\_multi\_use} to \texttt{true} lifts that block. For X25519 and \gls{mlkem} keys, signing is not possible at all, which is why \gls{crmf} (Section~\ref{sec:ch12-crmf}) and the post-quantum mechanisms of Section~\ref{sec:ch12-pq} exist.
+
+\subsubsection{Requests with keytool and the JDK}
+\label{sec:ch12-keytool}
+
+The \gls{jdk} has no public \gls{api} for \gls{pkcs}~\#10. Its implementation, \texttt{sun.security.pkcs10.PKCS10}, is internal and not exported by the \texttt{java.base} module, so programs should not use it. What the \gls{jdk} offers is \texttt{keytool} (Section~\ref{sec:ch10-keytool}): \texttt{-certreq} writes a request for a key in a key store, \texttt{-printcertreq} shows one, and \texttt{-gencert} lets a key in another store act as a small \gls{ca} and sign a certificate from a request. Listing~\ref{lst:ch12-keytool} goes through a whole enrolment: a \gls{ca} key, a key for Alice, her request with a \gls{san}, the certificate, and the reply installed next to her key.
+
+\captionof{listing}{A PKCS \#10 request from keytool, signed by a keytool CA and installed as a reply (Java 25.0.5.1)}
+\label{lst:ch12-keytool}
+\begin{minted}[linenos=false,breaklines]{text}
+$ keytool -genkeypair -keystore ca.p12 -storepass changeit -alias ca \
+    -keyalg EC -groupname secp384r1 -dname "CN=Demo CA" -ext bc:c -validity 3650
+Generating 384-bit EC (secp384r1) key pair and self-signed certificate (SHA384withECDSA) with a validity of 3,650 days
+	for: CN=Demo CA
+$ keytool -genkeypair -keystore alice.p12 -storepass changeit -alias alice \
+    -keyalg EC -groupname secp256r1 -dname "CN=Alice, O=Example"
+Generating 256-bit EC (secp256r1) key pair and self-signed certificate (SHA384withECDSA) with a validity of 90 days
+	for: CN=Alice, O=Example
+$ keytool -certreq -keystore alice.p12 -storepass changeit -alias alice \
+    -ext san=dns:alice.example -file alice.csr
+$ keytool -printcertreq -file alice.csr
+PKCS #10 Certificate Request (Version 1.0)
+Subject: CN=Alice, O=Example
+Format: X.509
+Public Key: 256-bit EC (secp256r1) key
+Signature algorithm: SHA384withECDSA
+
+Extension Request:
+
+#1: ObjectId: 2.5.29.17 Criticality=false
+SubjectAlternativeName [
+  DNSName: alice.example
+]
+
+#2: ObjectId: 2.5.29.14 Criticality=false
+SubjectKeyIdentifier [
+KeyIdentifier [
+0000: 0D 08 83 4B 3A 7C 8C C4   5C 6D 5B 2C 69 E4 53 24  ...K:...\m[,i.S$
+0010: F0 21 06 27                                        .!.'
+]
+]
+
+$ keytool -gencert -keystore ca.p12 -storepass changeit -alias ca \
+    -infile alice.csr -outfile alice.pem -rfc -validity 90 -ext honored=all
+$ keytool -exportcert -keystore ca.p12 -storepass changeit -alias ca \
+    -file ca.pem -rfc
+Certificate stored in file <ca.pem>
+$ keytool -importcert -keystore alice.p12 -storepass changeit -alias ca \
+    -file ca.pem -noprompt
+Certificate was added to keystore
+$ keytool -importcert -keystore alice.p12 -storepass changeit -alias alice \
+    -file alice.pem
+Certificate reply was installed in keystore
+$ keytool -list -v -keystore alice.p12 -storepass changeit -alias alice \
+    | grep -E "^(Certificate chain length|Owner|Issuer|Signature algorithm)|DNSName"
+Certificate chain length: 2
+Owner: CN=Alice, O=Example
+Issuer: CN=Demo CA
+Signature algorithm name: SHA384withECDSA
+  DNSName: alice.example
+Owner: CN=Demo CA
+Issuer: CN=Demo CA
+Signature algorithm name: SHA384withECDSA
+\end{minted}
+
+Three details of the session are worth knowing:
+
+\begin{itemize}
+    \item \textbf{keytool adds a subject key identifier} to the extension request, the \gls{ski} of the key (Section~\ref{sec:ch9-ext}), next to the \gls{san} that was asked for.
+    \item \textbf{-gencert ignores the requested extensions unless told otherwise.} Without \texttt{-ext honored=all}, the certificate has no \gls{san}: \texttt{keytool} copies requested extensions only when the command names them. This is the right default for a \gls{ca}: the requester asks, the \gls{ca} decides. \texttt{honored} can also name single extensions, such as \texttt{-ext honored=san}.
+    \item \textbf{-importcert installs a reply only on top of a chain it can build.} The \gls{ca} certificate is imported first, as a trusted entry, and the reply is then matched to the private key by its public key. The result is a chain of length 2 under Alice's alias, which is what a server or client presents in \gls{tls}.
+\end{itemize}
+
+\textbf{A request read by hand.} The \gls{der} of a request is simple enough to read without an \gls{asn1} library. Listing~\ref{lst:ch12-byhand} does it with the \gls{jdk} only. A small reader returns each element's tag, header and length (Section~\ref{sec:asn1-ber}), and the program walks the structure of Listing~\ref{lst:ch12-pkcs10-asn1}. The subject becomes an \texttt{X500Principal} from its \gls{der}, and the public key a \texttt{PublicKey} from its \texttt{SubjectPublicKeyInfo}. The \gls{jdk} accepts an \gls{oid} as an algorithm name, both for \texttt{KeyFactory} and for \texttt{Signature}, so the program needs no table of algorithm names and works for any algorithm that the \gls{jdk} supports, \gls{mldsa} included (Section~\ref{sec:ch12-pq}). The signed part is the whole \texttt{CertificationRequestInfo} element, tag and length included, and the signature is the content of the \texttt{BIT STRING} after its first byte, which counts the unused bits and is always 0 here.
+
+\captionof{listing}{Reading and verifying a PKCS \#10 request with the JDK alone}
+\label{lst:ch12-byhand}
+\begin{minted}{java}
+package com.crypto.ch12;
+
+import java.math.BigInteger;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.Signature;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Map;
+import javax.security.auth.x500.X500Principal;
+
+/** Reads a PKCS#10 request with a small DER reader and checks it with the JDK. */
+public class CsrByHand {
+
+    /** One DER element: tag, start offset, header length and content length. */
+    record Tlv(int tag, int start, int hdr, int len) {
+        int content() { return start + hdr; }
+        int end() { return start + hdr + len; }
+    }
+
+    static final Map<String, String> NAMES = Map.of(
+        "1.2.840.113549.1.9.14", "extensionRequest",
+        "1.2.840.113549.1.9.7", "challengePassword",
+        "2.5.29.17", "subjectAltName",
+        "2.5.29.14", "subjectKeyIdentifier",
+        "2.5.29.15", "keyUsage");
+
+    static Tlv read(byte[] b, int off) {
+        int tag = b[off] & 0xff, len = b[off + 1] & 0xff, hdr = 2;
+        if (len > 0x7f) {                         // long form: next n bytes
+            int n = len & 0x7f;
+            len = new BigInteger(1, Arrays.copyOfRange(b, off + 2, off + 2 + n))
+                .intValueExact();
+            hdr += n;
+        }
+        return new Tlv(tag, off, hdr, len);
+    }
+
+    static Tlv[] children(byte[] b, Tlv t) {
+        Tlv[] out = new Tlv[0];
+        for (int p = t.content(); p < t.end(); p = out[out.length - 1].end()) {
+            out = Arrays.copyOf(out, out.length + 1);
+            out[out.length - 1] = read(b, p);
+        }
+        return out;
+    }
+
+    static String oid(byte[] b, Tlv t) {          // X.690 8.19: base-128 arcs
+        StringBuilder s = new StringBuilder();
+        long v = 0;
+        for (int i = t.content(); i < t.end(); i++) {
+            v = (v << 7) | (b[i] & 0x7f);
+            if ((b[i] & 0x80) == 0) {
+                if (s.isEmpty()) {
+                    s.append(v < 80 ? v / 40 : 2).append('.')
+                     .append(v < 80 ? v % 40 : v - 80);
+                } else {
+                    s.append('.').append(v);
+                }
+                v = 0;
+            }
+        }
+        return s.toString();
+    }
+
+    static byte[] bytes(byte[] b, Tlv t) {
+        return Arrays.copyOfRange(b, t.start(), t.end());
+    }
+
+    public static void main(String[] args) throws Exception {
+        String pem = Files.readString(Path.of(args[0]));
+        byte[] der = Base64.getMimeDecoder().decode(
+            pem.replaceAll("-----[A-Z ]+-----", ""));
+        System.out.println("CSR                 " + args[0] + ", "
+            + der.length + " bytes of DER");
+
+        Tlv[] csr = children(der, read(der, 0));  // info, algorithm, signature
+        Tlv[] info = children(der, csr[0]);       // version, subject, key, attrs
+        System.out.println("version             " + der[info[0].content()]
+            + " (v1)");
+        System.out.println("subject             "
+            + new X500Principal(bytes(der, info[1])));
+
+        byte[] spki = bytes(der, info[2]);
+        String keyOid = oid(der, children(der, children(der, info[2])[0])[0]);
+        PublicKey key = KeyFactory.getInstance(keyOid)
+            .generatePublic(new X509EncodedKeySpec(spki));
+        System.out.println("key                 " + keyOid + " = "
+            + key.getAlgorithm() + ", " + spki.length + "-byte SPKI");
+
+        for (Tlv attr : children(der, info[3])) { // [0] IMPLICIT SET OF Attribute
+            Tlv[] typeAndValues = children(der, attr);
+            String type = oid(der, typeAndValues[0]);
+            System.out.println("attribute           " + type + " "
+                + NAMES.getOrDefault(type, ""));
+            if (type.equals("1.2.840.113549.1.9.14")) {
+                Tlv exts = children(der, typeAndValues[1])[0];
+                for (Tlv ext : children(der, exts)) {
+                    String id = oid(der, children(der, ext)[0]);
+                    System.out.println("  extension         " + id + " "
+                        + NAMES.getOrDefault(id, ""));
+                }
+            }
+        }
+
+        String sigOid = oid(der, children(der, csr[1])[0]);
+        byte[] signed = bytes(der, csr[0]);       // the whole info TLV is signed
+        byte[] sig = Arrays.copyOfRange(der, csr[2].content() + 1, csr[2].end());
+        System.out.println("signature           " + sigOid + ", "
+            + sig.length + " bytes over " + signed.length + " bytes");
+
+        Signature verifier = Signature.getInstance(sigOid);
+        verifier.initVerify(key);
+        verifier.update(signed);
+        System.out.println("signature valid     " + verifier.verify(sig));
+
+        int inName = info[1].end() - 2 - csr[0].start();   // a byte of the name
+        signed[inName] ^= 1;
+        verifier.initVerify(key);
+        verifier.update(signed);
+        System.out.println("subject altered     " + verifier.verify(sig));
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of CsrByHand for the request of keytool (Java 25.0.5.1)}
+\label{lst:ch12-byhand-output}
+\begin{minted}[linenos=false]{text}
+CSR                 alice.csr, 300 bytes of DER
+version             0 (v1)
+subject             CN=Alice, O=Example
+key                 1.2.840.10045.2.1 = EC, 91-byte SPKI
+attribute           1.2.840.113549.1.9.14 extensionRequest
+  extension         2.5.29.14 subjectKeyIdentifier
+  extension         2.5.29.17 subjectAltName
+signature           1.2.840.10045.4.3.3, 72 bytes over 209 bytes
+signature valid     true
+subject altered     false
+\end{minted}
+\end{listing}
+
+The request is 300 bytes (Listing~\ref{lst:ch12-byhand-output}). \texttt{keytool} signed it with SHA384withECDSA, its default for a P-256 key, although the key is only 128 bits strong; SHA-256 would match it. The signature, 72 bytes, covers 209 bytes: the whole body. Flipping one bit inside the subject makes the signature fail, so a request cannot be changed between the requester and the \gls{ca}.
+
+\subsubsection{Requests with Bouncy Castle}
+\label{sec:ch12-pkcs10-bc}
+
+\gls{bc} builds requests with \texttt{PKCS10CertificationRequestBuilder}, or \texttt{JcaPKCS10CertificationRequestBuilder} for \gls{jca} keys, in the \texttt{org.bouncycastle.pkcs} package of \texttt{bcpkix}. Attributes are added with \texttt{addAttribute}; for the extension request, an \texttt{ExtensionsGenerator} collects the extensions. The builder signs with a \texttt{ContentSigner}, as in Section~\ref{sec:ch7-bc}, and \texttt{PKCS10CertificationRequest} parses a request and checks its signature with a \texttt{ContentVerifierProvider}.
+
+Listing~\ref{lst:ch12-pkcs10} plays both parts. Alice asks for two names, one of them in a domain that is not hers, and for \texttt{basicConstraints} with \texttt{cA} set, which would let her issue certificates for anyone. She also adds a challenge password. The \gls{ca} verifies the signature, lists the attributes and then decides extension by extension: it keeps the name in its own domain, drops the other one, ignores the request to be a \gls{ca}, and sets the key usage itself. Last, one bit of the subject is flipped, to show that the signature catches it.
+
+\captionof{listing}{A PKCS \#10 request with extension requests, and a CA that applies its policy (Bouncy Castle)}
+\label{lst:ch12-pkcs10}
+\begin{minted}{java}
+package com.crypto.ch12;
+
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
+import java.security.Security;
+import java.security.cert.X509Certificate;
+import java.security.spec.ECGenParameterSpec;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+
+import org.bouncycastle.asn1.DERPrintableString;
+import org.bouncycastle.asn1.pkcs.Attribute;
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.Extensions;
+import org.bouncycastle.asn1.x509.ExtensionsGenerator;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.GeneralNames;
+import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.cert.X509CertificateHolder;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder;
+import org.bouncycastle.pkcs.PKCS10CertificationRequest;
+import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequest;
+import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
+
+/** A PKCS#10 request with extension requests, and a CA that applies its policy. */
+public class Pkcs10Requests {
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair alice = kpg.generateKeyPair();
+
+        // The requester asks for two names and, greedily, for a CA certificate
+        ExtensionsGenerator wanted = new ExtensionsGenerator();
+        wanted.addExtension(Extension.subjectAlternativeName, false,
+            new GeneralNames(new GeneralName[] {
+                new GeneralName(GeneralName.dNSName, "alice.example"),
+                new GeneralName(GeneralName.dNSName, "www.bank.test") }));
+        wanted.addExtension(Extension.basicConstraints, true,
+            new BasicConstraints(true));
+        PKCS10CertificationRequest csr = new JcaPKCS10CertificationRequestBuilder(
+                new X500Name("CN=Alice, O=Example"), alice.getPublic())
+            .addAttribute(PKCSObjectIdentifiers.pkcs_9_at_extensionRequest,
+                wanted.generate())
+            .addAttribute(PKCSObjectIdentifiers.pkcs_9_at_challengePassword,
+                new DERPrintableString("revoke-me-7"))
+            .build(new JcaContentSignerBuilder("SHA256withECDSA")
+                .build(alice.getPrivate()));
+        byte[] der = csr.getEncoded();
+        System.out.println("CSR:                  " + der.length + " bytes, subject "
+            + csr.getSubject());
+
+        // The CA: check the signature first; it proves possession of the key
+        JcaPKCS10CertificationRequest req = new JcaPKCS10CertificationRequest(der);
+        System.out.println("signature valid:      " + req.isSignatureValid(
+            new JcaContentVerifierProviderBuilder().build(req.getPublicKey())));
+        for (Attribute a : req.getAttributes()) {
+            System.out.println("attribute:            " + (a.getAttrType().equals(
+                PKCSObjectIdentifiers.pkcs_9_at_extensionRequest)
+                ? "extensionRequest" : "challengePassword"));
+        }
+
+        // Then decide, extension by extension, what the certificate will contain
+        Extensions asked = req.getRequestedExtensions();
+        List<GeneralName> allowed = new ArrayList<>();
+        for (GeneralName n : GeneralNames.fromExtensions(asked,
+                Extension.subjectAlternativeName).getNames()) {
+            boolean ok = n.getName().toString().endsWith(".example"); // our domain
+            System.out.println("requested SAN:        " + n.getName()
+                + (ok ? " -> granted" : " -> refused"));
+            if (ok) {
+                allowed.add(n);
+            }
+        }
+        System.out.println("requested CA=true:    "
+            + BasicConstraints.fromExtensions(asked).isCA() + " -> refused");
+
+        KeyPair ca = kpg.generateKeyPair();
+        long now = System.currentTimeMillis();
+        X509CertificateHolder cert = new JcaX509v3CertificateBuilder(
+                new X500Name("CN=Demo CA"), new BigInteger(64, new SecureRandom()),
+                new Date(now), new Date(now + 90 * 86_400_000L),
+                req.getSubject(), req.getPublicKey())
+            .addExtension(Extension.basicConstraints, true,
+                new BasicConstraints(false))
+            .addExtension(Extension.keyUsage, true,
+                new KeyUsage(KeyUsage.digitalSignature))
+            .addExtension(Extension.subjectAlternativeName, false,
+                new GeneralNames(allowed.toArray(new GeneralName[0])))
+            .build(new JcaContentSignerBuilder("SHA256withECDSA")
+                .build(ca.getPrivate()));
+        X509Certificate x509 = new JcaX509CertificateConverter().getCertificate(cert);
+        x509.verify(ca.getPublic());
+        System.out.println("issued:               " + cert.getSubject()
+            + ", SAN " + x509.getSubjectAlternativeNames()
+            + ", basicConstraints " + x509.getBasicConstraints());
+
+        // A changed byte in the subject breaks the signature
+        byte[] name = csr.getSubject().getEncoded();
+        int at = new String(der, StandardCharsets.ISO_8859_1)    // find the name
+            .indexOf(new String(name, StandardCharsets.ISO_8859_1));
+        der[at + name.length - 1] ^= 1;           // "Example" becomes "Exampld"
+        PKCS10CertificationRequest bad = new PKCS10CertificationRequest(der);
+        System.out.println("altered: " + bad.getSubject() + ", valid "
+            + bad.isSignatureValid(new JcaContentVerifierProviderBuilder()
+                .build(bad.getSubjectPublicKeyInfo())));
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of Pkcs10Requests (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch12-pkcs10-output}
+\begin{minted}[linenos=false]{text}
+CSR:                  329 bytes, subject CN=Alice,O=Example
+signature valid:      true
+attribute:            challengePassword
+attribute:            extensionRequest
+requested SAN:        alice.example -> granted
+requested SAN:        www.bank.test -> refused
+requested CA=true:    true -> refused
+issued:               CN=Alice,O=Example, SAN [[2, alice.example]], basicConstraints -1
+altered: CN=Alice,O=Exampld, valid false
+\end{minted}
+\end{listing}
+
+The certificate contains only what the \gls{ca} allowed (Listing~\ref{lst:ch12-pkcs10-output}): one \gls{san}, \texttt{getBasicConstraints()} of $-1$, which means ``not a \gls{ca}'', and a key usage that the request never mentioned. Real \glspl{ca} work the same way, only with more rules: the names must have been validated, and the profile of the certificate is fixed by the policy. The Baseline Requirements of the \gls{cabf}, for example, define exactly which extensions a public \gls{tls} certificate may have. A request is a wish list, and Alice's greedy request did no harm because this \gls{ca} read it as one.
+
+\subsection{The Certificate Request Message Format}
+\label{sec:ch12-crmf}
+
+\gls{crmf}, defined in \gls{rfc}~4211 (2005) and updated by \gls{rfc}~9045 (2021), fixes the two limits of \gls{pkcs}~\#10. The request carries a \emph{template} of the certificate rather than a fixed body, and proof of possession is a separate field with four choices, so that keys which cannot sign can be certified too. A \gls{crmf} request is not sent on its own: \gls{cmp} and \gls{cmc} carry it, and their messages add the authentication of the requester. Listing~\ref{lst:ch12-crmf-asn1} shows the structure.
+
+\captionof{listing}{The ASN.1 definition of a CRMF request in RFC 4211, shortened}
+\label{lst:ch12-crmf-asn1}
+\begin{minted}[linenos=false]{text}
+CertReqMsg ::= SEQUENCE {
+    certReq   CertRequest,
+    popo      ProofOfPossession  OPTIONAL,   -- content depends on the key type
+    regInfo   SEQUENCE SIZE(1..MAX) OF AttributeTypeAndValue OPTIONAL }
+
+CertRequest ::= SEQUENCE {
+    certReqId     INTEGER,        -- matches the response to the request
+    certTemplate  CertTemplate,   -- the fields the requester proposes
+    controls      Controls  OPTIONAL }
+
+CertTemplate ::= SEQUENCE {       -- every field is optional
+    version      [0] Version,               serialNumber [1] INTEGER,
+    signingAlg   [2] AlgorithmIdentifier,   issuer       [3] Name,
+    validity     [4] OptionalValidity,      subject      [5] Name,
+    publicKey    [6] SubjectPublicKeyInfo,  issuerUID    [7] UniqueIdentifier,
+    subjectUID   [8] UniqueIdentifier,      extensions   [9] Extensions }
+
+ProofOfPossession ::= CHOICE {
+    raVerified       [0] NULL,              -- an RA has already checked
+    signature        [1] POPOSigningKey,    -- a signature with the new key
+    keyEncipherment  [2] POPOPrivKey,       -- encryption and KEM keys
+    keyAgreement     [3] POPOPrivKey }      -- key agreement keys
+
+POPOPrivKey ::= CHOICE {
+    thisMessage        [0] BIT STRING,      -- deprecated
+    subsequentMessage  [1] SubsequentMessage,
+    dhMAC              [2] BIT STRING,      -- deprecated
+    agreeMAC           [3] PKMACValue,
+    encryptedKey       [4] EnvelopedData }  -- the private key, for archiving
+
+SubsequentMessage ::= INTEGER { encrCert (0), challengeResp (1) }
+\end{minted}
+
+\textbf{The template.} Every field of \texttt{CertTemplate} is optional. The requester fills in what it wants to propose, normally the subject, the public key and some extensions, and may even propose a validity. As with \gls{pkcs}~\#10, the \gls{ca} decides. The \texttt{certReqId} is the requester's own number for the request, so that a response, which may answer several requests at once, can be matched to it.
+
+\textbf{Controls and registration information.} The \texttt{controls} affect how the certificate is issued and are part of the request that the \gls{pop} signature covers. \gls{rfc}~4211 defines six: \texttt{regToken}, a one-time value that the \gls{ca} gave the subject out of band to authorise the request; \texttt{authenticator}, a long-lived secret for the same purpose; \texttt{pkiPublicationInfo}, whether and where to publish the certificate; \texttt{pkiArchiveOptions}, the private key itself, encrypted, for a \gls{ca} that archives decryption keys; \texttt{oldCertID}, the certificate that this request replaces; and \texttt{protocolEncrKey}, a key with which the \gls{ca} should encrypt its response. The \texttt{regInfo} field carries information that is not signed, such as details for the \gls{ra}.
+
+\textbf{Proof of possession.} The \texttt{popo} field is where \gls{crmf} differs most from \gls{pkcs}~\#10 (Table~\ref{tab:ch12-pop}).
+
+\begin{table}[htbp]
+\caption{The kinds of proof of possession in CRMF, as updated by RFC 9810}
+\label{tab:ch12-pop}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}p{2.8cm}>{\raggedright\arraybackslash}p{7.1cm}}
+\hline
+\textbf{Choice} & \textbf{For keys that} & \textbf{How possession is shown} \\ \hline\hline
+raVerified & any & Not shown in the message: an RA has already checked it and tells the CA so. Only an RA may set it \\ \hline
+signature & can sign & A signature with the new key over the request. If the subject is not yet known, the signature covers a POPOSigningKeyInput with the public key and either the sender's name or a MAC made with a shared secret (PKMAC) \\ \hline
+keyEncipherment, encrCert & can encrypt or decapsulate (RSA, ML-KEM) & The CA returns the certificate encrypted to the new key; the requester proves possession by sending its hash in the confirmation (indirect method) \\ \hline
+keyEncipherment, challengeResp & can encrypt or decapsulate & The CA sends a challenge encrypted to the new key, and the requester answers with the decrypted value (direct method, one more round trip) \\ \hline
+keyAgreement & can agree keys (ECDH, X25519) & The same two methods, or a MAC with a key agreed with the CA's own key agreement key (agreeMAC) \\ \hline
+encryptedKey & any decryption key & The private key itself, encrypted to the CA, which archives it. Possession is obvious, but the CA then holds the key \\ \hline
+\end{tabular}
+\end{table}
+
+The \emph{indirect} method is the one that \gls{rfc}~9810 recommends for keys that cannot sign, because it needs no extra messages: the response carries the encrypted certificate, and the confirmation that \gls{cmp} sends anyway carries the proof (Figure~\ref{fig:ch12-pop}). The \gls{ca} must not publish the certificate until the confirmation arrives; otherwise the requester could fetch it from a directory or a Certificate Transparency log without decrypting anything. The old \texttt{thisMessage} choice, which sent the private key unprotected inside the request, is deprecated, and so is the \texttt{dhMAC} choice of \gls{rfc}~2875, which relies on SHA-1.
+
+\begin{figure}[htbp]
+\caption{Proof of possession for a signing key is a signature in the request (left). For a key that can only decrypt or decapsulate, the CA sends the certificate encrypted to it, and the requester proves possession by returning the certificate's hash (right)}
+\label{fig:ch12-pop}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  arr/.style={-{Latex[length=1.5mm]}},
+]
+% ---------------- Panel 1: signature ----------------
+\begin{scope}[xshift=0cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.9);
+\node[font=\small\bfseries] at (3.3,0.7) {Signing key: one message};
+\node[dkey,text width=1.8cm] (sk) at (1.1,-0.3) {new signing key};
+\node[ddata,text width=2.6cm] (rq) at (4.8,-0.3) {CertRequest: template with the public key};
+\node[dfn,text width=2.6cm] (sg) at (4.8,-1.9) {sign the request (popo = signature)};
+\draw[arr] (rq) -- (sg);
+\draw[arr] (sk) |- node[pos=0.25,left] {private} (sg);
+\node[dfn,text width=2.6cm] (vf) at (4.8,-3.6) {CA verifies with the key in the template};
+\draw[arr] (sg) -- node[right] {request} (vf);
+\node[dout,text width=1.8cm] (ok) at (1.1,-3.6) {POP done; issue};
+\draw[arr] (vf) -- (ok);
+\end{scope}
+% ---------------- Panel 2: encrypted certificate ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.9);
+\node[font=\small\bfseries] at (3.3,0.7) {Decryption key: proof in certConf};
+\node[ddata,text width=2.4cm] (r2) at (1.4,-0.3) {request: public key, popo = encrCert};
+\node[dfn,text width=2.9cm] (is) at (5.0,-0.3) {CA issues, then encrypts the certificate to the key};
+\draw[arr] (r2) -- (is);
+\node[dkey,text width=2.4cm] (pk) at (1.4,-2.15) {private key of the requester};
+\node[dfn,text width=2.9cm] (dc) at (5.0,-2.15) {decrypt the certificate, hash it};
+\draw[arr] (is) -- node[right] {response} (dc);
+\draw[arr] (pk) -- (dc);
+\node[dfn,text width=2.9cm] (cm) at (5.0,-3.9) {CA compares the hash, then publishes};
+\draw[arr] (dc) -- node[left] {certConf: certHash} (cm);
+\node[text width=2.4cm,align=left] at (1.4,-3.9) {no extra round trip: CMP confirms anyway};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\textbf{Requests with Bouncy Castle.} \texttt{JcaCertificateRequestMessageBuilder}, in \texttt{org.bouncycastle.cert.crmf.jcajce}, builds a \texttt{CertReqMsg}. The template fields have setters, controls are added with \texttt{addControl}, and the \gls{pop} is chosen with one of:
+
+\begin{itemize}
+    \item \texttt{setProofOfPossessionSigningKeySigner(signer)}: a signature with the new key. If the template has no subject, the builder signs a \texttt{POPOSigningKeyInput} instead, which needs either \texttt{setAuthInfoSender} or \texttt{setAuthInfoPKMAC}, a \gls{mac} over the public key made with a shared secret;
+    \item \texttt{setProofOfPossessionSubsequentMessage(...)}: \texttt{encrCert} or \texttt{challengeResp}, for the \texttt{keyEncipherment} choice by default or for \texttt{keyAgreement} when given the type;
+    \item \texttt{setProofOfPossessionRaVerified()}, for an \gls{ra}.
+\end{itemize}
+
+On the other side, \texttt{JcaCertificateRequestMessage} parses a request, tells which \gls{pop} it carries, and checks a signature \gls{pop} with \texttt{isValidSigningKeyPOP}, with or without the shared secret.
+
+The \gls{mac} of the PKMAC case is the \emph{password-based MAC} of \gls{rfc}~4211: a one-way function applied many times to the password and a salt gives a key, which then computes an \gls{hmac}. \gls{rfc}~9045 updated its algorithms: implementations must support SHA-256 as the one-way function and HMAC-SHA256 as the \gls{mac}, the iteration count should be as large as the server can afford, typically at least 10,000, and the secret should be used for nothing else. \gls{bc}'s \texttt{PKMACBuilder} still defaults to the algorithms of 2005: SHA-1, HMAC-SHA1, 1,000 iterations and a 20-byte salt, which we found by printing its parameters. The parameters travel with the \gls{mac}, so the receiver needs no configuration, but the sender should set them explicitly, with a \texttt{PBMParameter}.
+
+Listing~\ref{lst:ch12-crmf} makes four requests, one for each case: an \gls{ec} signing key with a subject and a \texttt{regToken} control; a second \gls{ec} key with no subject, authenticated by a PKMAC with the parameters of \gls{rfc}~9045; an \gls{rsa} key with \texttt{encrCert}; and an X25519 key with \texttt{encrCert} under \texttt{keyAgreement}. The \gls{ra} part parses each one and checks what can be checked at this point.
+
+\captionof{listing}{CRMF requests with the four kinds of proof of possession, checked by an RA (Bouncy Castle)}
+\label{lst:ch12-crmf}
+\begin{minted}{java}
+package com.crypto.ch12;
+
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
+import java.security.Security;
+import java.util.List;
+import javax.security.auth.x500.X500Principal;
+
+import org.bouncycastle.asn1.cmp.PBMParameter;
+import org.bouncycastle.asn1.crmf.CRMFObjectIdentifiers;
+import org.bouncycastle.asn1.crmf.POPOSigningKey;
+import org.bouncycastle.asn1.crmf.ProofOfPossession;
+import org.bouncycastle.asn1.crmf.SubsequentMessage;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
+import org.bouncycastle.cert.crmf.CertificateRequestMessage;
+import org.bouncycastle.cert.crmf.PKMACBuilder;
+import org.bouncycastle.cert.crmf.RegTokenControl;
+import org.bouncycastle.cert.crmf.jcajce.JcaCertificateRequestMessage;
+import org.bouncycastle.cert.crmf.jcajce.JcaCertificateRequestMessageBuilder;
+import org.bouncycastle.cert.crmf.jcajce.JcePKMACValuesCalculator;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.operator.ContentVerifierProvider;
+import org.bouncycastle.operator.DefaultAlgorithmNameFinder;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder;
+
+/** CRMF (RFC 4211) requests with the four kinds of proof of possession. */
+public class CrmfRequests {
+
+    static final char[] PASSWORD = "S3cret-from-the-RA".toCharArray();
+    static final String[] POP = { "raVerified", "signature", "keyEncipherment",
+        "keyAgreement" };
+
+    static KeyPair keys(String alg) throws Exception {
+        return KeyPairGenerator.getInstance(alg).generateKeyPair();
+    }
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        X500Principal alice = new X500Principal("CN=Alice, O=Example");
+        KeyPair sig1 = keys("EC"), sig2 = keys("EC");
+        KeyPair enc = keys("RSA"), agree = keys("X25519");
+        JcaContentSignerBuilder ecdsa =
+            new JcaContentSignerBuilder("SHA256withECDSA");
+
+        // RFC 9045 parameters: SHA-256, HMAC-SHA256 and at least 10,000 iterations
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        PKMACBuilder pkmac = new PKMACBuilder(new JcePKMACValuesCalculator())
+            .setParameters(new PBMParameter(salt,
+                new AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256), 10_000,
+                new AlgorithmIdentifier(PKCSObjectIdentifiers.id_hmacWithSHA256)));
+
+        // The end entity: four requests, each with its own certReqId
+        List<byte[]> requests = List.of(
+            new JcaCertificateRequestMessageBuilder(BigInteger.valueOf(1))
+                .setSubject(alice).setPublicKey(sig1.getPublic())
+                .addControl(new RegTokenControl("RT-7741-QX"))
+                .setProofOfPossessionSigningKeySigner(ecdsa.build(sig1.getPrivate()))
+                .build().getEncoded(),
+            new JcaCertificateRequestMessageBuilder(BigInteger.valueOf(2))
+                .setPublicKey(sig2.getPublic())   // no subject: the MAC names it
+                .setAuthInfoPKMAC(pkmac, PASSWORD)
+                .setProofOfPossessionSigningKeySigner(ecdsa.build(sig2.getPrivate()))
+                .build().getEncoded(),
+            new JcaCertificateRequestMessageBuilder(BigInteger.valueOf(3))
+                .setSubject(alice).setPublicKey(enc.getPublic())
+                .setProofOfPossessionSubsequentMessage(SubsequentMessage.encrCert)
+                .build().getEncoded(),
+            new JcaCertificateRequestMessageBuilder(BigInteger.valueOf(4))
+                .setSubject(alice).setPublicKey(agree.getPublic())
+                .setProofOfPossessionSubsequentMessage(
+                    ProofOfPossession.TYPE_KEY_AGREEMENT, SubsequentMessage.encrCert)
+                .build().getEncoded());
+
+        // The RA: parse each request and check what it can check now
+        for (byte[] der : requests) {
+            JcaCertificateRequestMessage m = new JcaCertificateRequestMessage(der);
+            X500Principal subject = m.getSubjectX500Principal();
+            System.out.println("request " + m.getCertReqId().getValue() + ": "
+                + der.length + " bytes, " + m.getPublicKey().getAlgorithm() + " key, "
+                + (subject == null ? "no subject" : subject.getName())
+                + ", POP " + POP[m.getProofOfPossessionType()]);
+            if (m.hasControl(CRMFObjectIdentifiers.id_regCtrl_regToken)) {
+                System.out.println("  regToken            "
+                    + m.getControlValue(CRMFObjectIdentifiers.id_regCtrl_regToken));
+            }
+            int type = m.getProofOfPossessionType();
+            if (type != CertificateRequestMessage.popSigningKey) {
+                System.out.println("  POP comes later     the CA must send the "
+                    + "certificate encrypted (encrCert)");
+                continue;
+            }
+            ContentVerifierProvider verifier = new JcaContentVerifierProviderBuilder()
+                .build(m.getPublicKey());
+            if (!m.hasSigningKeyProofOfPossessionWithPKMAC()) {
+                System.out.println("  signature valid     "
+                    + m.isValidSigningKeyPOP(verifier));
+                continue;
+            }
+            POPOSigningKey pop = POPOSigningKey.getInstance(
+                m.toASN1Structure().getPop().getObject());
+            PBMParameter p = PBMParameter.getInstance(
+                pop.getPoposkInput().getPublicKeyMAC().getAlgId().getParameters());
+            DefaultAlgorithmNameFinder names = new DefaultAlgorithmNameFinder();
+            System.out.println("  PKMAC parameters    owf "
+                + names.getAlgorithmName(p.getOwf().getAlgorithm()) + ", mac "
+                + (p.getMac().getAlgorithm().equals(
+                    PKCSObjectIdentifiers.id_hmacWithSHA256) ? "HMAC-SHA256" : "?")
+                + ", "
+                + p.getIterationCount().getValue() + " iterations");
+            PKMACBuilder check = new PKMACBuilder(new JcePKMACValuesCalculator());
+            System.out.println("  valid, password     "
+                + m.isValidSigningKeyPOP(verifier, check, PASSWORD));
+            System.out.println("  valid, wrong one    "
+                + m.isValidSigningKeyPOP(verifier, check, "guess".toCharArray()));
+        }
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of CrmfRequests (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch12-crmf-output}
+\begin{minted}[linenos=false]{text}
+request 1: 319 bytes, EC key, CN=Alice,O=Example, POP signature
+  regToken            RT-7741-QX
+  signature valid     true
+request 2: 475 bytes, EC key, no subject, POP signature
+  PKMAC parameters    owf SHA256, mac HMAC-SHA256, 10000 iterations
+  valid, password     true
+  valid, wrong one    false
+request 3: 480 bytes, RSA key, CN=Alice,O=Example, POP keyEncipherment
+  POP comes later     the CA must send the certificate encrypted (encrCert)
+request 4: 96 bytes, XDH key, CN=Alice,O=Example, POP keyAgreement
+  POP comes later     the CA must send the certificate encrypted (encrCert)
+\end{minted}
+\end{listing}
+
+The output (Listing~\ref{lst:ch12-crmf-output}) shows the four cases side by side:
+
+\begin{itemize}
+    \item \textbf{Request 1} is the plain case: the signature with the new key verifies, and the registration token is there for the \gls{ra} to look up.
+    \item \textbf{Request 2} has no subject. Its signature covers the public key and the PKMAC, which only verifies with the right secret, so the \gls{ra} learns both that the requester holds the key and that it knows the secret, which identifies it. The PKMAC and its parameters make the request 157 bytes larger.
+    \item \textbf{Requests 3 and 4} carry no proof yet; their keys cannot sign. The \gls{ca} has to send the certificate encrypted, and possession is shown only when the requester confirms it with the right hash (Section~\ref{sec:ch12-pq} does this with an \gls{mlkem} key). The X25519 key is reported as \texttt{XDH}, the \gls{jdk}'s name for the family of X25519 and X448.
+\end{itemize}
+
+\subsection{The Certificate Management Protocol}
+\label{sec:ch12-cmp}
+
+\gls{cmp} is the oldest and most complete of the management protocols. It defines \gls{asn1} messages for every step of a certificate's life: the first enrolment, more certificates for an entity that already has one, key updates, revocation, cross-certification, announcements from the \gls{ca}, and polling for answers that take time. Its third version is \gls{rfc}~9810 (July 2025), which replaced \gls{rfc}~4210 (2005) and its update \gls{rfc}~9480, and added support for \gls{kem} keys (Section~\ref{sec:ch12-pq}). Four more documents go with it:
+
+\begin{itemize}
+    \item \gls{rfc}~9811 (July 2025), the transfer over \gls{http}: each message is the body of a POST with type \texttt{application/pkixcmp}, sent to a path under \texttt{/.well-known/cmp};
+    \item \gls{rfc}~9481 (2023), the algorithms to use, from the hash of the confirmation to the \gls{mac} of the protection;
+    \item \gls{rfc}~9483 (2023), the \emph{Lightweight} \gls{cmp} Profile, a subset for industrial and \gls{iot} devices that says which messages and options a client and a server must support;
+    \item \gls{rfc}~9482 (2023), the transfer over \gls{coap}, for constrained devices.
+\end{itemize}
+
+\gls{cmp} is used widely in telecommunications, where the 3GPP specifications have used it for base station certificates for years, and in industrial automation. OpenSSL has had a \gls{cmp} client and a test server, \texttt{openssl cmp}, since version 3.0. The \gls{jdk} has nothing for \gls{cmp}; \gls{bc} has the messages, in \texttt{org.bouncycastle.cert.cmp} and \texttt{org.bouncycastle.cert.crmf}, but leaves the transfer to the application.
+
+\textbf{Messages.} Every \gls{cmp} message is a \texttt{PKIMessage}: a header, a body, an optional protection and optional extra certificates (Listing~\ref{lst:ch12-cmp-asn1}). The header names the sender and the recipient, says how the message is protected, and links the messages of one exchange together.
+
+\begin{listing}[H]
+\caption{The ASN.1 definition of a CMP message in RFC 9810, shortened}
+\label{lst:ch12-cmp-asn1}
+\begin{minted}[linenos=false]{text}
+PKIMessage ::= SEQUENCE {
+    header           PKIHeader,
+    body             PKIBody,                  -- a CHOICE of 27 message types
+    protection   [0] PKIProtection  OPTIONAL,  -- MAC or signature over both
+    extraCerts   [1] SEQUENCE OF CMPCertificate  OPTIONAL }
+
+PKIHeader ::= SEQUENCE {
+    pvno                INTEGER { cmp1999(1), cmp2000(2), cmp2021(3) },
+    sender              GeneralName,
+    recipient           GeneralName,
+    messageTime     [0] GeneralizedTime      OPTIONAL,
+    protectionAlg   [1] AlgorithmIdentifier  OPTIONAL,
+    senderKID       [2] KeyIdentifier        OPTIONAL,  -- which key or secret
+    recipKID        [3] KeyIdentifier        OPTIONAL,
+    transactionID   [4] OCTET STRING         OPTIONAL,  -- same in the exchange
+    senderNonce     [5] OCTET STRING         OPTIONAL,  -- fresh in each message
+    recipNonce      [6] OCTET STRING         OPTIONAL,  -- the other side's last
+    freeText        [7] PKIFreeText          OPTIONAL,
+    generalInfo     [8] SEQUENCE OF InfoTypeAndValue OPTIONAL }
+
+ProtectedPart ::= SEQUENCE { header PKIHeader, body PKIBody }  -- what is protected
+\end{minted}
+\end{listing}
+
+The \texttt{transactionID} is the same in all the messages of one exchange. Each message carries a fresh \texttt{senderNonce} and returns the other side's last nonce as \texttt{recipNonce}, which links every answer to its question and stops an old message from being replayed. The body is one of 27 types; Table~\ref{tab:ch12-cmp-bodies} groups them.
+
+\textbf{An enrolment.} A first enrolment takes two round trips (Figure~\ref{fig:ch12-cmp}). The end entity sends an initialization request, \texttt{ir}, with one or more \gls{crmf} requests. The \gls{ca} answers with \texttt{ip}, which holds the certificate, or a refusal, and its own certificate in \texttt{caPubs} so that a new device learns which \gls{ca} to trust. The end entity checks the certificate and sends \texttt{certConf} with its hash, and the \gls{ca} closes the exchange with \texttt{pkiconf}. The confirmation proves that the certificate arrived intact, and for the indirect \gls{pop} of Section~\ref{sec:ch12-crmf} it is the proof itself. When the \gls{ca} does not need it, the end entity can ask for \emph{implicit confirmation} in the header (\texttt{implicitConfirm} in \texttt{generalInfo}) and the exchange ends after one round trip.
+
+\textbf{Protection.} \gls{cmp} does not rely on the transport for security: each message is protected on its own, so it can pass through proxies, \glspl{ra} and files without losing it. The protection covers the \gls{der} of a \texttt{ProtectedPart}, the header and the body, and is one of two kinds:
+
+\begin{itemize}
+    \item \textbf{A signature} with a key that already has a certificate: the end entity's current certificate for updates and revocation, a certificate from the manufacturer for a device's first enrolment, or the \gls{ca}'s or \gls{ra}'s own certificate in a response. The certificates needed to check it go in \texttt{extraCerts}.
+    \item \textbf{A \gls{mac}} with a secret shared in advance, for a first enrolment when the end entity has nothing else. The \gls{ca} hands out a reference number and a secret, for example on paper or through a web portal; the end entity puts the reference in \texttt{senderKID}, so the \gls{ca} knows which secret to use. \gls{rfc}~9481 allows the old \texttt{PasswordBasedMac} of \gls{crmf} and recommends PBMAC1 instead, the \gls{mac} of \gls{pkcs}~\#5 (\gls{rfc}~8018), which derives the \gls{mac} key with \gls{pbkdf}2 (Section~\ref{sec:ch6-pbkdf2}) and then computes an \gls{hmac}. Its \gls{oid} is 1.2.840.113549.1.5.14.
+\end{itemize}
+
+A \gls{mac} from a password has the weakness of every password-based key: anyone who captures one message can try passwords offline, as fast as they can compute \gls{pbkdf}2, without talking to the \gls{ca}. The iteration count slows each guess down, but only a secret with enough entropy stops the search. The secrets for \gls{cmp} should therefore be random, 20 or more characters generated by the \gls{ca}, used once, and expire soon. \gls{rfc}~9810 adds a third kind for \gls{kem} keys, a \gls{mac} with a key that the two sides agree with a \gls{kem}, described in Section~\ref{sec:ch12-pq}.
+
+\begin{table}[H]
+\caption{The message types of a CMP body (RFC 9810), with their numbers}
+\label{tab:ch12-cmp-bodies}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{5.3cm}}
+\hline
+\textbf{Purpose} & \textbf{Request and response} & \textbf{Use} \\ \hline\hline
+Initial enrolment & ir (0), ip (1) & First certificate from this CA, authenticated by a shared secret or an external certificate \\ \hline
+More certificates & cr (2), cp (3); p10cr (4), cp & Another certificate for an entity that already has one; p10cr carries a PKCS \#10 request \\ \hline
+Key update & kur (7), kup (8) & A new certificate for a new key, signed with the old certificate's key \\ \hline
+Revocation & rr (11), rp (12) & Ask the CA to revoke a certificate \\ \hline
+Confirmation & certConf (24), pkiconf (19) & The end entity accepts the certificate, with its hash; the CA acknowledges \\ \hline
+Polling & pollReq (25), pollRep (26) & Ask again later when the CA needs time, for example for a person to approve \\ \hline
+POP challenge & popdecc (5), popdecr (6) & The direct method: a challenge encrypted to the new key and its answer \\ \hline
+Others & krr (9), krp (10); ccr (13), ccp (14); genm (21), genp (22); error (23); nested (20); announcements (15 to 18) & Key recovery, cross-certification, general messages (for example to fetch CA certificates), errors, messages wrapped by an RA, CA and CRL announcements \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\caption{A CMP enrolment takes two round trips (left). Every message is protected by a MAC or a signature over its header and body, so the end entity and the CA authenticate each other at every step (right)}
+\label{fig:ch12-cmp}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  arr/.style={-{Latex[length=1.5mm]}},
+]
+% ---------------- Panel 1: sequence ----------------
+\begin{scope}[xshift=0cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-5.2);
+\node[font=\small\bfseries] at (3.3,0.7) {Enrolment: ir, ip, certConf, pkiconf};
+\node[dgray,minimum width=1.6cm] (ee) at (0.8,0) {end entity};
+\node[dgray,minimum width=1.6cm] (ca) at (5.8,0) {CA};
+\draw[gray] (ee.south) -- (0.8,-4.95);
+\draw[gray] (ca.south) -- (5.8,-4.95);
+\draw[arr] (0.8,-0.85) -- node[above] {ir: CRMF request, POP, nonce $n_1$} (5.8,-0.85);
+\node[fill=white,inner sep=1pt,font=\scriptsize\itshape] at (3.3,-1.4) {CA checks MAC, POP, policy};
+\draw[arr] (5.8,-2.3) -- node[above] {ip: certificate, caPubs, $n_1$, $n_2$} (0.8,-2.3);
+\node[fill=white,inner sep=1pt,font=\scriptsize\itshape] at (3.3,-2.85) {EE checks MAC, nonce, certificate};
+\draw[arr] (0.8,-3.75) -- node[above] {certConf: hash of certificate, $n_2$, $n_3$} (5.8,-3.75);
+\draw[arr] (5.8,-4.7) -- node[above] {pkiconf: $n_3$} (0.8,-4.7);
+\end{scope}
+% ---------------- Panel 2: protection ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-5.2);
+\node[font=\small\bfseries] at (3.3,0.7) {Protection of each message};
+\node[ddata,text width=2.4cm] (hd) at (1.4,-0.3) {header: names, protectionAlg, senderKID, nonces};
+\node[ddata,text width=2.4cm] (bd) at (5.0,-0.3) {body: ir, ip, certConf, ...};
+\node[dkey,text width=2.4cm] (sec) at (1.4,-2.2) {shared secret (PBMAC1) or private key};
+\node[dfn,text width=2.4cm] (mac) at (5.0,-2.2) {MAC or sign the DER of header and body};
+\draw[arr] (bd) -- (mac);
+\draw[arr] (hd.south east) -- (mac.north west);
+\draw[arr] (sec) -- (mac);
+\node[dout,text width=2.4cm] (pm) at (5.0,-4.1) {PKIMessage: header, body, protection};
+\draw[arr] (mac) -- (pm);
+\node[text width=2.4cm,align=left] at (1.4,-4.1) {the receiver recomputes it with the key named in senderKID};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\textbf{CMP with Bouncy Castle.} \texttt{ProtectedPKIMessageBuilder} builds a message from the header fields and a body, and \texttt{build} protects it with a \texttt{MacCalculator} or a \texttt{ContentSigner}. On the receiving side, \texttt{ProtectedPKIMessage} checks the protection. The bodies have their own builders: \texttt{CertificateReqMessagesBuilder} for a request, \texttt{CertificateRepMessageBuilder} and \texttt{CertificateResponseBuilder} for a response, and \texttt{CertificateConfirmationContentBuilder} for the confirmation. PBMAC1 is in \texttt{org.bouncycastle.pkcs.jcajce}: \texttt{JcePBMac1CalculatorBuilder} computes it and \texttt{JcePBMac1CalculatorProviderBuilder} verifies it.
+
+Listing~\ref{lst:ch12-cmp} runs a whole enrolment in memory, with every message protected by PBMAC1 with HMAC-SHA256 and 10,000 iterations. Alice sends an \texttt{ir} with a signature \gls{pop}; the \gls{ca} checks the \gls{mac} and the \gls{pop}, issues a certificate and sends it in an \texttt{ip} with its own certificate in \texttt{caPubs}; Alice checks the reply and confirms; the \gls{ca} checks the hash and sends \texttt{pkiconf}. Before the real request, an attacker sends the same request protected with a guessed secret.
+
+\captionof{listing}{A CMP enrolment protected by PBMAC1: ir, ip, certConf and pkiconf (Bouncy Castle)}
+\label{lst:ch12-cmp}
+\begin{minted}{java}
+package com.crypto.ch12;
+
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.SecureRandom;
+import java.security.Security;
+import java.security.spec.ECGenParameterSpec;
+import java.util.Arrays;
+import java.util.Date;
+import javax.security.auth.x500.X500Principal;
+
+import org.bouncycastle.asn1.DERNull;
+import org.bouncycastle.asn1.cmp.PKIBody;
+import org.bouncycastle.asn1.cmp.PKIStatus;
+import org.bouncycastle.asn1.cmp.PKIStatusInfo;
+import org.bouncycastle.asn1.crmf.CertTemplate;
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.cert.X509CertificateHolder;
+import org.bouncycastle.cert.X509v3CertificateBuilder;
+import org.bouncycastle.cert.cmp.CertificateConfirmationContent;
+import org.bouncycastle.cert.cmp.CertificateConfirmationContentBuilder;
+import org.bouncycastle.cert.cmp.GeneralPKIMessage;
+import org.bouncycastle.cert.cmp.ProtectedPKIMessage;
+import org.bouncycastle.cert.cmp.ProtectedPKIMessageBuilder;
+import org.bouncycastle.cert.crmf.CertificateRepMessage;
+import org.bouncycastle.cert.crmf.CertificateRepMessageBuilder;
+import org.bouncycastle.cert.crmf.CertificateReqMessages;
+import org.bouncycastle.cert.crmf.CertificateReqMessagesBuilder;
+import org.bouncycastle.cert.crmf.CertificateRequestMessage;
+import org.bouncycastle.cert.crmf.CertificateResponse;
+import org.bouncycastle.cert.crmf.CertificateResponseBuilder;
+import org.bouncycastle.cert.crmf.jcajce.JcaCertificateRequestMessageBuilder;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.operator.DigestCalculatorProvider;
+import org.bouncycastle.operator.MacCalculator;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder;
+import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder;
+import org.bouncycastle.pkcs.jcajce.JcePBMac1CalculatorBuilder;
+import org.bouncycastle.pkcs.jcajce.JcePBMac1CalculatorProviderBuilder;
+
+/** One CMP (RFC 9810) enrolment: ir, ip, certConf, pkiConf, protected by PBMAC1. */
+public class CmpExchange {
+
+    static final char[] SECRET = "9F3K-initial-auth-secret".toCharArray();
+    static final GeneralName EE = new GeneralName(new X500Name("CN=Alice,O=Example"));
+    static final GeneralName CA = new GeneralName(new X500Name("CN=Demo CA"));
+    static final SecureRandom RANDOM = new SecureRandom();
+
+    static byte[] nonce() {
+        byte[] n = new byte[16];
+        RANDOM.nextBytes(n);
+        return n;
+    }
+
+    static MacCalculator pbmac1(char[] secret) throws Exception {
+        return new JcePBMac1CalculatorBuilder("HmacSHA256", 256)
+            .setPrf(JcePBMac1CalculatorBuilder.PRF_SHA256)
+            .setIterationCount(10_000).build(secret);
+    }
+
+    static ProtectedPKIMessage receive(String name, byte[] der) throws Exception {
+        ProtectedPKIMessage m = new ProtectedPKIMessage(new GeneralPKIMessage(der));
+        // hasPasswordBasedMacProtection() is false for PBMAC1 in BC 1.87
+        boolean pbmac1 = m.getProtectionAlgorithm().getAlgorithm()
+            .equals(PKCSObjectIdentifiers.id_PBMAC1);
+        boolean ok = pbmac1 && m.verify(
+            new JcePBMac1CalculatorProviderBuilder().build(), SECRET);
+        System.out.printf("%-9s %4d bytes, body %2d, PBMAC1 %b, MAC valid %b%n",
+            name, der.length, m.getBody().getType(), pbmac1, ok);
+        return m;
+    }
+
+    static byte[] ir(byte[] tid, byte[] nonce, CertificateReqMessages reqs,
+            char[] secret) throws Exception {
+        return new ProtectedPKIMessageBuilder(EE, CA)
+            .setTransactionID(tid).setSenderNonce(nonce).setMessageTime(new Date())
+            .setSenderKID("ref-0017".getBytes())  // tells the CA which secret
+            .setBody(PKIBody.TYPE_INIT_REQ, reqs)
+            .build(pbmac1(secret)).toASN1Structure().getEncoded();
+    }
+
+    static X509CertificateHolder certificate(X500Name issuer, PrivateKey caKey,
+            X500Name subject, SubjectPublicKeyInfo key, boolean ca) throws Exception {
+        long now = System.currentTimeMillis();
+        X509v3CertificateBuilder b = new X509v3CertificateBuilder(issuer,
+            new BigInteger(64, RANDOM), new Date(now),
+            new Date(now + 90 * 86_400_000L), subject, key)
+            .addExtension(Extension.basicConstraints, true, new BasicConstraints(ca));
+        return b.build(new JcaContentSignerBuilder("SHA384withECDSA").build(caKey));
+    }
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(new ECGenParameterSpec("secp384r1"));
+        KeyPair caKeys = kpg.generateKeyPair();
+        X500Name caName = X500Name.getInstance(CA.getName());
+        X509CertificateHolder caCert = certificate(caName, caKeys.getPrivate(),
+            caName, SubjectPublicKeyInfo.getInstance(caKeys.getPublic().getEncoded()),
+            true);
+        DigestCalculatorProvider digests =
+            new JcaDigestCalculatorProviderBuilder().build();
+
+        // End entity: a new key and an initialization request (ir)
+        kpg.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair ee = kpg.generateKeyPair();
+        CertificateReqMessagesBuilder reqs = new CertificateReqMessagesBuilder();
+        reqs.addRequest(new JcaCertificateRequestMessageBuilder(BigInteger.ONE)
+            .setSubject(new X500Principal("CN=Alice, O=Example"))
+            .setPublicKey(ee.getPublic())
+            .setProofOfPossessionSigningKeySigner(
+                new JcaContentSignerBuilder("SHA256withECDSA").build(ee.getPrivate()))
+            .build());
+        byte[] tid = nonce(), n1 = nonce();
+        CertificateReqMessages body = reqs.build();
+        byte[] irDer = ir(tid, n1, body, SECRET);
+        byte[] forged = ir(tid, n1, body, "guess".toCharArray());
+
+        // CA: check the MAC, then the POP, then issue
+        receive("forged ir", forged);
+        ProtectedPKIMessage in = receive("ir", irDer);
+        CertificateRequestMessage req =
+            CertificateReqMessages.fromPKIBody(in.getBody()).getRequests()[0];
+        CertTemplate t = req.getCertTemplate();
+        System.out.println("  CA: POP signature " + req.isValidSigningKeyPOP(
+            new JcaContentVerifierProviderBuilder().build(t.getPublicKey())));
+        X509CertificateHolder issued = certificate(caName, caKeys.getPrivate(),
+            t.getSubject(), t.getPublicKey(), false);
+        byte[] n2 = nonce();
+        byte[] ipDer = new ProtectedPKIMessageBuilder(CA, EE)
+            .setTransactionID(tid).setRecipNonce(n1).setSenderNonce(n2)
+            .setBody(PKIBody.TYPE_INIT_REP, new CertificateRepMessageBuilder(caCert)
+                .addCertificateResponse(new CertificateResponseBuilder(
+                    req.getCertReqId(), new PKIStatusInfo(PKIStatus.granted))
+                    .withCertificate(issued).build())
+                .build())
+            .build(pbmac1(SECRET)).toASN1Structure().getEncoded();
+
+        // End entity: check the reply and confirm the certificate (certConf)
+        ProtectedPKIMessage ip = receive("ip", ipDer);
+        System.out.println("  EE: transactionID " + Arrays.equals(tid,
+            ip.getHeader().getTransactionID().getOctets()) + ", recipNonce "
+            + Arrays.equals(n1, ip.getHeader().getRecipNonce().getOctets()));
+        CertificateRepMessage rep = CertificateRepMessage.fromPKIBody(ip.getBody());
+        X509CertificateHolder trusted = rep.getX509Certificates()[0];  // caPubs
+        CertificateResponse r = rep.getResponses()[0];
+        X509CertificateHolder mine =
+            new X509CertificateHolder(r.getCertificate().getX509v3PKCert());
+        System.out.println("  EE: status " + r.toASN1Structure().getStatus()
+            .getStatus() + " (granted), caPubs " + trusted.getSubject()
+            + ", certificate valid " + mine.isSignatureValid(
+                new JcaContentVerifierProviderBuilder().build(trusted)));
+        CertificateConfirmationContent conf =
+            new CertificateConfirmationContentBuilder()
+                .addAcceptedCertificate(mine, BigInteger.ONE).build(digests);
+        byte[] n3 = nonce();
+        byte[] confDer = new ProtectedPKIMessageBuilder(EE, CA)
+            .setTransactionID(tid).setRecipNonce(n2).setSenderNonce(n3)
+            .setBody(PKIBody.TYPE_CERT_CONFIRM, conf)
+            .build(pbmac1(SECRET)).toASN1Structure().getEncoded();
+
+        // CA: the hash must match the certificate it issued; then pkiConf
+        ProtectedPKIMessage cc = receive("certConf", confDer);
+        System.out.println("  CA: certHash of " + conf.toASN1Structure()
+            .toCertStatusArray()[0].getCertHash().getOctets().length
+            + " bytes matches " + CertificateConfirmationContent.fromPKIBody(
+                cc.getBody()).getStatusMessages()[0].isVerified(issued, digests));
+        byte[] pkiConf = new ProtectedPKIMessageBuilder(CA, EE)
+            .setTransactionID(tid).setRecipNonce(n3)
+            .setBody(new PKIBody(PKIBody.TYPE_CONFIRM, DERNull.INSTANCE))
+            .build(pbmac1(SECRET)).toASN1Structure().getEncoded();
+        receive("pkiConf", pkiConf);
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of CmpExchange (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch12-cmp-output}
+\begin{minted}[linenos=false]{text}
+forged ir  513 bytes, body  0, PBMAC1 true, MAC valid false
+ir         513 bytes, body  0, PBMAC1 true, MAC valid true
+  CA: POP signature true
+ip        1022 bytes, body  1, PBMAC1 true, MAC valid true
+  EE: transactionID true, recipNonce true
+  EE: status 0 (granted), caPubs CN=Demo CA, certificate valid true
+certConf   327 bytes, body 24, PBMAC1 true, MAC valid true
+  CA: certHash of 48 bytes matches true
+pkiConf    251 bytes, body 19, PBMAC1 true, MAC valid true
+\end{minted}
+\end{listing}
+
+The forged request has the same size and structure as the real one, but its \gls{mac} does not verify (Listing~\ref{lst:ch12-cmp-output}), so the \gls{ca} rejects it before it looks at the body. Each message then checks out in turn: the \gls{pop} signature in the request, the transaction and the nonce in the response, the certificate under the \gls{ca} certificate from \texttt{caPubs}, and the 48-byte hash in the confirmation, SHA-384 because the certificate is signed with SHA384withECDSA. The header and the protection cost about 250 bytes in every message: \texttt{pkiconf}, whose body is empty, is 251 bytes.
+
+Two details of \gls{bc}~1.87 are worth knowing. \texttt{ProtectedPKIMessage.hasPasswordBasedMacProtection()} returns \texttt{true} only for the old \texttt{PasswordBasedMac}, not for PBMAC1, so the program checks the \gls{oid} of the protection algorithm instead. And \texttt{CertificateReqMessagesBuilder.build()} empties the builder's list of requests, so the program builds the body once and uses it for both messages.
+
+Trusting the \gls{ca} certificate from \texttt{caPubs} is safe here only because the message that carries it is protected with the secret that Alice got out of band: an attacker without the secret cannot send her a different \gls{ca}. When the protection is a signature instead, the end entity must already trust the signer by other means.
+
+\subsection{CMC and SCEP}
+\label{sec:ch12-cmc}
+
+\textbf{CMC.} \gls{cmc} carries the same requests as \gls{cmp}, \gls{pkcs}~\#10 or \gls{crmf}, but wraps them in \gls{cms} instead of messages of its own: a request is a \texttt{SignedData} whose content holds the requests and a list of controls, and the response is a \texttt{SignedData} with the certificates. Encryption, where needed, is a \gls{cms} \texttt{EnvelopedData}. It was written for products that already spoke \gls{cms}, and it is used mostly by enterprise \glspl{ca}, for example the Microsoft certificate services, and by \gls{est}'s optional \texttt{/fullcmc} operation.
+
+In July 2026, \gls{rfc}~10002 (the protocol), \gls{rfc}~10003 (transport over \gls{http}, files and mail) and \gls{rfc}~10004 (compliance) replaced \gls{rfc}~5272, 5273, 5274 and their update \gls{rfc}~6402. The new versions add \texttt{AuthEnvelopedData}, so that a request or an archived private key can be encrypted with authenticated encryption such as \gls{aes}-\gls{gcm}; replace SHA-1 with HMAC-SHA256 in the proof of possession for encryption keys; and give a worked example of proof of possession for a \gls{kem} certificate (Appendix~B.3 of \gls{rfc}~10002). \gls{bc} has \gls{cmc} at the \gls{asn1} level, in \texttt{org.bouncycastle.asn1.cmc}; the \gls{jdk} has nothing.
+
+\textbf{SCEP.} \gls{scep} was designed by Cisco around 2000 for routers and is still common in mobile device management, where it enrols phones and laptops, and in network equipment. It was published as \gls{rfc}~8894 only in 2020, as an informational document, not a standard. A request is a \gls{pkcs}~\#10 request, encrypted in a \gls{cms} \texttt{EnvelopedData} to the \gls{ca} and signed in a \texttt{SignedData}. Before it has a certificate, the client signs with a self-signed one. It authenticates with the \texttt{challengePassword} attribute of the request, a secret that the \gls{ca} hands out and that \gls{rfc}~8894 recommends to be single use. The messages are few: \texttt{PKCSReq} and \texttt{RenewalReq} ask for a certificate, \texttt{CertPoll} asks whether a pending request is done, \texttt{GetCert} and \texttt{GetCRL} fetch a certificate or a \gls{crl}, and \texttt{GetCACaps} asks which algorithms the server supports. \gls{rfc}~8894 brought \gls{aes} and SHA-2 to a protocol that had used \gls{des} and \gls{md5}, but the design is old. The challenge password is protected only by the encryption to the \gls{ca}, the client cannot prove possession of a key that cannot sign, and there is no post-quantum work. Use it where devices support nothing else, and prefer \gls{est} or \gls{cmp} for new systems. \gls{bc} and the \gls{jdk} do not implement \gls{scep}.
+
+\subsection{Enrolment over Secure Transport}
+\label{sec:ch12-est}
+
+\gls{est} takes the opposite approach to \gls{cmp}: it leaves security to \gls{tls} and keeps the messages simple. \gls{rfc}~7030 (2013) defines it as a few \gls{https} operations under \texttt{/.well-known/est/} (Table~\ref{tab:ch12-est-ops}), with a \gls{pkcs}~\#10 request as the body of a POST and certificates returned as a certs-only \gls{cms} \texttt{SignedData}, a \texttt{SignedData} with certificates and no signers, encoded in base64. \gls{rfc}~8951 (2020) clarified the encoding and the \gls{http} details, and \gls{rfc}~9908 (January 2026) rewrote the description of the \gls{csr} attributes. \gls{rfc}~9148 (2022) runs \gls{est} over \gls{coap} and \gls{dtls} for constrained devices.
+
+\begin{table}[htbp]
+\caption{The operations of EST (RFC 7030), all under the path /.well-known/est/}
+\label{tab:ch12-est-ops}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{1.8cm}>{\raggedright\arraybackslash}p{8.4cm}}
+\hline
+\textbf{Operation} & \textbf{Support} & \textbf{What it does} \\ \hline\hline
+cacerts (GET) & required & Returns the current CA certificates; the client uses them as its trust anchors \\ \hline
+simpleenroll (POST) & required & Takes a PKCS \#10 request and returns a certificate \\ \hline
+simplereenroll (POST) & required & The same for renewal or rekey, authenticated with the current certificate \\ \hline
+csrattrs (GET) & optional & Says what the request must contain: key type, curve, signature algorithm, names, attributes \\ \hline
+serverkeygen (POST) & optional & The server makes the key pair and returns the private key with the certificate \\ \hline
+fullcmc (POST) & optional & Takes a full CMC request, for anything the simple operations cannot do \\ \hline
+\end{tabular}
+\end{table}
+
+\textbf{Authentication.} \gls{tls} authenticates the server: the client must check the server's certificate against an \gls{est} trust anchor, configured in advance or obtained with \texttt{cacerts} and confirmed by a person or out of band. The client authenticates with a \gls{tls} client certificate when it has one, for example one installed by the manufacturer or the certificate being renewed, or otherwise with an \gls{http} user name and password, as Basic or Digest authentication, given to it in advance. Figure~\ref{fig:ch12-est} shows both steps.
+
+\begin{figure}[htbp]
+\caption{EST in two steps. The client gets the CA certificates and the CSR attributes (left), then sends a PKCS \#10 request over TLS, authenticated with a password or a client certificate (right)}
+\label{fig:ch12-est}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  arr/.style={-{Latex[length=1.5mm]}},
+]
+% ---------------- Panel 1: bootstrap ----------------
+\begin{scope}[xshift=0cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.4);
+\node[font=\small\bfseries] at (3.3,0.7) {Prepare: trust and attributes};
+\node[dgray,minimum width=1.6cm] at (0.8,0) {client};
+\node[dgray,minimum width=1.6cm] at (5.8,0) {EST server};
+\draw[gray] (0.8,-0.38) -- (0.8,-3.55);
+\draw[gray] (5.8,-0.38) -- (5.8,-3.55);
+\draw[arr] (0.8,-0.95) -- node[above] {GET /cacerts} (5.8,-0.95);
+\draw[arr] (5.8,-1.75) -- node[above] {CA certificates (certs-only CMS)} (0.8,-1.75);
+\draw[arr] (0.8,-2.55) -- node[above] {GET /csrattrs} (5.8,-2.55);
+\draw[arr] (5.8,-3.35) -- node[above] {key type, curve, algorithm, names} (0.8,-3.35);
+\node[text width=5.6cm,align=center,font=\scriptsize\itshape] at (3.3,-3.95) {the CA certificate is checked out of band};
+\end{scope}
+% ---------------- Panel 2: enrol ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.4);
+\node[font=\small\bfseries] at (3.3,0.7) {Enrol: TLS, then a CSR};
+\node[dgray,minimum width=1.6cm] at (0.8,0) {client};
+\node[dgray,minimum width=1.6cm] at (5.8,0) {EST server};
+\draw[gray] (0.8,-0.38) -- (0.8,-4.15);
+\draw[gray] (5.8,-0.38) -- (5.8,-4.15);
+\draw[arr,{Latex[length=1.5mm]}-{Latex[length=1.5mm]}] (0.8,-0.95) -- node[above] {TLS: server certificate checked} (5.8,-0.95);
+\draw[arr] (0.8,-1.75) -- node[above] {POST /simpleenroll: PKCS \#10} (5.8,-1.75);
+\draw[arr] (5.8,-2.55) -- node[above] {401: password needed} (0.8,-2.55);
+\draw[arr] (0.8,-3.35) -- node[above] {again, with user and password} (5.8,-3.35);
+\draw[arr] (5.8,-4.0) -- node[above] {certificate} (0.8,-4.0);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\textbf{Proof of possession and the TLS session.} The \gls{pkcs}~\#10 signature proves that the client holds the new key, and \gls{tls} proves who the client is, but nothing ties the two together: a client with valid credentials could send a request signed by another device. \gls{rfc}~7030 closes this gap by putting the \gls{tls} session's \texttt{tls-unique} value (\gls{rfc}~5929), taken from the Finished message, into the \texttt{challengePassword} attribute of the request, so that the signature covers a value of this session. A server asks for it by listing \texttt{challengePassword} in its \gls{csr} attributes. \texttt{tls-unique} does not exist in \gls{tls}~1.3, which has a keying material exporter instead. \gls{rfc}~9266 (2022) defines the \texttt{tls-exporter} channel binding for \gls{tls}~1.3, and \gls{rfc}~9148 uses it for \gls{est} over \gls{coap}, but no \gls{rfc} yet does so for \gls{est} over \gls{https}. The \gls{jdk} exports keying material since \gls{jdk}~25, with \texttt{ExtendedSSLSession.exportKeyingMaterialData}, but \gls{bc}'s \gls{est} client has no option to use it. Until a standard says how, an \gls{est} server on \gls{tls}~1.3 has to rely on the client's authentication alone, or require the full \gls{cmc} operation, which has its own way to link identity and possession.
+
+\textbf{CSR attributes.} The \texttt{csrattrs} response is a sequence in which each element is either an \gls{oid} alone, meaning ``include this'', or an attribute with values, meaning ``use these values''. \gls{rfc}~9908 replaced the loose description of \gls{rfc}~7030, under which clients and servers read the same response differently, and its examples use the second form for the key type: Section~5.5 asks for a challenge password, an \gls{ec} key on P-384, a serial number in the subject and ECDSA with SHA-384, in 48 bytes of \gls{der}.
+
+\textbf{EST with Java.} The \gls{jdk} has no \gls{est} client, but an \gls{est} server needs only \gls{https}, and the \gls{jdk}'s \texttt{com.sun.net.httpserver.HttpsServer} is enough for a test. \gls{bc} has a client in \texttt{org.bouncycastle.est} (in \texttt{bcpkix}): \texttt{JsseESTServiceBuilder} makes an \texttt{ESTService} over \gls{jsse}, whose methods \texttt{getCACerts}, \texttt{getCSRAttributes}, \texttt{simpleEnroll} and \texttt{simpleEnrollPoP} map to the operations; \texttt{JcaHttpAuthBuilder} adds Basic or Digest authentication. It has no server.
+
+Listing~\ref{lst:ch12-est} runs both on one machine. The server has a \gls{tls} certificate from a P-384 \gls{ca} and three operations: \texttt{cacerts}, \texttt{csrattrs}, which returns the example of \gls{rfc}~9908 Section~5.5, and \texttt{simpleenroll}, which requires a password, verifies the request and issues a certificate. The client trusts only the \gls{ca} certificate, which it got out of band, reads the \gls{csr} attributes and follows them: a P-384 key, SHA384withECDSA and a serial number in the subject. It first sends the wrong password. The \gls{bc} client needs the \texttt{realm} of the \texttt{WWW-Authenticate} header in quotes, as the \gls{http} specification requires; without them, it fails to parse the header.
+
+\captionof{listing}{An EST server built on the JDK's HttpsServer, and the Bouncy Castle EST client}
+\label{lst:ch12-est}
+\begin{minted}{java}
+package com.crypto.ch12;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsExchange;
+import com.sun.net.httpserver.HttpsServer;
+import java.io.IOException;
+import java.math.BigInteger;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.Security;
+import java.security.cert.TrustAnchor;
+import java.security.cert.X509Certificate;
+import java.security.spec.ECGenParameterSpec;
+import java.util.Base64;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.X509TrustManager;
+
+import org.bouncycastle.asn1.est.AttrOrOID;
+import org.bouncycastle.asn1.est.CsrAttrs;
+import org.bouncycastle.asn1.pkcs.Attribute;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.GeneralNames;
+import org.bouncycastle.cert.X509CertificateHolder;
+import org.bouncycastle.cert.X509v3CertificateBuilder;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.cms.CMSAbsentContent;
+import org.bouncycastle.cms.CMSException;
+import org.bouncycastle.cms.CMSSignedDataGenerator;
+import org.bouncycastle.est.CACertsResponse;
+import org.bouncycastle.est.ESTException;
+import org.bouncycastle.est.ESTService;
+import org.bouncycastle.est.EnrollmentResponse;
+import org.bouncycastle.est.jcajce.JcaHttpAuthBuilder;
+import org.bouncycastle.est.jcajce.JcaJceUtils;
+import org.bouncycastle.est.jcajce.JsseESTServiceBuilder;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.operator.OperatorCreationException;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder;
+import org.bouncycastle.pkcs.PKCS10CertificationRequest;
+import org.bouncycastle.pkcs.PKCSException;
+import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequest;
+import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
+import org.bouncycastle.util.CollectionStore;
+import org.bouncycastle.util.Store;
+
+/** EST (RFC 7030) with a small JDK HttpsServer as the server and BC as the client. */
+public class EstEnrol {
+
+    static final String CSR_ATTRS =                       // RFC 9908, Section 5.5
+        "MC4GCSqGSIb3DQEJBzASBgcqhkjOPQIBMQcGBSuBBAAiBgNVBAUGCCqGSM49BAMD";
+    static final String USER = "device-17";
+    static final char[] PASSWORD = "one-time-secret".toCharArray();
+    static final String EST = "/.well-known/est/";
+    static final Map<String, String> NAMES = Map.of(
+        "1.2.840.113549.1.9.7", "challengePassword",
+        "1.2.840.10045.2.1", "ecPublicKey",
+        "1.3.132.0.34", "secp384r1",
+        "2.5.4.5", "serialNumber",
+        "1.2.840.10045.4.3.3", "ecdsa-with-SHA384");
+
+    static KeyPair ecKeys(String curve) throws GeneralSecurityException {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(new ECGenParameterSpec(curve));
+        return kpg.generateKeyPair();
+    }
+
+    static X509CertificateHolder issue(X500Name issuer, PrivateKey caKey,
+            X500Name subject, PublicKey key, boolean ca, String dns)
+            throws IOException, OperatorCreationException {
+        long now = System.currentTimeMillis();
+        X509v3CertificateBuilder b = new JcaX509v3CertificateBuilder(issuer,
+            new BigInteger(64, new SecureRandom()), new Date(now - 60_000),
+            new Date(now + 30L * 86_400_000), subject, key)
+            .addExtension(Extension.basicConstraints, true, new BasicConstraints(ca));
+        if (dns != null) {
+            b.addExtension(Extension.subjectAlternativeName, false,
+                new GeneralNames(new GeneralName(GeneralName.dNSName, dns)));
+        }
+        return b.build(new JcaContentSignerBuilder("SHA384withECDSA").build(caKey));
+    }
+
+    static byte[] certsOnly(X509CertificateHolder... certs) throws IOException {
+        try {                                 // a SignedData with no signers
+            CMSSignedDataGenerator gen = new CMSSignedDataGenerator();
+            gen.addCertificates(new CollectionStore<>(List.of(certs)));
+            return gen.generate(new CMSAbsentContent()).getEncoded();
+        } catch (CMSException e) {
+            throw new IOException(e);
+        }
+    }
+
+    static void reply(HttpExchange ex, String type, byte[] der) throws IOException {
+        byte[] body = Base64.getMimeEncoder().encode(der);
+        ex.getResponseHeaders().add("Content-Type", type);
+        ex.getResponseHeaders().add("Content-Transfer-Encoding", "base64");
+        ex.sendResponseHeaders(200, body.length);
+        ex.getResponseBody().write(body);
+        ex.close();
+    }
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        KeyPair caKeys = ecKeys("secp384r1");
+        X500Name caName = new X500Name("CN=Demo EST CA");
+        X509CertificateHolder caCert = issue(caName, caKeys.getPrivate(), caName,
+            caKeys.getPublic(), true, null);
+        KeyPair tlsKeys = ecKeys("secp256r1");
+        X509CertificateHolder tlsCert = issue(caName, caKeys.getPrivate(),
+            new X500Name("CN=localhost"), tlsKeys.getPublic(), false, "localhost");
+        JcaX509CertificateConverter conv = new JcaX509CertificateConverter();
+        X509Certificate caX509 = conv.getCertificate(caCert);
+
+        // The server: TLS with its own key, and three EST operations
+        KeyStore ks = KeyStore.getInstance("PKCS12");
+        ks.load(null, null);
+        ks.setKeyEntry("tls", tlsKeys.getPrivate(), PASSWORD,
+            new X509Certificate[] { conv.getCertificate(tlsCert), caX509 });
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance("PKIX");
+        kmf.init(ks, PASSWORD);
+        SSLContext tls = SSLContext.getInstance("TLS");
+        tls.init(kmf.getKeyManagers(), null, null);
+        HttpsServer server = HttpsServer.create(
+            new InetSocketAddress("localhost", 0), 0);
+        server.setHttpsConfigurator(new HttpsConfigurator(tls));
+
+        byte[] caCerts = certsOnly(caCert);
+        byte[] csrAttrs = Base64.getDecoder().decode(CSR_ATTRS);
+        server.createContext(EST + "cacerts",
+            ex -> reply(ex, "application/pkcs7-mime", caCerts));
+        server.createContext(EST + "csrattrs",
+            ex -> reply(ex, "application/csrattrs", csrAttrs));
+        server.createContext(EST + "simpleenroll", ex -> {
+            String basic = "Basic " + Base64.getEncoder().encodeToString(
+                (USER + ":" + new String(PASSWORD)).getBytes(StandardCharsets.UTF_8));
+            if (!basic.equals(ex.getRequestHeaders().getFirst("Authorization"))) {
+                ex.getResponseHeaders()
+                    .add("WWW-Authenticate", "Basic realm=\"est\"");
+                ex.sendResponseHeaders(401, -1);
+                ex.close();
+                return;
+            }
+            try {
+                byte[] body = ex.getRequestBody().readAllBytes();
+                JcaPKCS10CertificationRequest csr = new JcaPKCS10CertificationRequest(
+                    Base64.getMimeDecoder().decode(body));
+                boolean pop = csr.isSignatureValid(
+                    new JcaContentVerifierProviderBuilder()
+                        .build(csr.getSubjectPublicKeyInfo()));
+                System.out.println("server: " + ((HttpsExchange) ex).getSSLSession()
+                    .getProtocol() + ", user " + USER + ", CSR signature " + pop);
+                X509CertificateHolder cert = issue(caName, caKeys.getPrivate(),
+                    csr.getSubject(), csr.getPublicKey(), false, null);
+                reply(ex, "application/pkcs7-mime; smime-type=certs-only",
+                    certsOnly(cert));
+            } catch (GeneralSecurityException | OperatorCreationException
+                    | PKCSException e) {
+                throw new IOException(e);
+            }
+        });
+        server.start();
+        try {
+            client("localhost:" + server.getAddress().getPort(), caX509);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    static void client(String url, X509Certificate caX509) throws Exception {
+        // The client trusts the CA, whose certificate it got out of band
+        X509TrustManager[] trust = JcaJceUtils.getCertPathTrustManager(
+            Set.of(new TrustAnchor(caX509, null)), null);
+        ESTService est = new JsseESTServiceBuilder(url, trust).build();
+
+        CACertsResponse cacerts = est.getCACerts();
+        for (X509CertificateHolder c
+                : cacerts.getCertificateStore().getMatches(null)) {
+            System.out.println("cacerts:      " + c.getSubject());
+        }
+
+        CsrAttrs attrs = CsrAttrs.getInstance(
+            est.getCSRAttributes().getAttributesResponse().getEncoded());
+        String curve = null, sigAlg = null;
+        for (AttrOrOID a : attrs.getAttrOrOIDs()) {
+            if (a.isOid()) {                      // an OID alone: a requirement
+                String oid = a.getOid().getId();
+                System.out.println("csrattrs:     " + NAMES.get(oid));
+                if (oid.equals("1.2.840.10045.4.3.3")) {
+                    sigAlg = "SHA384withECDSA";
+                }
+            } else {                              // an attribute with values
+                Attribute at = a.getAttribute();
+                curve = at.getAttributeValues()[0].toString();
+                String type = at.getAttrType().getId();
+                System.out.println("csrattrs:     " + NAMES.get(type) + " on "
+                    + NAMES.get(curve));
+            }
+        }
+
+        KeyPair device = ecKeys(curve);
+        PKCS10CertificationRequest csr = new JcaPKCS10CertificationRequestBuilder(
+            new X500Name("CN=" + USER + ", SERIALNUMBER=SN-0042"), device.getPublic())
+            .build(new JcaContentSignerBuilder(sigAlg).build(device.getPrivate()));
+        System.out.println("client CSR:   " + csr.getSubject() + ", " + sigAlg
+            + ", no challengePassword");
+
+        try {
+            est.simpleEnroll(false, csr,
+                new JcaHttpAuthBuilder(USER, "guess".toCharArray()).build());
+        } catch (ESTException e) {
+            System.out.println("wrong password: HTTP " + e.getStatusCode());
+        }
+
+        EnrollmentResponse r = est.simpleEnroll(false, csr,
+            new JcaHttpAuthBuilder(USER, PASSWORD).build());
+        Store<X509CertificateHolder> issued = r.getStore();
+        X509CertificateHolder holder = issued.getMatches(null).iterator().next();
+        new JcaX509CertificateConverter().getCertificate(holder)
+            .verify(caX509.getPublicKey());
+        System.out.println("enrolled:     " + r.isCompleted() + ", "
+            + holder.getSubject() + ", issued by " + holder.getIssuer());
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of EstEnrol (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch12-est-output}
+\begin{minted}[linenos=false]{text}
+cacerts:      CN=Demo EST CA
+csrattrs:     challengePassword
+csrattrs:     ecPublicKey on secp384r1
+csrattrs:     serialNumber
+csrattrs:     ecdsa-with-SHA384
+client CSR:   CN=device-17,SERIALNUMBER=SN-0042, SHA384withECDSA, no challengePassword
+wrong password: HTTP 401
+server: TLSv1.3, user device-17, CSR signature true
+enrolled:     true, CN=device-17,SERIALNUMBER=SN-0042, issued by CN=Demo EST CA
+\end{minted}
+\end{listing}
+
+The client reads the four requirements of the example and follows three (Listing~\ref{lst:ch12-est-output}). It leaves out the challenge password, which in \gls{est} means the \texttt{tls-unique} value, because the connection is \gls{tls}~1.3 and has none. The wrong password gets \gls{http} 401, the right one a certificate that verifies under the \gls{ca} the client trusts. In production, the password would be a one-time value for this device, and the server would check the requested names against the device's record before it issues anything.
+
+\textbf{ACME.} For public \gls{tls} certificates, \gls{acme} (\gls{rfc}~8555) has replaced manual requests. It is covered with the Web \gls{pki} in Section~\ref{sec:ch9-acme}: the client proves control of each domain with a challenge, and then sends a \gls{pkcs}~\#10 request, in base64url, in the \texttt{finalize} call of its order. The \gls{ca} takes only the public key and the names from the request; everything else follows the \gls{ca}'s profile. Renewal Information (\gls{ari}, \gls{rfc}~9773) tells the client when to renew. Inside a company, \gls{acme} also works with a private \gls{ca}, such as Smallstep's \texttt{step-ca} or HashiCorp Vault, which makes it a fourth choice next to \gls{est}, \gls{cmp} and \gls{scep} wherever the clients are servers with domain names.
+
+\subsection{Post-Quantum Certification Requests}
+\label{sec:ch12-pq}
+
+A quantum computer threatens certificate management in three places. With Shor's algorithm (Section~\ref{sec:ch1-pq}), an attacker who recovers a \gls{ca}'s \gls{rsa} or elliptic curve key no longer needs to send any request: it issues certificates itself. The same attack on a requester's key lets it sign requests in the requester's name, or protect \gls{cmp} messages with the requester's certificate, and so renew or revoke certificates that are not its own. And an attacker who records traffic today and breaks its key exchange later (harvest now, decrypt later) reads what was secret in it: the \gls{est} password in an \gls{http} header, a private key that \gls{est}'s \texttt{serverkeygen} sent to the client, or one that \gls{crmf}'s \texttt{pkiArchiveOptions} sent to the \gls{ca}. Grover's algorithm changes less: the hashes in a confirmation and the \glspl{mac} of \gls{cmp} with 256-bit keys keep a large margin, but a password-based \gls{mac} is only as strong as the password, quantum computer or not.
+
+\subsubsection{The Standards and Their Support}
+\label{sec:ch12-pq-standards}
+
+Post-quantum keys enter the request formats in two ways. A signature key, \gls{mldsa} (Section~\ref{sec:ch7-pq-mldsa}), \gls{slhdsa} or a composite (Section~\ref{sec:ch7-pq-composite}), needs nothing new: its \texttt{SubjectPublicKeyInfo} and signature identifiers, the same as in certificates (Section~\ref{sec:ch9-pq}), go into a \gls{pkcs}~\#10 or \gls{crmf} request, and the self-signature is the \gls{pop}. An \gls{mlkem} key (Section~\ref{sec:ch8-kem}) cannot sign, so it cannot use the usual \gls{pop}, and new mechanisms were written for it. Table~\ref{tab:ch12-pq-standards} lists them with their status in December 2026.
+
+\begin{table}[htbp]
+\caption{Standards for post-quantum certification requests and their status in December 2026}
+\label{tab:ch12-pq-standards}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{6.0cm}>{\raggedright\arraybackslash}p{3.5cm}}
+\hline
+\textbf{Document} & \textbf{What it adds} & \textbf{Status} \\ \hline\hline
+RFC 9881, RFC 9909 & ML-DSA and SLH-DSA keys and signatures in X.509, and so in PKCS \#10 and CRMF & RFC, Oct.\ 2025 and Dec.\ 2025 \\ \hline
+RFC 10073 & Composite ML-DSA with RSA, ECDSA or EdDSA & RFC, Nov.\ 2026 \\ \hline
+RFC 9935 & ML-KEM keys in X.509 certificates; says nothing on how to request one & RFC, Mar.\ 2026 \\ \hline
+draft-ietf-lamps-pq-composite-kem & Composite ML-KEM keys & Draft, approved, in the RFC Editor queue \\ \hline
+RFC 9883 & privateKeyPossessionStatement: a KEM key's request signed with the subject's signature key & RFC, Oct.\ 2025 \\ \hline
+RFC 9810 & KEM keys in CMP: indirect POP with an encrypted certificate, direct POP with a challenge, and a KEM-based MAC for protection & RFC, July 2025 \\ \hline
+RFC 9629, RFC 9936 & KEMRecipientInfo and ML-KEM in CMS, which carry the encrypted certificate & RFC, Aug.\ 2024 and Mar.\ 2026 \\ \hline
+RFC 10002 & CMC with a direct POP example for KEM certificates (Appendix B.3) & RFC, July 2026 \\ \hline
+RFC 9964 & ML-DSA in JOSE and COSE, for example for ACME account keys & RFC, May 2026 \\ \hline
+\end{tabular}
+\end{table}
+
+\textbf{The JDK.} Since Java~24, \texttt{keytool} makes \gls{mldsa} and \gls{mlkem} keys, and \texttt{-certreq} writes a request signed with \gls{mldsa}. Listing~\ref{lst:ch12-pq-keytool} runs a whole \gls{mldsa} enrolment, and \texttt{CsrByHand} from Listing~\ref{lst:ch12-byhand} reads and verifies the \gls{mldsa} request without a change, because it names the algorithms by \gls{oid}. For an \gls{mlkem} key, \texttt{keytool} cannot write a request: it has no signature algorithm for the key, and stops with an error. Its \texttt{-signer} option takes another way: it issues the \gls{mlkem} certificate directly, signed by a key in the same key store, here Alice's \gls{mldsa} key, which is not a \gls{ca}. That certificate is useful for tests and for protocols between two parties who trust each other's signature keys, but no \gls{ca} is involved. The \gls{jdk} has no \gls{slhdsa} and no composites in Java~25.
+
+\captionof{listing}{An ML-DSA request with keytool, read by CsrByHand, and an ML-KEM key that keytool cannot request a certificate for (Java 25.0.5.1)}
+\label{lst:ch12-pq-keytool}
+\begin{minted}[linenos=false,breaklines]{text}
+$ keytool -genkeypair -keystore ca.p12 -storepass changeit -alias ca \
+    -keyalg ML-DSA-65 -dname "CN=Demo PQ CA" -ext bc:c -validity 3650
+Generating ML-DSA-65 key pair and self-signed certificate (ML-DSA-65) with a validity of 3,650 days
+	for: CN=Demo PQ CA
+$ keytool -genkeypair -keystore alice.p12 -storepass changeit -alias sig \
+    -keyalg ML-DSA-44 -dname "CN=Alice, O=Example"
+Generating ML-DSA-44 key pair and self-signed certificate (ML-DSA-44) with a validity of 90 days
+	for: CN=Alice, O=Example
+$ keytool -certreq -keystore alice.p12 -storepass changeit -alias sig \
+    -ext san=dns:alice.example -file sig.csr
+$ java com.crypto.ch12.CsrByHand sig.csr
+CSR                 sig.csr, 3895 bytes of DER
+version             0 (v1)
+subject             CN=Alice, O=Example
+key                 2.16.840.1.101.3.4.3.17 = ML-DSA, 1334-byte SPKI
+attribute           1.2.840.113549.1.9.14 extensionRequest
+  extension         2.5.29.14 subjectKeyIdentifier
+  extension         2.5.29.17 subjectAltName
+signature           2.16.840.1.101.3.4.3.17, 2420 bytes over 1453 bytes
+signature valid     true
+subject altered     false
+$ keytool -gencert -keystore ca.p12 -storepass changeit -alias ca \
+    -infile sig.csr -outfile sig.pem -rfc -ext honored=all
+$ keytool -exportcert -keystore ca.p12 -storepass changeit -alias ca \
+    -file ca.pem -rfc
+Certificate stored in file <ca.pem>
+$ keytool -importcert -keystore alice.p12 -storepass changeit -alias ca \
+    -file ca.pem -noprompt
+Certificate was added to keystore
+$ keytool -importcert -keystore alice.p12 -storepass changeit -alias sig \
+    -file sig.pem
+Certificate reply was installed in keystore
+$ keytool -genkeypair -keystore alice.p12 -storepass changeit -alias kem \
+    -keyalg ML-KEM-768 -dname "CN=Alice, O=Example" -signer sig
+Generating ML-KEM-768 key pair and a certificate (ML-DSA-44) issued by <sig> with a validity of 90 days
+	for: CN=Alice, O=Example
+$ keytool -certreq -keystore alice.p12 -storepass changeit -alias kem \
+    -file kem.csr
+keytool error: java.lang.Exception: Cannot derive signature algorithm
+\end{minted}
+
+\textbf{Bouncy Castle.} \gls{bc}~1.87 builds and verifies \gls{pkcs}~\#10 and \gls{crmf} requests with \gls{mldsa}, \gls{slhdsa} and the composites of \gls{rfc}~10073, with the classes of Sections~\ref{sec:ch12-pkcs10-bc} and~\ref{sec:ch12-crmf}. For \gls{mlkem} keys it has the attribute of \gls{rfc}~9883 (\texttt{PrivateKeyPossessionStatement}, under \texttt{X509AttributeIdentifiers.id\_at\_statementOfPossession}) and the \texttt{KEMRecipientInfo} of \gls{cms} (\texttt{JceKEMRecipientInfoGenerator} and \texttt{JceKEMEnvelopedRecipient}), which together with \texttt{CertificateResponseBuilder.withCertificate(CMSEnvelopedData)} make the indirect \gls{pop} of \gls{rfc}~9810. The \gls{kem}-based \gls{mac} of \gls{rfc}~9810 exists only as \gls{asn1} structures (\texttt{KemBMParameter} and \texttt{KemCiphertextInfo}), with no calculator yet.
+
+\subsubsection{The Size of a Request}
+\label{sec:ch12-pq-sizes}
+
+A post-quantum request carries a post-quantum public key and is signed with the matching signature, so it grows by both. Listing~\ref{lst:ch12-pq-sizes} builds the same \gls{pkcs}~\#10 request with classical and post-quantum algorithms, using the \gls{jdk} provider where it has the algorithm and \gls{bc} for \gls{slhdsa} and the composite, and verifies each.
+
+\captionof{listing}{The size of a PKCS \#10 request with classical and post-quantum signatures}
+\label{lst:ch12-pq-sizes}
+\begin{minted}{java}
+package com.crypto.ch12;
+
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Provider;
+import java.security.Security;
+import java.security.spec.ECGenParameterSpec;
+import java.security.spec.RSAKeyGenParameterSpec;
+
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder;
+import org.bouncycastle.pkcs.PKCS10CertificationRequest;
+import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
+
+/** The size of a PKCS#10 request for classical and post-quantum signatures. */
+public class PqCsrSizes {
+
+    static final Provider BC = new BouncyCastleProvider();
+
+    static void csr(String label, String keyAlg, String sigAlg, Provider p)
+            throws Exception {
+        KeyPairGenerator kpg = p == null ? KeyPairGenerator.getInstance(keyAlg)
+            : KeyPairGenerator.getInstance(keyAlg, p);
+        if (keyAlg.equals("EC")) {
+            kpg.initialize(new ECGenParameterSpec("secp256r1"));
+        } else if (keyAlg.equals("RSA")) {
+            kpg.initialize(
+                new RSAKeyGenParameterSpec(3072, RSAKeyGenParameterSpec.F4));
+        }
+        KeyPair kp = kpg.generateKeyPair();
+        JcaContentSignerBuilder signer = new JcaContentSignerBuilder(sigAlg);
+        JcaContentVerifierProviderBuilder verifier =
+            new JcaContentVerifierProviderBuilder();
+        if (p != null) {
+            signer.setProvider(p);
+            verifier.setProvider(p);
+        }
+        PKCS10CertificationRequest req = new JcaPKCS10CertificationRequestBuilder(
+                new X500Name("CN=Alice,O=Example"), kp.getPublic())
+            .build(signer.build(kp.getPrivate()));
+        boolean ok = req.isSignatureValid(
+            verifier.build(req.getSubjectPublicKeyInfo()));
+        System.out.printf("%-26s %6d %6d %6d  %b%n", label,
+            req.getSubjectPublicKeyInfo().getEncoded().length,
+            req.getSignature().length, req.getEncoded().length, ok);
+    }
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(BC);
+        System.out.println("PKCS#10 for CN=Alice,O=Example, sizes in bytes");
+        System.out.printf("%-26s %6s %6s %6s  %s%n", "signature", "key", "sig",
+            "total", "valid");
+        csr("ECDSA P-256", "EC", "SHA256withECDSA", null);
+        csr("Ed25519", "Ed25519", "Ed25519", null);
+        csr("RSA-3072", "RSA", "SHA256withRSA", null);
+        csr("ML-DSA-44", "ML-DSA-44", "ML-DSA-44", null);
+        csr("ML-DSA-65", "ML-DSA-65", "ML-DSA-65", null);
+        csr("ML-DSA-87", "ML-DSA-87", "ML-DSA-87", null);
+        csr("SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-128S", "SLH-DSA-SHA2-128S", BC);
+        csr("SLH-DSA-SHA2-128f", "SLH-DSA-SHA2-128F", "SLH-DSA-SHA2-128F", BC);
+        csr("ML-DSA-65 + ECDSA P-256", "MLDSA65-ECDSA-P256-SHA512",
+            "MLDSA65-ECDSA-P256-SHA512", BC);
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of PqCsrSizes (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch12-pq-sizes-output}
+\begin{minted}[linenos=false]{text}
+PKCS#10 for CN=Alice,O=Example, sizes in bytes
+signature                     key    sig  total  valid
+ECDSA P-256                    91     70    223  true
+Ed25519                        44     64    164  true
+RSA-3072                      422    384    875  true
+ML-DSA-44                    1334   2420   3821  true
+ML-DSA-65                    1974   3309   5350  true
+ML-DSA-87                    2614   4627   7308  true
+SLH-DSA-SHA2-128s              50   7856   7971  true
+SLH-DSA-SHA2-128f              50  17088  17203  true
+ML-DSA-65 + ECDSA P-256      2038   3379   5483  true
+\end{minted}
+\end{listing}
+
+An \gls{mldsa}-65 request is about 5.3 kilobytes, 24 times an \gls{ecdsa} one (Listing~\ref{lst:ch12-pq-sizes-output}), and the composite adds only 133 bytes to it. \gls{slhdsa} has the smallest key of all, 50 bytes with its header, but a signature of 7.9 or 17 kilobytes. None of this matters to \gls{https}, but it does to protocols with small messages, such as \gls{est} and \gls{cmp} over \gls{coap}, where a request must be split into blocks, and to devices that build requests in small buffers. A request is made once per certificate, so its size costs bandwidth only at enrolment; it is the certificate, sent in every handshake, that the sizes of Section~\ref{sec:ch9-pq} weigh on.
+
+\subsubsection{Proof of Possession for ML-KEM Keys}
+\label{sec:ch12-pq-kem}
+
+An \gls{mlkem} key can decapsulate, and nothing else, so it can prove possession only by recovering a secret that someone encapsulated to it. Two standards offer two different answers (Figure~\ref{fig:ch12-kem-pop}):
+
+\begin{itemize}
+    \item \textbf{A statement, signed with another key (\gls{rfc}~9883).} The subject already has a signature certificate, for example for \gls{mldsa}. It makes a \gls{pkcs}~\#10 request for its \gls{mlkem} key and signs it with its \gls{mldsa} key, not with the key in the request, and adds a \texttt{privateKeyPossessionStatement} attribute that names the signature certificate by issuer and serial number and may include the certificate itself. The \gls{ca} validates the signature certificate, checks that it names the same subject, and verifies the request with its key. This is not a technical proof: the subject states that it holds the \gls{mlkem} key, and the \gls{ca} trusts the statement because it trusts the signer. \gls{rfc}~9883 therefore forbids using it for signature certificates, which can prove possession themselves, asks for a signature key at least as strong as the \gls{kem} key, and asks the \gls{ca} to revoke every \gls{kem} certificate obtained with a signature certificate that is later compromised. It needs one message and works with \gls{pkcs}~\#10, so with \gls{est} and \gls{acme} too.
+    \item \textbf{An encrypted certificate (\gls{rfc}~9810).} The request is a \gls{crmf} request with \texttt{keyEncipherment} and \texttt{encrCert}, as for an \gls{rsa} encryption key in Section~\ref{sec:ch12-crmf}. The \gls{ca} issues the certificate, encrypts it in a \gls{cms} \texttt{EnvelopedData} whose \texttt{KEMRecipientInfo} encapsulates a key to the new \gls{mlkem} public key, and returns it. Only the holder of the private key can decapsulate, decrypt and return the certificate's hash in \texttt{certConf}. This is a real proof, and it needs no other key, which suits a device's first certificate, but it needs \gls{cmp} or \gls{cmc}, not \gls{pkcs}~\#10.
+\end{itemize}
+
+\begin{figure}[htbp]
+\caption{Two ways to certify an ML-KEM key. With RFC 9883 the subject signs the request with its ML-DSA key and states that it holds the ML-KEM key (left). With RFC 9810 the CA encrypts the certificate to the ML-KEM key, and the subject proves possession by returning its hash (right)}
+\label{fig:ch12-kem-pop}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  arr/.style={-{Latex[length=1.5mm]}},
+]
+% ---------------- Panel 1: RFC 9883 ----------------
+\begin{scope}[xshift=0cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.9);
+\node[font=\small\bfseries] at (3.3,0.7) {Statement of possession (RFC 9883)};
+\node[dkey,text width=2.3cm] (sig) at (1.3,-0.3) {ML-DSA key and its certificate};
+\node[ddata,text width=2.9cm] (rq) at (4.9,-0.3) {PKCS \#10: \mbox{ML-KEM} key, statement naming the certificate};
+\node[dfn,text width=2.9cm] (sg) at (4.9,-2.15) {sign with the \mbox{ML-DSA} key};
+\draw[arr] (rq) -- (sg);
+\draw[arr] (sig) |- node[pos=0.25,left] {private} (sg);
+\node[dfn,text width=2.9cm] (vf) at (4.9,-3.95) {CA: validate the certificate, same subject, verify};
+\draw[arr] (sg) -- node[right] {request} (vf);
+\node[text width=2.3cm,align=left] at (1.3,-3.95) {one message; trusts the signer, proves nothing about the KEM key};
+\end{scope}
+% ---------------- Panel 2: RFC 9810 ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.9);
+\node[font=\small\bfseries] at (3.3,0.7) {Encrypted certificate (RFC 9810)};
+\node[ddata,text width=2.3cm] (r2) at (1.3,-0.3) {CRMF: \mbox{ML-KEM} key, encrCert};
+\node[dfn,text width=2.9cm] (en) at (4.9,-0.3) {CA: issue, then encrypt it to the \mbox{ML-KEM} key};
+\draw[arr] (r2) -- (en);
+\node[dkey,text width=2.3cm] (sk) at (1.3,-2.15) {ML-KEM private key};
+\node[dfn,text width=2.9cm] (de) at (4.9,-2.15) {decapsulate, decrypt, hash the certificate};
+\draw[arr] (en) -- node[right] {ip} (de);
+\draw[arr] (sk) -- (de);
+\node[dfn,text width=2.9cm] (cf) at (4.9,-3.95) {CA: compare the hash, then publish};
+\draw[arr] (de) -- node[right] {certConf} (cf);
+\node[text width=2.3cm,align=left] at (1.3,-3.95) {a real proof with the KEM key; needs CMP or CMC};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\gls{rfc}~9810 also lets an \gls{mlkem} key protect \gls{cmp} messages, as a signature key would. The verifier encapsulates a secret to the end entity's \gls{mlkem} certificate and sends the ciphertext in a \texttt{KemCiphertextInfo} in the header; the end entity decapsulates it, derives a \gls{mac} key with a \gls{kdf}, and protects its next message with \texttt{id-KemBasedMac} (\gls{oid} 1.2.840.113533.7.66.16). It costs one more round trip, since the \gls{ca} must send the ciphertext first.
+
+Listing~\ref{lst:ch12-pq-kem} does both mechanisms with \gls{bc}. Alice has an \gls{mldsa}-65 signature certificate from an \gls{mldsa}-65 \gls{ca}, and a new \gls{mlkem}-768 key. First, she makes an \gls{rfc}~9883 request, and the \gls{ca} checks it. Second, she sends a \gls{crmf} request with \texttt{encrCert}; the \gls{ca} returns the certificate encrypted to her \gls{mlkem} key, with \gls{aes}-256 key wrap and \gls{aes}-256-\gls{cbc}, and she decrypts it, while another \gls{mlkem} key cannot. Last, she confirms the certificate.
+
+\captionof{listing}{Certifying an ML-KEM key: a statement of possession (RFC 9883) and an encrypted certificate (RFC 9810)}
+\label{lst:ch12-pq-kem}
+\begin{minted}{java}
+package com.crypto.ch12;
+
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.SecureRandom;
+import java.security.Security;
+import java.util.Arrays;
+import java.util.Date;
+import javax.security.auth.x500.X500Principal;
+
+import org.bouncycastle.asn1.ASN1Integer;
+import org.bouncycastle.asn1.DERSequence;
+import org.bouncycastle.asn1.cmp.CertConfirmContent;
+import org.bouncycastle.asn1.cmp.CertRepMessage;
+import org.bouncycastle.asn1.cmp.CertStatus;
+import org.bouncycastle.asn1.cmp.PKIStatus;
+import org.bouncycastle.asn1.cmp.PKIStatusInfo;
+import org.bouncycastle.asn1.crmf.SubsequentMessage;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
+import org.bouncycastle.asn1.pkcs.IssuerAndSerialNumber;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.asn1.x509.PrivateKeyPossessionStatement;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.asn1.x509.X509AttributeIdentifiers;
+import org.bouncycastle.cert.X509CertificateHolder;
+import org.bouncycastle.cert.X509v3CertificateBuilder;
+import org.bouncycastle.cert.cmp.CertificateConfirmationContent;
+import org.bouncycastle.cert.cmp.CertificateConfirmationContentBuilder;
+import org.bouncycastle.cert.crmf.CertificateRepMessage;
+import org.bouncycastle.cert.crmf.CertificateRepMessageBuilder;
+import org.bouncycastle.cert.crmf.CertificateRequestMessage;
+import org.bouncycastle.cert.crmf.CertificateResponse;
+import org.bouncycastle.cert.crmf.CertificateResponseBuilder;
+import org.bouncycastle.cert.crmf.jcajce.JcaCertificateRequestMessageBuilder;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cms.CMSAlgorithm;
+import org.bouncycastle.cms.CMSEnvelopedData;
+import org.bouncycastle.cms.CMSEnvelopedDataGenerator;
+import org.bouncycastle.cms.CMSException;
+import org.bouncycastle.cms.CMSProcessableByteArray;
+import org.bouncycastle.cms.jcajce.JceCMSContentEncryptorBuilder;
+import org.bouncycastle.cms.jcajce.JceKEMEnvelopedRecipient;
+import org.bouncycastle.cms.jcajce.JceKEMRecipientInfoGenerator;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.operator.DefaultAlgorithmNameFinder;
+import org.bouncycastle.operator.DigestCalculatorProvider;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder;
+import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder;
+import org.bouncycastle.pkcs.PKCS10CertificationRequest;
+import org.bouncycastle.pkcs.PKCS10CertificationRequestBuilder;
+
+/** Certificates for an ML-KEM key: RFC 9883 in PKCS#10, and RFC 9810's encrCert. */
+public class PqKemRequests {
+
+    static final X500Name CA = new X500Name("CN=Demo PQ CA");
+    static final X500Name ALICE = new X500Name("CN=Alice,O=Example");
+
+    static SubjectPublicKeyInfo spki(KeyPair kp) {
+        return SubjectPublicKeyInfo.getInstance(kp.getPublic().getEncoded());
+    }
+
+    static X509CertificateHolder issue(PrivateKey caKey, X500Name subject,
+            SubjectPublicKeyInfo key, int usage) throws Exception {
+        long now = System.currentTimeMillis();
+        X509v3CertificateBuilder b = new X509v3CertificateBuilder(CA,
+            new BigInteger(64, new SecureRandom()), new Date(now),
+            new Date(now + 365 * 86_400_000L), subject, key)
+            .addExtension(Extension.keyUsage, true, new KeyUsage(usage));
+        return b.build(new JcaContentSignerBuilder("ML-DSA-65").build(caKey));
+    }
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(new BouncyCastleProvider());
+        KeyPair ca = KeyPairGenerator.getInstance("ML-DSA-65").generateKeyPair();
+        X509CertificateHolder caCert = issue(ca.getPrivate(), CA, spki(ca),
+            KeyUsage.keyCertSign);
+        KeyPair sig = KeyPairGenerator.getInstance("ML-DSA-65").generateKeyPair();
+        X509CertificateHolder sigCert = issue(ca.getPrivate(), ALICE, spki(sig),
+            KeyUsage.digitalSignature);           // Alice's earlier certificate
+        KeyPair kem = KeyPairGenerator.getInstance("ML-KEM-768").generateKeyPair();
+        DigestCalculatorProvider digests = new JcaDigestCalculatorProviderBuilder()
+            .build();
+        JcaContentVerifierProviderBuilder verifiers =
+            new JcaContentVerifierProviderBuilder();
+
+        // 1. PKCS#10 for the ML-KEM key, signed with the ML-DSA key (RFC 9883)
+        PKCS10CertificationRequest csr = new PKCS10CertificationRequestBuilder(
+                ALICE, spki(kem))
+            .addAttribute(X509AttributeIdentifiers.id_at_statementOfPossession,
+                new PrivateKeyPossessionStatement(new IssuerAndSerialNumber(
+                    sigCert.getIssuer(), sigCert.getSerialNumber()),
+                    sigCert.toASN1Structure()))
+            .build(new JcaContentSignerBuilder("ML-DSA-65").build(sig.getPrivate()));
+        System.out.println("PKCS#10:   " + csr.getEncoded().length + " bytes, key "
+            + new DefaultAlgorithmNameFinder().getAlgorithmName(
+                csr.getSubjectPublicKeyInfo().getAlgorithm()));
+        try {
+            csr.isSignatureValid(verifiers.build(csr.getSubjectPublicKeyInfo()));
+        } catch (Exception e) {
+            System.out.println("  verify with the ML-KEM key: impossible ("
+                + e.getClass().getSimpleName() + ")");
+        }
+        var sop = csr.getAttributes(
+            X509AttributeIdentifiers.id_at_statementOfPossession)[0];
+        PrivateKeyPossessionStatement stmt = PrivateKeyPossessionStatement
+            .getInstance(sop.getAttrValues().getObjectAt(0));
+        X509CertificateHolder signer = new X509CertificateHolder(stmt.getCert());
+        System.out.println("  statement: signer " + signer.getSubject()
+            + ", issued by " + stmt.getSigner().getName());
+        System.out.println("  signer certificate valid " + signer.isSignatureValid(
+                verifiers.build(caCert)) + ", same subject "
+            + signer.getSubject().equals(csr.getSubject()));
+        System.out.println("  CSR signature with the signer's key "
+            + csr.isSignatureValid(verifiers.build(signer)));
+
+        // 2. CRMF with indirect POP: the CA encrypts the certificate (RFC 9810)
+        CertificateRequestMessage req = new JcaCertificateRequestMessageBuilder(
+                BigInteger.valueOf(7))
+            .setSubject(new X500Principal("CN=Alice, O=Example"))
+            .setPublicKey(kem.getPublic())
+            .setProofOfPossessionSubsequentMessage(SubsequentMessage.encrCert)
+            .build();
+        System.out.println("CRMF:      " + req.getEncoded().length
+            + " bytes, POP type " + req.getProofOfPossessionType()
+            + " (keyEncipherment), encrCert");
+
+        X509CertificateHolder kemCert = issue(ca.getPrivate(),
+            req.getCertTemplate().getSubject(), req.getCertTemplate().getPublicKey(),
+            KeyUsage.keyEncipherment);
+        CMSEnvelopedDataGenerator gen = new CMSEnvelopedDataGenerator();
+        gen.addRecipientInfoGenerator(new JceKEMRecipientInfoGenerator(
+            new JcaX509CertificateConverter().getCertificate(kemCert),
+            CMSAlgorithm.AES256_WRAP));
+        CMSEnvelopedData env = gen.generate(
+            new CMSProcessableByteArray(kemCert.getEncoded()),
+            new JceCMSContentEncryptorBuilder(CMSAlgorithm.AES256_CBC).build());
+        byte[] cp = new CertificateRepMessageBuilder(caCert)
+            .addCertificateResponse(new CertificateResponseBuilder(
+                new ASN1Integer(7), new PKIStatusInfo(PKIStatus.granted))
+                .withCertificate(env).build())
+            .build().toASN1Structure().getEncoded();
+        System.out.println("  CA: certificate sent encrypted, " + cp.length
+            + "-byte response");
+
+        // The end entity decapsulates, decrypts and confirms with the hash
+        CertificateResponse r = new CertificateRepMessage(
+            CertRepMessage.getInstance(cp)).getResponses()[0];
+        X509CertificateHolder mine = new X509CertificateHolder(r.getCertificate(
+            new JceKEMEnvelopedRecipient(kem.getPrivate())).getX509v3PKCert());
+        System.out.println("  EE: encrypted " + r.hasEncryptedCertificate()
+            + ", decrypted, my key "
+            + mine.getSubjectPublicKeyInfo().equals(spki(kem)));
+        KeyPair other = KeyPairGenerator.getInstance("ML-KEM-768").generateKeyPair();
+        try {
+            r.getCertificate(new JceKEMEnvelopedRecipient(other.getPrivate()));
+        } catch (CMSException e) {
+            System.out.println("  someone else's ML-KEM key: decryption fails ("
+                + e.getClass().getSimpleName() + ")");
+        }
+        // certConf: BC's default omits hashAlg for an ML-DSA certificate
+        CertStatus plain = new CertificateConfirmationContentBuilder()
+            .addAcceptedCertificate(mine, BigInteger.valueOf(7)).build(digests)
+            .toASN1Structure().toCertStatusArray()[0];
+        for (String h : new String[] { "SHA-256", "SHA-512", "SHA3-512" }) {
+            if (Arrays.equals(plain.getCertHash().getOctets(),
+                    MessageDigest.getInstance(h).digest(mine.getEncoded()))) {
+                System.out.println("  certConf, BC default: hashAlg "
+                    + plain.getHashAlg() + ", certHash is " + h);
+            }
+        }
+        // RFC 9810: name the hash (hashAlg) when the signature algorithm does not
+        byte[] byHand = MessageDigest.getInstance("SHA-512")
+            .digest(mine.getEncoded());
+        CertStatus status = new CertStatus(byHand, BigInteger.valueOf(7), null,
+            new AlgorithmIdentifier(NISTObjectIdentifiers.id_sha512));
+        CertificateConfirmationContent conf = new CertificateConfirmationContent(
+            CertConfirmContent.getInstance(new DERSequence(status)));
+        System.out.println("  certConf, explicit: hashAlg "
+            + status.getHashAlg().getAlgorithm() + " (SHA-512), "
+            + conf.toASN1Structure().getEncoded().length + " bytes");
+        System.out.println("  CA: certHash matches, POP proven "
+            + conf.getStatusMessages()[0].isVerified(kemCert, digests));
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of PqKemRequests (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch12-pq-kem-output}
+\begin{minted}[linenos=false]{text}
+PKCS#10:   10091 bytes, key ML-KEM-768
+  verify with the ML-KEM key: impossible (PKCSException)
+  statement: signer CN=Alice,O=Example, issued by CN=Demo PQ CA
+  signer certificate valid true, same subject true
+  CSR signature with the signer's key true
+CRMF:      1264 bytes, POP type 2 (keyEncipherment), encrCert
+  CA: certificate sent encrypted, 11472-byte response
+  EE: encrypted true, decrypted, my key true
+  someone else's ML-KEM key: decryption fails (CMSException)
+  certConf, BC default: hashAlg null, certHash is SHA-512
+  certConf, explicit: hashAlg 2.16.840.1.101.3.4.2.3 (SHA-512), 88 bytes
+  CA: certHash matches, POP proven true
+\end{minted}
+\end{listing}
+
+The output (Listing~\ref{lst:ch12-pq-kem-output}) shows how the two differ:
+
+\begin{itemize}
+    \item \textbf{The statement makes a large request.} The \gls{pkcs}~\#10 request is 10,091 bytes, because it carries the \gls{mlkem}-768 key, an \gls{mldsa}-65 signature and the whole \gls{mldsa} signature certificate. The certificate is optional; leaving it out, when the \gls{ca} already has it, saves more than half. The request cannot be verified with the key it contains, which is the point: the \gls{ca} verifies it with the key of the signer named in the statement.
+    \item \textbf{The encrypted certificate makes a large response.} The \gls{crmf} request is only 1,264 bytes, mostly the \gls{mlkem} key, but the response is 11,472 bytes, with the \gls{ca} certificate in \texttt{caPubs}, the encrypted certificate and the 1,088-byte \gls{mlkem} ciphertext. Only Alice's private key decrypts it.
+    \item \textbf{The confirmation needs a hash algorithm.} \gls{cmp} hashes the certificate with the hash of its signature algorithm, but \gls{mldsa} names none, and \gls{rfc}~9481 does not yet say which hash to use for it. \gls{rfc}~9810 added the \texttt{hashAlg} field to \texttt{CertStatus} for this case. \gls{bc}'s \texttt{CertificateConfirmationContentBuilder} leaves it out and uses SHA-512 without saying so, which a \gls{ca} that picks another hash would reject. The program sets \texttt{hashAlg} to SHA-512 explicitly, by building the \texttt{CertStatus} itself; \gls{rfc}~9810 then requires the message version \texttt{cmp2021}.
+\end{itemize}
+
+\Needspace{8\baselineskip}
+\subsubsection{Moving Certificate Management to Post-Quantum}
+\label{sec:ch12-pq-move}
+
+\begin{itemize}
+    \item \textbf{Start with the \glspl{ca} and the \glspl{ra}.} A post-quantum \gls{ca} key protects every certificate it issues; a post-quantum end-entity key protects one. Move the \gls{ca}, the \gls{ra} and the keys that sign \gls{cmp} responses first (Section~\ref{sec:ch11-pq} covers the new roots and cross-certificates).
+    \item \textbf{Protect the transport with hybrid key exchange.} \gls{est} sends its passwords, and \texttt{serverkeygen} its private keys, inside \gls{tls}; use X25519MLKEM768 for those connections now (Section~\ref{sec:ch8-pq} and Appendix~\ref{app:pqtls}), so that recorded traffic stays secret. Encrypt archived private keys in \gls{crmf} and \gls{cmc} to an \gls{mlkem} or hybrid key, not to an \gls{rsa} key.
+    \item \textbf{Make shared secrets strong.} The \glspl{mac} of \gls{cmp} with PBMAC1 resist a quantum computer if the secret does: generate random secrets of 128 bits or more, use them once, and set at least 10,000 iterations with SHA-256, as Listing~\ref{lst:ch12-cmp} does.
+    \item \textbf{Choose a \gls{pop} method for \gls{kem} keys.} Where the subject has a signature certificate, \gls{rfc}~9883 works with any protocol that carries \gls{pkcs}~\#10. Where it does not, or where a real proof is required, use \gls{cmp} with \texttt{encrCert}. Do not sign with a \gls{kem} key, which is impossible anyway, and do not skip \gls{pop} with \texttt{raVerified} unless an \gls{ra} has really checked it.
+    \item \textbf{Request signature and \gls{kem} certificates together.} A \gls{cmp} \texttt{ir} can carry several \gls{crmf} requests, so a device can ask for an \gls{mldsa} certificate and an \gls{mlkem} certificate in one exchange, and the \gls{ca} can tie them together with the related certificate extension of \gls{rfc}~9763.
+    \item \textbf{Test the sizes and the hash.} Requests of 5 to 17 kilobytes and responses of more than 10 kilobytes reach every buffer and \gls{http} limit of a device; and set \texttt{hashAlg} in the confirmation of an \gls{mldsa} certificate, or agree on the hash with the \gls{ca}.
+\end{itemize}
+
+\subsection{Choosing a Request Format and a Protocol}
+\label{sec:ch12-choose}
+
+Table~\ref{tab:ch12-compare} compares the formats and protocols of this chapter, and Table~\ref{tab:ch12-choose} gives a recommendation for each situation.
+
+\begin{table}[htbp]
+\caption{Certification request formats and management protocols compared}
+\label{tab:ch12-compare}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.5cm}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{3.0cm}}
+\hline
+\textbf{Name} & \textbf{Requester authenticated by} & \textbf{Keys that cannot sign} & \textbf{Java support} & \textbf{Post-quantum} \\ \hline\hline
+PKCS \#10 & The protocol around it & No; RFC 9883 statement with a signature key & keytool; BC builds and verifies & ML-DSA in JDK and BC; SLH-DSA, composites in BC \\ \hline
+CRMF & The protocol around it, regToken or PKMAC & Yes: encrCert, challengeResp, agreeMAC & BC & ML-KEM with encrCert in BC \\ \hline
+CMP & Its own MAC or signature on every message & Yes, through CRMF & BC messages; no transfer & KEM POP and KEM-based MAC (RFC 9810) \\ \hline
+CMC & CMS signatures & Yes, through CRMF or encrypted POP & BC ASN.1 only & KEM POP example (RFC 10002) \\ \hline
+EST & TLS client certificate or HTTP password & No, unless through fullcmc & BC client; no server & ML-DSA requests; hybrid TLS for the transport \\ \hline
+SCEP & Challenge password & No & None & No work \\ \hline
+ACME & Account key and domain control & No & Third-party clients & ML-DSA in JOSE (RFC 9964) \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\caption{Choosing a request format and a protocol}
+\label{tab:ch12-choose}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{9.4cm}}
+\hline
+\textbf{Situation} & \textbf{Use} \\ \hline\hline
+A one-off server certificate from a private CA & keytool -certreq, or a BC PKCS10CertificationRequestBuilder; the CA applies its own profile \\ \hline
+Public TLS certificates & ACME (Section 9), with renewal information (ARI) \\ \hline
+Devices and enterprise networks & EST over TLS 1.3 with hybrid key exchange, a client certificate from the manufacturer or a one-time password, and simplereenroll for renewal \\ \hline
+Industrial and telecom devices, or full life-cycle management & CMP with the Lightweight Profile (RFC 9483), signature protection where a certificate exists and PBMAC1 with a random secret where not \\ \hline
+An encryption or ML-KEM key & CMP with encrCert, or an RFC 9883 statement signed with the subject's ML-DSA key \\ \hline
+A CA product that speaks CMS & CMC (RFC 10002) \\ \hline
+Mobile device management and old routers & SCEP only where nothing else is supported, with one-time challenge passwords \\ \hline
+Avoid & CAs that copy requested extensions without checking them, PKMAC with the SHA-1 defaults, reused or guessable enrolment secrets, serverkeygen over classical-only TLS, raVerified without a real check \\ \hline
+\end{tabular}
+\end{table}
+
+Whatever the protocol, the \gls{ca} or \gls{ra} does the same three things, and each can fail on its own. It must know who is asking, from a secret, a certificate or a proof of control, and that secret must be strong and used once. It must check possession of the key, with a signature, a decryption or a trusted statement, and never issue a certificate for a key it has not checked. And it must decide the contents of the certificate itself, from its policy and what it has verified, and treat every requested extension as a wish.
+
+The choice of protocol follows from the clients. Web servers use \gls{acme}. Devices that ship with a certificate from their manufacturer, and networks that already run \gls{tls}, fit \gls{est}, which is simple to implement and to run behind a load balancer. When messages must cross \glspl{ra}, proxies or offline links, when keys cannot sign, or when the whole life of the certificate must be managed with one protocol, \gls{cmp} is the most complete, and its Lightweight Profile keeps it manageable. In Java, \texttt{keytool} covers single requests, and \gls{bc} the rest: requests, \gls{crmf}, \gls{cmp} messages and an \gls{est} client.
+
+Few programs need to be a \gls{ca}. For a private \gls{pki}, open-source \glspl{ca} such as EJBCA and Smallstep's \texttt{step-ca} already implement several of these protocols, keep their keys in \glspl{hsm}, and log what they issue; a Java program is then a client, and needs only \texttt{keytool} or \gls{bc} to make its key and its request. The small \glspl{ca} of this chapter's listings are for tests and for learning: a real one also needs a policy, an audit trail, revocation (Section~\ref{sec:revocation}) and protection for its key.
+
+In short: let the requester propose and the \gls{ca} decide; authenticate the requester with something stronger than the request itself; and prove possession for every key, by a signature for signature keys and by an encrypted certificate or a signed statement for \gls{kem} keys. For post-quantum keys, \gls{mldsa} requests work today with the \gls{jdk} and \gls{bc}; \gls{mlkem} keys need \gls{cmp}'s encrypted certificate or \gls{rfc}~9883, both of which \gls{bc} supports, and the transport of every enrolment should already use hybrid key exchange.
+
+\subsection{Summary}
+
+\begin{itemize}
+    \item A \gls{ca} or \gls{ra} checks three things before issuing: who is asking, whether the requester holds the private key (\gls{pop}), and what its policy allows in the certificate. The request proposes; the \gls{ca} decides.
+    \item A \gls{pkcs}~\#10 request (\gls{rfc}~2986) is a subject, a public key and attributes, such as \texttt{extensionRequest} and \texttt{challengePassword}, signed with the key it certifies. \texttt{keytool} writes, prints and signs requests, but copies requested extensions only with \texttt{-ext honored}; the \gls{jdk} has no public \gls{api} for them, and \gls{bc} builds and verifies them.
+    \item \gls{crmf} (\gls{rfc}~4211 and 9045) carries a certificate template, controls such as \texttt{regToken}, and four kinds of \gls{pop}, including an encrypted certificate for keys that cannot sign. Its password-based \gls{mac} should use SHA-256, HMAC-SHA256 and at least 10,000 iterations, not \gls{bc}'s SHA-1 defaults.
+    \item \gls{cmp} (\gls{rfc}~9810, with 9811, 9481 and 9483) protects each message with a \gls{mac} or a signature and links them with a transaction ID and nonces; an enrolment is \texttt{ir}, \texttt{ip}, \texttt{certConf} and \texttt{pkiconf}. PBMAC1 is the recommended \gls{mac}, and the secret must be random because captured messages allow offline guessing.
+    \item \gls{cmc} (\gls{rfc}~10002 to 10004, July 2026) wraps requests in \gls{cms}; \gls{scep} (\gls{rfc}~8894) is a legacy protocol for devices with a shared challenge password; \gls{acme} (Section~\ref{sec:ch9-acme}) serves the Web.
+    \item \gls{est} (\gls{rfc}~7030, 8951 and 9908) is \gls{pkcs}~\#10 over \gls{https}, with \gls{tls} or \gls{http} authentication and \gls{csr} attributes that tell the client what to request. Its \texttt{tls-unique} binding does not exist in \gls{tls}~1.3, and no \gls{rfc} yet defines \texttt{tls-exporter} for \gls{est} over \gls{https}.
+    \item \gls{mldsa} requests work with \texttt{keytool} and \gls{bc} and are 4 to 7 kilobytes. An \gls{mlkem} key cannot sign its request: it proves possession by decrypting its certificate in \gls{cmp} (\gls{rfc}~9810), or the subject vouches for it with its signature key (\gls{rfc}~9883); \gls{bc} does both. The \gls{cmp} confirmation of an \gls{mldsa} certificate needs an explicit \texttt{hashAlg}.
+\end{itemize}
+
+\Needspace{6\baselineskip}
+\subsection{Further Reading}
+
+Documentation, specifications and articles:
+\begin{itemize}
+    \item \href{https://www.rfc-editor.org/rfc/rfc2986}{RFC 2986: PKCS \#10: Certification Request Syntax Specification Version 1.7}, and \href{https://www.rfc-editor.org/rfc/rfc5967}{RFC 5967: The application/pkcs10 Media Type}
+    \item \href{https://www.rfc-editor.org/rfc/rfc4211}{RFC 4211: Internet X.509 Public Key Infrastructure Certificate Request Message Format (CRMF)} and \href{https://www.rfc-editor.org/rfc/rfc9045}{RFC 9045: Algorithm Requirements Update to the Internet X.509 Public Key Infrastructure Certificate Request Message Format (CRMF)}
+    \item \href{https://www.rfc-editor.org/rfc/rfc9810}{RFC 9810: Internet X.509 Public Key Infrastructure -- Certificate Management Protocol (CMP)}, with \href{https://www.rfc-editor.org/rfc/rfc9811}{RFC 9811} (\gls{http} transfer), \href{https://www.rfc-editor.org/rfc/rfc9481}{RFC 9481} (algorithms) and \href{https://www.rfc-editor.org/rfc/rfc9483}{RFC 9483: Lightweight Certificate Management Protocol (CMP) Profile}
+    \item \href{https://www.rfc-editor.org/rfc/rfc10002}{RFC 10002: Certificate Management over CMS (CMC)}, with \href{https://www.rfc-editor.org/rfc/rfc10003}{RFC 10003} (transport) and \href{https://www.rfc-editor.org/rfc/rfc10004}{RFC 10004} (compliance)
+    \item \href{https://www.rfc-editor.org/rfc/rfc7030}{RFC 7030: Enrollment over Secure Transport}, \href{https://www.rfc-editor.org/rfc/rfc8951}{RFC 8951: Clarification of Enrollment over Secure Transport (EST)}, \href{https://www.rfc-editor.org/rfc/rfc9908}{RFC 9908} (\gls{csr} attributes) and \href{https://www.rfc-editor.org/rfc/rfc9148}{RFC 9148: EST-coaps}
+    \item \href{https://www.rfc-editor.org/rfc/rfc8894}{RFC 8894: Simple Certificate Enrolment Protocol}
+    \item \href{https://www.rfc-editor.org/rfc/rfc9883}{RFC 9883: An Attribute for Statement of Possession of a Private Key}, for \gls{kem} keys, and \href{https://www.rfc-editor.org/rfc/rfc9935}{RFC 9935} (\gls{mlkem} in X.509)
+    \item \gls{nist} \href{https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final}{SP 800-57 Part 1 Rev.~5: Recommendation for Key Management}, on \gls{pop} and key states
+    \item The \href{https://docs.oracle.com/en/java/javase/25/docs/specs/man/keytool.html}{keytool} manual for Java~25, and the \href{https://www.bouncycastle.org/documentation/}{Bouncy Castle documentation}
+    \item The \href{https://docs.openssl.org/3.0/man1/openssl-cmp/}{openssl-cmp} manual, a \gls{cmp} client to test against, and the \href{https://docs.keyfactor.com/ejbca/latest/cmp}{CMP} pages of the EJBCA documentation
+\end{itemize}
+
+\subsubsection{Books}
+
+\begin{itemize}
+    \item Carlisle Adams and Steve Lloyd, \emph{Understanding PKI: Concepts, Standards, and Deployment Considerations}, 2nd edition (Addison-Wesley, 2002, ISBN 978-0-672-32391-1), with chapters on certificate management, registration and the protocols that preceded those of this chapter.
+    \item Russ Housley and Tim Polk, \emph{Planning for PKI: Best Practices Guide for Deploying Public Key Infrastructure} (Wiley, 2001, ISBN 978-0-471-39702-1), by two authors of the \gls{pkix} standards.
+    \item Ivan Risti\'c, \href{https://www.feistyduck.com/books/bulletproof-tls-and-pki/}{\emph{Bulletproof TLS and PKI}}, 2nd edition (Feisty Duck), on the Web \gls{pki} and certificate automation.
+\end{itemize}
+
+\subsubsection{Videos}
+
+\begin{itemize}
+    \item Smallstep, \href{https://www.youtube.com/watch?v=aB7zSiXGQU4}{\emph{What is a Certificate Signing Request (CSR)?}} (YouTube).
+    \item OpenSSL Conference 2025, David von Oheimb, \href{https://www.youtube.com/watch?v=9_AWdMN3s7Y}{\emph{Using OpenSSL and Bouncy Castle for OT PKI Solutions}} (YouTube), on \gls{cmp} and the Lightweight Profile in industrial systems.
+    \item Fraser Tweedale, \href{https://www.youtube.com/watch?v=FPTLq_DMlcs}{\emph{Demo: Dogtag EST subsystem and libest client}} (YouTube).
+    \item SecureW2, \href{https://www.youtube.com/watch?v=E6q4EZQ_r90}{\emph{What is SCEP? Simple Certificate Enrollment Protocol Explained}} and \href{https://www.youtube.com/watch?v=eu5nmx68qs4}{\emph{ACME vs. SCEP: Why ACME Is the More Secure Way to Issue Certificates}} (YouTube).
+\end{itemize}
+
+\subsubsection{Online Courses}
+
+\begin{itemize}
+    \item Udemy, \href{https://www.udemy.com/course/ultimate-pki-public-key-infrastructure-course/}{\emph{Ultimate PKI Public Key Infrastructure Course}}, with the certificate life cycle and automated enrolment with \gls{scep} and \gls{acme}.
+    \item Coursera, \href{https://www.coursera.org/learn/packt-cryptography-learn-public-key-infrastructure-from-scratch-mbsj1}{\emph{Cryptography: Learn Public Key Infrastructure from Scratch}}, with certificate requests and enrolment on a Windows \gls{ca}.
+    \item Pluralsight, \href{https://www.pluralsight.com/courses/public-key-infrastructure-cryptography}{\emph{Public Key Infrastructure and Cryptography}}, which ends with the certificate life cycle.
+\end{itemize}
+
+\subsubsection{Practice}
+
+\begin{itemize}
+    \item Make a request with OpenSSL (\texttt{openssl req -new}) and read it with \texttt{CsrByHand} of Listing~\ref{lst:ch12-byhand}; then do the same with an Ed25519 key and with an \gls{mldsa} key from OpenSSL~3.5.
+    \item Run \texttt{keytool -gencert} on the request of Listing~\ref{lst:ch12-keytool} with \texttt{-ext honored=san} and then with no \texttt{-ext} at all, and compare the certificates with \texttt{keytool -printcert}.
+    \item Change the PKMAC of Listing~\ref{lst:ch12-crmf} to \gls{bc}'s defaults, print its parameters, and measure how many passwords per second each setting allows.
+    \item Turn Listing~\ref{lst:ch12-cmp} into a \gls{cmp} client that talks to \texttt{openssl cmp -port} over \gls{http} (\gls{rfc}~9811), and add implicit confirmation.
+    \item Add \texttt{simplereenroll} to the server of Listing~\ref{lst:ch12-est}, authenticated with the client's \gls{tls} certificate instead of a password, and renew the certificate from the first enrolment.
+    \item Leave the signature certificate out of the statement in Listing~\ref{lst:ch12-pq-kem}, and measure the request again; then have the \gls{ca} reject a statement whose signer has a different subject.
+\end{itemize}

@@ -3219,7 +3219,7 @@ A certificate cannot carry two algorithms in the usual way, since it has one key
 \end{tikzpicture}
 \end{figure}
 
-An \gls{mlkem} certificate raises one more question. A \gls{ca} normally asks for a signed request to make sure that the applicant holds the private key, but an \gls{mlkem} key cannot sign. The \gls{ca} must instead encrypt something to the key and see whether the applicant can decrypt it, a proof of possession that the chapter on certificate requests describes.
+An \gls{mlkem} certificate raises one more question. A \gls{ca} normally asks for a signed request to make sure that the applicant holds the private key, but an \gls{mlkem} key cannot sign. The \gls{ca} must instead encrypt something to the key and see whether the applicant can decrypt it, or accept a statement signed with the applicant's signature key; Section~\ref{sec:ch12-pq-kem} shows both.
 
 \subsubsection{Moving to Post-Quantum Certificates}
 
