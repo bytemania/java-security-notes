@@ -1359,6 +1359,138 @@ Two practices make the transition safer:
     \item \textbf{Crypto-agility.} Code that names its algorithms in one place, and does not assume a key or signature size, can change algorithms without a rewrite. The provider architecture of Section~\ref{sec:ch1-jca} already works this way: an algorithm is a name passed to \texttt{getInstance()}. What breaks in practice are the assumptions around it: fixed-size buffers and database columns, size limits in protocols, and certificates that are too large for a device.
 \end{itemize}
 
+\subsubsection{Planning the Migration}
+\label{sec:ch1-plan}
+
+A migration is mostly bookkeeping. The new algorithms are in the \gls{jdk} and in \gls{bc}; what takes time is finding every place that uses an old one, deciding which to change first, and finding out what breaks. Table~\ref{tab:ch1-migration}, at the end of this section, gives an order of work, and the chapters of these notes cover each step.
+
+\textbf{Ranking.} Once the inventory exists, the next step is to put it in order, because not everything has the same deadline. An attacker can record encrypted traffic today and decrypt it when a quantum computer exists, so \emph{confidentiality for data that must stay secret for many years} comes first, and with it key exchange and anything that wraps keys with a public key. A signature cannot be forged retroactively: it only matters that it cannot be forged \emph{when it is verified}. Short-lived signatures, such as a \gls{tls} handshake, can wait until the verifiers support the new algorithms, but keys that sign things that must stay valid for decades (firmware, contracts, roots of trust, timestamps) need to move earlier, before the old signature algorithm is disallowed. Lastly, rank the effort: systems that others cannot update, such as devices in the field, need the longest warning.
+
+\textbf{Finding what is in use.} Source code names many algorithms as strings, and a search for \texttt{getInstance} finds some of them, but not those in libraries, in configuration or chosen at run time. The \gls{jdk} can report what a running program really asks for. The Flight Recorder (\gls{jfr}) event \texttt{jdk.SecurityProviderService} is written every time a program requests a service from a provider, with the type, the algorithm and the provider, and \texttt{jdk.X509Certificate} and \texttt{jdk.TLSHandshake} record the certificates and cipher suites that a program meets. These events are off in the default profile, so a recording has to switch them on, in the program as in Listing~\ref{lst:ch1-inventory} or on the command line with a settings file. A list of such algorithms, together with the key stores and the \gls{tls} settings, is a first \emph{cryptographic bill of materials} (\gls{cbom}), an inventory of the cryptography in a system, in the way that a software bill of materials lists its libraries.
+
+Listing~\ref{lst:ch1-inventory} turns the recording on, runs a little cryptography (an \gls{rsa} and an \gls{ecdsa} signature, \gls{mlkem} and \gls{mldsa} keys, SHA-256 and \gls{aes}-\gls{gcm}) and prints each service once, marked when Shor's algorithm would break it.
+
+\Needspace{6\baselineskip}
+\captionof{listing}{Finding the algorithms a program uses with Flight Recorder events}
+\label{lst:ch1-inventory}
+\begin{minted}{java}
+package com.crypto.ch1;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.Signature;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.spec.GCMParameterSpec;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordedEvent;
+import jdk.jfr.consumer.RecordingFile;
+
+/** Finds the algorithms a program uses, with JDK Flight Recorder events. */
+public class CryptoInventory {
+
+    // algorithm names that Shor's algorithm breaks
+    static final Set<String> SHOR = Set.of("RSA", "EC", "DSA", "DiffieHellman",
+        "DH", "ECDH", "XDH", "EdDSA", "Ed25519", "Ed448", "X25519", "X448");
+
+    static void workload() throws Exception {
+        KeyPair rsa = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+        Signature s = Signature.getInstance("SHA256withRSA");
+        s.initSign(rsa.getPrivate());
+        s.update(new byte[] { 1 });
+        s.sign();
+        KeyPairGenerator ec = KeyPairGenerator.getInstance("EC");
+        ec.initialize(256);
+        KeyPair ecKeys = ec.generateKeyPair();
+        Signature e = Signature.getInstance("SHA256withECDSA");
+        e.initSign(ecKeys.getPrivate());
+        e.update(new byte[] { 1 });
+        e.sign();
+        KeyPairGenerator.getInstance("ML-KEM-768").generateKeyPair();
+        KeyPairGenerator.getInstance("ML-DSA-65").generateKeyPair();
+        MessageDigest.getInstance("SHA-256").digest(new byte[] { 1 });
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.ENCRYPT_MODE, KeyGenerator.getInstance("AES")
+            .generateKey(), new GCMParameterSpec(128, new byte[12]));
+        c.doFinal(new byte[] { 1 });
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path file = Files.createTempFile("inv", ".jfr");
+        try (Recording r = new Recording()) {
+            r.enable("jdk.SecurityProviderService").withStackTrace();
+            r.start();
+            workload();
+            r.stop();
+            r.dump(file);
+        }
+        Map<String, String> found = new TreeMap<>();
+        for (RecordedEvent ev : RecordingFile.readAllEvents(file)) {
+            String key = ev.getString("type") + " " + ev.getString("algorithm");
+            found.put(key, ev.getString("provider"));
+        }
+        System.out.printf("%-30s %-10s %s%n", "service and algorithm", "provider",
+            "quantum-vulnerable");
+        found.forEach((k, v) -> {
+            String alg = k.substring(k.indexOf(' ') + 1);
+            boolean shor = SHOR.contains(alg) || alg.endsWith("withRSA")
+                || alg.endsWith("withECDSA") || alg.endsWith("withDSA");
+            System.out.printf("%-30s %-10s %s%n", k, v, shor ? "yes (Shor)" : "");
+        });
+        Files.delete(file);
+    }
+}
+\end{minted}
+
+\begin{listing}[H]
+\caption{Output of CryptoInventory (Java 25.0.5.1)}
+\label{lst:ch1-inventory-output}
+\begin{minted}[linenos=false]{text}
+service and algorithm          provider   quantum-vulnerable
+AlgorithmParameters EC         SunEC      yes (Shor)
+Cipher AES                     SunJCE
+Cipher AES/GCM/NoPadding       SunJCE
+KeyGenerator AES               SunJCE
+KeyPairGenerator EC            SunEC      yes (Shor)
+KeyPairGenerator ML-DSA-65     SUN
+KeyPairGenerator ML-KEM-768    SunJCE
+KeyPairGenerator RSA           SunRsaSign yes (Shor)
+MessageDigest SHA-256          SUN
+MessageDigest SHA3-256         SUN
+MessageDigest SHA3-512         SUN
+SecureRandom NativePRNG        SUN
+Signature SHA256withECDSA      SunEC      yes (Shor)
+Signature SHA256withRSA        SunRsaSign yes (Shor)
+\end{minted}
+\end{listing}
+
+The output (Listing~\ref{lst:ch1-inventory-output}) lists everything the program asked for, and also what the \gls{jdk} asked for on its behalf: the \gls{mldsa} key brings the SHA3 digests that the algorithm uses internally, and the signatures bring the random number generator. The five marked lines, the \gls{rsa} and \gls{ec} keys, the \gls{ec} parameters and the two signatures, are the ones to replace; the \gls{aes} and SHA-256 lines only need a second look at the key and output sizes (Sections~\ref{sec:ch2-pq} and~\ref{sec:ch4-pq}). A real inventory also needs the data that the events cannot see: which keys protect which data, how long that data must last, and who else has copies of it.
+
+\begin{table}[H]
+\caption{An order of work for the move to post-quantum cryptography, with the sections of these notes that cover each step}
+\label{tab:ch1-migration}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.6cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{5.9cm}>{\raggedright\arraybackslash}p{3.1cm}}
+\hline
+\textbf{No.} & \textbf{Step} & \textbf{What to do} & \textbf{Where} \\ \hline\hline
+1 & Inventory & List every algorithm, key, certificate and protocol setting in use, in code, in configuration and in key stores & Listing~\ref{lst:ch1-inventory} \\ \hline
+2 & Rank & Order by how long the data must stay secret or the signature must stay valid, and by how easily an attacker can record it & This section \\ \hline
+3 & Key exchange first & Hybrid key exchange for \gls{tls} and for anything that sends keys over a network: recorded traffic is the threat that exists today & Section~\ref{sec:ch8-pq} and Appendix~\ref{app:pqtls} \\ \hline
+4 & Long-lived signatures and roots & Code signing, firmware, document signatures and \gls{ca} keys, which must be trusted for years; stateful hash-based signatures where a device cannot be updated & Sections~\ref{sec:ch7-pq}, \ref{sec:ch9-pq} and~\ref{sec:ch11-pq} \\ \hline
+5 & Stored keys and backups & Key stores, backups and archives that hold keys: formats, sizes, seed or expanded private keys & Section~\ref{sec:ch10-pq} \\ \hline
+6 & Certificate management & Requests, proof of possession for \gls{kem} keys, enrolment protocols & Section~\ref{sec:ch12-pq} \\ \hline
+7 & Symmetric keys and hashes & Move to 256-bit keys and 256-bit outputs where they are shorter; check password-based keys and secret sharing & Sections~\ref{sec:ch2-pq}, \ref{sec:ch4-pq}, \ref{sec:ch5-pq} and~\ref{sec:ch6-pq} \\ \hline
+8 & Test and keep a way back & Test sizes, timeouts and old clients; keep the classical algorithm available behind a switch until the new one has run in production & Appendix~\ref{sec:app-pq} \\ \hline
+\end{tabular}
+\end{table}
+
 \subsubsection{Post-Quantum Algorithms in Java}
 
 Table~\ref{tab:ch1-pq-java} shows which provider offers each algorithm, in \gls{jdk} 25 and in Bouncy Castle 1.87. The \gls{jdk} has the two general-purpose standards, and Bouncy Castle has all of them, together with the hybrids and some algorithms that \gls{nist} has not yet standardised. The \texttt{BCPQC} provider holds the post-quantum algorithms that are not, or not yet, in the main \texttt{BC} provider.
@@ -1476,10 +1608,16 @@ Each chapter ends its main text with a post-quantum section for its own topic, b
     \item encrypting to an \gls{mlkem} public key with \gls{hkdf} and \gls{aes}-\gls{gcm} (Section~\ref{sec:ch5-pq});
     \item passwords and secret sharing, where Feldman's commitments fall to Shor's algorithm (Section~\ref{sec:ch6-pq});
     \item \gls{mldsa}, \gls{slhdsa}, the stateful \gls{lms} and \gls{xmss}, and composite signatures (Section~\ref{sec:ch7-pq});
+    \item \gls{mlkem} in use, hybrid key exchange, X-Wing and composite \glspl{kem} (Section~\ref{sec:ch8-pq});
+    \item \gls{mldsa}, \gls{slhdsa}, \gls{mlkem} and composite certificates, and Merkle Tree Certificates (Section~\ref{sec:ch9-pq});
+    \item post-quantum keys in key stores, seed and expanded private keys, and the state of \gls{lms} keys (Section~\ref{sec:ch10-pq});
+    \item the size of revocation information and of post-quantum certification paths (Section~\ref{sec:ch11-pq});
+    \item certification requests, and proof of possession for \gls{mlkem} keys (Section~\ref{sec:ch12-pq});
+    \item hybrid key exchange and \gls{mldsa} certificates in \gls{tls}, worked through with Spring Boot (Appendix~\ref{app:pqtls});
     \item common errors with post-quantum algorithms (Section~\ref{sec:app-pq}).
 \end{itemize}
 
-Section~\ref{sec:ch5-pq-mlkem} explains how \gls{mlkem} works, Section~\ref{sec:ch8-pq} covers its use and hybrids, and the later chapters cover post-quantum certificates and \gls{tls}.
+Section~\ref{sec:ch5-pq-mlkem} explains how \gls{mlkem} works, and Section~\ref{sec:ch1-plan} gives an order for the move.
 
 \subsection{Summary}
 
@@ -1490,6 +1628,7 @@ Section~\ref{sec:ch5-pq-mlkem} explains how \gls{mlkem} works, Section~\ref{sec:
     \item The \gls{fips} distribution is separate and restricted. Compliance depends on the certified version and on operating it as its security policy requires.
     \item All of this depends on good random numbers: use \texttt{SecureRandom}, and make sure it has real entropy behind it.
     \item A quantum computer running Shor's algorithm would break \gls{rsa}, \gls{dh} and elliptic curves; Grover's algorithm only weakens symmetric keys and hashes. The replacements are \gls{mlkem}, \gls{mldsa} and \gls{slhdsa} (FIPS 203, 204 and 205), and \gls{nist} IR 8547 deprecates the quantum-vulnerable algorithms after 2030 and disallows them after 2035. Java 24 has \gls{mlkem} and \gls{mldsa}; Bouncy Castle has the rest, and the hybrids.
+    \item A migration starts with an inventory of the algorithms, keys and certificates in use; a Flight Recorder recording lists the algorithms a running program asks for. Rank by how long the data must stay secret: key exchange comes first, then long-lived signatures and roots, then stored keys, certificate management and the rest (Table~\ref{tab:ch1-migration}).
     \item Shor's algorithm reduces factoring and discrete logarithms to finding the period of $a^x \bmod N$; the \gls{qft} makes the outcomes near multiples of $Q/r$ interfere constructively, and continued fractions recover $r$. Grover's algorithm flips the sign of the right answer and reflects all amplitudes about their mean, reaching it after about $\frac{\pi}{4}\sqrt{N}$ sequential iterations; no quantum search can do better, so 256-bit keys keep a full margin.
 \end{itemize}
 

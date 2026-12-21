@@ -111,7 +111,7 @@ Post-quantum cryptography (PQC) is part of every chapter, not a separate topic. 
   - Certification Requests and Certificate Management: written as chapter 12 (`certreq.tex`, `sec:certreq`). What a CA checks, PKCS\#10 with keytool, by hand and with Bouncy Castle, CRMF and its four kinds of proof of possession, a CMP enrolment protected by PBMAC1, CMC and SCEP, and an EST client against a JDK `HttpsServer`; ACME stays in `sec:ch9-acme`. ML-DSA requests, their sizes, and the two ways to certify an ML-KEM key (RFC 9883 statement, RFC 9810 encrypted certificate) are in `sec:ch12-pq`.
   - OpenPGP: second book, not this one. Post-quantum keys in OpenPGP and their support in Bouncy Castle.
   - Transport Layer Security: second book, not this one. Hybrid key exchange and ML-DSA certificates in JSSE and the Bouncy Castle JSSE provider. Appendix `app:pqtls` already runs both with Spring Boot 4.2 (JDK 25.0.5 has X25519MLKEM768 through the JEP 527 backport, but no ML-DSA in TLS; BCJSSE 1.87 needs `jdk.tls.*.SignatureSchemes=mldsa65`, BC key objects and the BC provider added last); refer to it instead of repeating it. The appendix stays in this book for now.
-  - The Future (next): a summary of the migration.
+  - The Future: not a chapter. The user decided to spread it over the existing chapters. The migration plan (inventory with Flight Recorder events, CBOM, order of work) is in `sec:ch1-plan` of the Overview, with `tab:ch1-migration` pointing to each chapter's `sec:chN-pq`. Still to add, once its primary source can be read: the CNSA 2.0 algorithms and dates (NSA's PDFs refuse automated downloads; ask the user for a local copy).
 
 ## Tables
 
