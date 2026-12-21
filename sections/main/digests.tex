@@ -2394,14 +2394,15 @@ Typical value & A random value exchanged in the protocol, or a fixed value for t
 \label{fig:ch4-hkdf}
 \centering
 \begin{tikzpicture}[node distance=0.8cm]
-\node[ddata] (ikm) {input secret};
-\node[dkey,below=0.4cm of ikm] (salt) {salt};
-\node[dfn,right=1.0cm of $(ikm)!0.5!(salt)$,minimum height=1.2cm] (ex) {Extract\\HMAC};
+\node[dfn,minimum height=1.9cm] (ex) {Extract\\HMAC};
+\node[ddata,minimum width=2.3cm,anchor=east] (ikm) at ([xshift=-1.1cm,yshift=0.55cm]ex.west) {input secret};
+\node[dkey,minimum width=2.3cm,anchor=east] (salt) at ([xshift=-1.1cm,yshift=-0.55cm]ex.west) {salt};
 \node[dgray,right=of ex] (prk) {pseudo-\\random key};
-\node[dfn,right=of prk,minimum height=1.2cm] (exp) {Expand\\HMAC};
+\node[dfn,right=of prk,minimum height=1.9cm] (exp) {Expand\\HMAC};
 \node[dkey,above=0.5cm of exp] (info) {info, length};
 \node[dout,right=of exp] (okm) {output\\key material};
-\draw[arr] (ikm) -- (ex); \draw[arr] (salt) -- (ex); \draw[arr] (ex) -- (prk); \draw[arr] (prk) -- (exp);
+\draw[arr] (ikm.east) -- (ikm.east -| ex.west); \draw[arr] (salt.east) -- (salt.east -| ex.west);
+\draw[arr] (ex) -- (prk); \draw[arr] (prk) -- (exp);
 \draw[arr] (info) -- (exp); \draw[arr] (exp) -- (okm);
 \end{tikzpicture}
 \end{figure}

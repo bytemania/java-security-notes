@@ -1,0 +1,25 @@
+\clearpage
+\phantomsection
+\section*{Conclusion}
+\addcontentsline{toc}{section}{Conclusion}
+\markboth{Conclusion}{Conclusion}
+
+\subsection*{What the Notes Covered}
+The notes went from the bytes of a key to the certificate that vouches for it. \gls{asn1} showed how keys, signatures and certificates are encoded, and the provider architecture showed how a Java program reaches an algorithm. On top of these, the notes covered ciphers and their modes, digests and \glspl{mac}, authenticated encryption, keys from passwords, signatures, key exchange, certificates, key stores, revocation and certification requests. Each chapter showed how the algorithm works, how to run it with the \gls{jdk} and \gls{bc}, how to check it against a test vector, and which option to choose.
+
+\subsection*{What to Take Away}
+The advice of the chapters comes down to a short list.
+\begin{enumerate}
+    \item \textbf{Use the high-level API and the modern algorithm.} Prefer authenticated encryption (AES-GCM or ChaCha20-Poly1305) to a bare mode, \gls{oaep} to PKCS\#1 v1.5 encryption, \gls{pss} or EdDSA to older signature schemes, and a memory-hard function or a slow one with a high cost for passwords. Do not build your own constructions.
+    \item \textbf{Never reuse a nonce, and never skip the check.} Most real failures are not broken algorithms but repeated nonces, unchecked tags, unchecked signatures and unchecked certificate chains.
+    \item \textbf{Keys are the hard part.} Generate them with the system random source, keep them in a key store or a hardware module, give them a life cycle, and know how to revoke and replace them.
+    \item \textbf{Trust is a chain.} A certificate is only as good as the path that validates it: names, validity, key usage, revocation and the trust anchors in the store.
+    \item \textbf{Test against the official vectors.} When a program and a standard disagree, the program is wrong, and the vector tells you so before an attacker does.
+    \item \textbf{Know your providers.} The same name can run in different providers with different limits. Check which one answered, and pin it where it matters.
+\end{enumerate}
+
+\subsection*{The Post-Quantum Transition}
+A large quantum computer would break \gls{rsa}, Diffie--Hellman and the elliptic curves, and would halve the effective strength of symmetric keys and hashes. The standards that replace them are now final: \gls{mlkem} for key establishment, \gls{mldsa} and \gls{slhdsa} for signatures, and \gls{lms} and \gls{xmss} for stateful signatures. The \gls{jdk} and \gls{bc} already support most of them. The work that remains is not mathematical but organisational: find where the cryptography of a system is used, rank it by how long its secrets must stay secret, move key exchange first, deploy hybrids while the new algorithms gain trust, and keep every algorithm replaceable. Section~\ref{sec:ch1-pq} gives the background and Section~\ref{sec:ch1-plan} gives an order of work, with a pointer to the post-quantum section of each chapter. Check each status against the primary source before a decision, because this field changes quickly.
+
+\subsection*{What Comes Next}
+These notes stop where protocols begin. The next steps are the formats and protocols that use the building blocks above: \gls{cms} and S/MIME, OpenPGP, and the \gls{tls} handshake in full. Appendix~\ref{app:pqtls} gives a first look at the last of these with a post-quantum key exchange and post-quantum certificates,, and a second volume is intended to cover the rest.

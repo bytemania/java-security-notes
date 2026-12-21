@@ -118,19 +118,30 @@
 
 % \usepackage{calligra}
 
-% Separator page before the appendices: use \appendix followed by \appendixseparator
-\newcommand{\appendixseparator}{%
-  \cleardoublepage
+% Separator pages: a right page with a title and a subtitle, followed by an empty
+% left page when needed, so that the next part starts on a right page.
+% \partseparator{title}{subtitle}; \mainseparator goes between the front matter
+% and the chapters, \appendixseparator (after \appendix) before the appendices.
+\newcommand{\emptydoublepage}{%
+  \clearpage
+  \ifodd\value{page}\else\null\thispagestyle{empty}\clearpage\fi}
+\newcommand{\partseparator}[2]{%
+  \emptydoublepage
   \thispagestyle{empty}
   \vspace*{\fill}
   \begin{center}
-    {\Huge\bfseries Appendices}\par
+    {\Huge\bfseries #1}\par
     \vspace{1em}
-    {\large Supporting material for the chapters}
+    {\large #2}
   \end{center}
   \vspace*{\fill}
-  \addcontentsline{toc}{part}{Appendices}
-  \cleardoublepage}
+  \phantomsection
+  \addcontentsline{toc}{part}{#1}
+  \emptydoublepage}
+\newcommand{\mainseparator}{%
+  \partseparator{Chapters}{Cryptography in Java, from ASN.1 to certificate management}}
+\newcommand{\appendixseparator}{%
+  \partseparator{Appendices}{Supporting material for the chapters}}
 
 % ---------------------------------------------------------------------------
 % Page numbering and running headers
@@ -162,7 +173,7 @@
 \renewcommand{\subsectionmark}[1]{\markright{\thesubsection\quad #1}}
 
 \newcommand{\frontmatter}{%
-  \cleardoublepage
+  \clearpage
   \pagenumbering{roman}%
   \pagestyle{plain}}
 \newcommand{\mainmatter}{%

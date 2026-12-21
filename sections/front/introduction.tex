@@ -1,0 +1,48 @@
+\clearpage
+\phantomsection
+\section*{Introduction}
+\addcontentsline{toc}{section}{Introduction}
+\markboth{Introduction}{Introduction}
+
+\subsection*{Why These Notes Exist}
+A software engineer who works with Java and needs to do cryptography correctly has few good places to learn it. The documentation that exists tends to be too old: it describes algorithms and \glspl{api} that were current ten or fifteen years ago, and it says nothing about the changes of the last few years. Or it is too theoretical: it explains the mathematics well and never shows which class to call, which parameter to pass or which mistake to avoid. The \gls{jdk} documents each class, and the \gls{bc} project documents its own \glspl{api}, but neither tells a developer how the pieces fit together or which choice is the right one today.
+
+These notes try to fill that gap. Each chapter explains an algorithm or a format in plain words, with the mathematics where it helps, then shows runnable Java code, the real output of that code, and a comparison of the options with a recommendation. The aim is to be useful on the day a developer has to choose, not only on the day they want to understand.
+
+\subsection*{Where They Come From}
+The structure of these notes follows \emph{Java Cryptography: Tools and Techniques} by David Hook and Jon Eaves (Leanpub, 2017--2023), the book written by two of the people behind the \gls{bc} project, together with the \href{https://www.bouncycastle.org/documentation/}{Bouncy Castle documentation}. The chapters follow the order of that book, with one exception, and its topics, from \gls{asn1} to certificate management, decide what is covered. The text is not a copy or a translation: every explanation, diagram, program and table was written again, and the book is not reproduced. Readers who want the original should buy it from its authors.
+
+What these notes add is the following:
+\begin{itemize}
+    \item \textbf{Current versions.} The code runs on Java~25 with \gls{bc}~1.87, and the output listings come from real runs, with the versions in each caption. Deprecated and legacy choices are marked as such, with what to use instead.
+    \item \textbf{More cryptography.} The mathematics behind each algorithm, worked examples checked against the official test vectors, and attacks that show why a rule exists.
+    \item \textbf{Post-quantum cryptography in every chapter.} Each chapter has a section that says what quantum computers change for its algorithms, which standards replace them (\gls{mlkem}, \gls{mldsa}, \gls{slhdsa}, \gls{lms} and \gls{xmss}, and their hybrids), what the \gls{jdk} and \gls{bc} support, and a program that runs them. Section~\ref{sec:ch1-pq} gives the background once, and Section~\ref{sec:ch1-plan} gives a plan for the migration.
+    \item \textbf{Diagrams.} Every algorithm with a data flow has a figure, drawn in TikZ.
+    \item \textbf{A recommendation.} Each chapter ends with a ``Choosing'' section, a summary, and curated further reading: documentation, books, videos and courses, with exercises.
+\end{itemize}
+
+\subsection*{What Is in the Notes}
+The notes have twelve chapters and four appendices. Chapter~\ref{sec:asn1} and Chapter~\ref{sec:overview} give the base: how keys and signatures are encoded, and how the Java provider architecture and \gls{bc} work. Chapters~\ref{sec:ciphers} to~\ref{sec:pbkdf} cover the symmetric side: ciphers, digests and \glspl{mac}, authenticated encryption and key wrapping, and keys from passwords. Chapters~\ref{sec:sig} and~\ref{sec:kex} cover the public-key side: signatures, and key transport, agreement and exchange. Chapters~\ref{sec:x509} to~\ref{sec:certreq} cover certificates: X.509, key stores, revocation and paths, and certification requests. The appendices explain how to install \gls{bc} (Appendix~\ref{app:installation}), how to find the cause of common failures (Appendix~\ref{app:troubleshooting}), Merkle trees (Appendix~\ref{app:merkle}), and a Spring Boot application that runs \gls{tls}~1.3 with a post-quantum key exchange and post-quantum certificates (Appendix~\ref{app:pqtls}).
+
+Protocols built on top of these parts, such as \gls{cms}, OpenPGP and the full \gls{tls} handshake, are outside these notes and are left for a second volume.
+
+Chapters can be read on their own, and they refer to each other with cross-references instead of repeating material. A reader who is new to the subject should read Chapters~\ref{sec:asn1} and~\ref{sec:overview} first. A reader who only needs to plan the move to post-quantum algorithms can start at Section~\ref{sec:ch1-plan}.
+
+\subsection*{The Source Code and the Source of the Notes}
+The Java programs printed in the notes are published in a separate project:
+\begin{center}
+    \href{https://github.com/bytemania/java-security-study}{\texttt{https://github.com/bytemania/java-security-study}}
+\end{center}
+The \LaTeX{} sources of the notes, with the diagrams, are here:
+\begin{center}
+    \href{https://github.com/bytemania/java-security-notes}{\texttt{https://github.com/bytemania/java-security-notes}}
+\end{center}
+Corrections, questions and suggestions are welcome as issues on the second project.
+
+\subsection*{How These Notes Were Written, and a Warning}
+These notes were written by Claude, an artificial-intelligence model made by Anthropic, following instructions from the author, who chose the topics and the order, set the rules for the text, the code and the layout, and reviewed the result. Programs were compiled and run, and the sizes, versions and test vectors were checked against the sources when the text was written. Even so, a text written this way can contain mistakes, and a standard or a library can change after a chapter was written. Check anything that matters against the primary source, which each chapter lists, before relying on it.
+
+The author cannot guarantee that the text and the listings are free of copyright violations in all the sources that were consulted. \textbf{Please do not sell this content}, and do not include it in anything that is sold.
+
+\subsection*{Licence}
+The notes are published under the MIT licence. You are free to copy them, to fork the project and to change them, and you are invited to submit issues and corrections. The licence file is in the repository, and its terms, including the notice that the work is provided without any warranty, apply to everything in this document.
