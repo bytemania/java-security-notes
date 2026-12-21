@@ -1,0 +1,2496 @@
+\clearpage
+% ---- Styles for the diagrams of this chapter ----
+\tikzset{
+  dbox/.style={draw,rounded corners=2pt,minimum height=0.75cm,minimum width=1.9cm,align=center,font=\small},
+  ddata/.style={dbox,fill=green!15},
+  dkey/.style={dbox,fill=yellow!30},
+  dfn/.style={dbox,fill=blue!15,thick},
+  dout/.style={dbox,fill=orange!20},
+  dgray/.style={dbox,fill=gray!15},
+  dxor/.style={circle,draw,thick,fill=white,inner sep=0pt,minimum size=5mm,path picture={
+    \draw (path picture bounding box.north) -- (path picture bounding box.south)
+          (path picture bounding box.west) -- (path picture bounding box.east);}},
+  dmul/.style={circle,draw,thick,fill=white,inner sep=0pt,minimum size=5mm,path picture={
+    \draw (path picture bounding box.north west) -- (path picture bounding box.south east)
+          (path picture bounding box.south west) -- (path picture bounding box.north east);}},
+  cell/.style={draw,minimum height=0.6cm,font=\scriptsize,align=center,inner sep=2pt},
+}
+
+
+\section{Certificate Revocation and Certificate Paths}
+\label{sec:revocation}
+
+A certificate states a fact until a date: this key belongs to this name. Sometimes the fact stops being true before that date. The private key leaks, the company changes its name, the server is shut down, or the \gls{ca} finds that it issued the certificate by mistake. The \gls{ca} then \emph{revokes} the certificate, and everyone who relies on it needs a way to find out. This chapter covers the ways a \gls{ca} publishes that news and the ways a Java program reads it, and then the larger question that revocation is part of: is a whole chain of certificates, from a trust anchor down to the certificate in front of us, valid?
+
+The chapter starts with \glspl{crl}: how a \gls{ca} builds one with \gls{bc}, how the next one and a delta are made, and how the \gls{jdk} reads them. It then covers \gls{ocsp}, with a request and a response built and checked by hand, the \gls{jdk}'s own \gls{ocsp} client talking to a small responder, and \gls{ocsp} stapling in \gls{tls}. A section on the Web describes how browsers and public \glspl{ca} have moved away from \gls{ocsp} towards \glspl{crl} and short-lived certificates. The second half covers certification paths with the \texttt{CertPath} \gls{api} of the \gls{jdk}: validating a path, the ways a path fails, checks of your own, and building a path from a bag of certificates, including the cross-certificates that let a new root take over from an old one. The chapter ends with what post-quantum signatures do to the size of \glspl{crl} and \gls{ocsp} responses, and with a chain that mixes a classical root with an \gls{mldsa} root.
+
+Section~\ref{sec:ch9-chain} showed how a chain is linked and checked, and its listing validated a chain with revocation switched off. This chapter turns revocation on.
+
+\subsection{Why Certificates Are Revoked}
+\label{sec:ch11-why}
+
+A \gls{ca} revokes a certificate when the binding it signed can no longer be trusted. \gls{rfc}~5280 gives each revocation a reason code, which the \gls{ca} puts in the entry of the revoked certificate (Table~\ref{tab:ch11-reasons}). The reason matters to the reader. \texttt{keyCompromise} says that someone else may hold the private key, so even signatures made before the revocation are suspect, and the entry may carry an \texttt{invalidityDate}, the time when the key is believed to have been lost. \texttt{superseded} or \texttt{cessationOfOperation} say only that the certificate is no longer needed; signatures made while it was valid are still good.
+
+\begin{table}[H]
+\caption{The CRL reason codes of RFC 5280}
+\label{tab:ch11-reasons}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.9cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{9.0cm}}
+\hline
+\textbf{Code} & \textbf{Name} & \textbf{Meaning} \\ \hline\hline
+0 & unspecified & No reason given. RFC 5280 asks CAs to leave the reason code out rather than use this value \\ \hline
+1 & keyCompromise & The subject's private key is known or suspected to be compromised \\ \hline
+2 & cACompromise & The key of the CA itself is compromised; used in a CRL of the CA above it \\ \hline
+3 & affiliationChanged & The subject's name or other details have changed \\ \hline
+4 & superseded & A new certificate replaces this one \\ \hline
+5 & cessationOfOperation & The certificate is no longer needed, for example the service is shut down \\ \hline
+6 & certificateHold & A temporary suspension that can be lifted; the Baseline Requirements of the CA/B Forum forbid it for public TLS certificates \\ \hline
+8 & removeFromCRL & Only in a delta CRL: a certificate on hold is released \\ \hline
+9 & privilegeWithdrawn & The subject is no longer allowed what the certificate asserts \\ \hline
+10 & aACompromise & The key of an attribute authority is compromised \\ \hline
+\end{tabular}
+\end{table}
+
+Code 7 is not used. For public \gls{tls} certificates, the \gls{cabf}'s Baseline Requirements allow only \texttt{keyCompromise}, \texttt{affiliationChanged}, \texttt{superseded}, \texttt{cessationOfOperation} and \texttt{privilegeWithdrawn}, or no reason at all, and give the \gls{ca} 24 hours to revoke after a key compromise and five days for most other reasons.
+
+Revoking is the easy half: the \gls{ca} writes a line in its database. The hard half is getting that line to every program that might rely on the certificate. Whatever the method, the news must be signed by someone the program trusts, and it must be fresh enough to include the revocation. Three answers are in use:
+
+\begin{itemize}
+    \item \textbf{A list.} The \gls{ca} publishes a signed list of every certificate it has revoked that has not yet expired, the \gls{crl}, and replaces it at regular intervals. A program downloads the list and looks for the serial number (Section~\ref{sec:ch11-crl}).
+    \item \textbf{A question.} The program asks the \gls{ca}'s \gls{ocsp} responder about one certificate and gets a signed answer (Section~\ref{sec:ch11-ocsp}). In \gls{tls}, the server can ask for it and pass the answer on, which is \gls{ocsp} stapling (Section~\ref{sec:ch11-tls}).
+    \item \textbf{No revocation at all.} A certificate that lives only a few days expires before a list or an answer would reach most programs, so the \gls{ca} does not publish its status (Section~\ref{sec:ch11-web}).
+\end{itemize}
+
+Each method also needs a rule for when the news cannot be fetched: the server is down, or a firewall blocks it. A program that \emph{fails hard} rejects the certificate. A program that \emph{fails soft} accepts it, which an attacker who can block the traffic can always arrange; such a check protects only against a revocation that the attacker cannot hide, so its value is low. The \gls{jdk} fails hard by default and fails soft only when asked (Section~\ref{sec:ch11-ocsp-jdk}).
+
+\subsection{Certificate Revocation Lists}
+\label{sec:ch11-crl}
+
+A \gls{crl} looks much like a certificate (Section~\ref{sec:ch9-structure}): signed fields, a signature algorithm and the signature. Listing~\ref{lst:ch11-crl-asn1} gives its definition in \gls{rfc}~5280. The issuer names the \gls{ca}. \texttt{thisUpdate} is the time the list was made, and \texttt{nextUpdate} the time by which the next list will be out; after \texttt{nextUpdate} the list is stale, and a reader that has nothing newer cannot tell whether a certificate was revoked since. Each entry has a serial number, the date of the revocation and optional extensions. Only serial numbers appear, never whole certificates, so a list is valid only for certificates of the issuer named in it.
+
+\begin{listing}[H]
+\caption{The ASN.1 definition of a CRL in RFC 5280, shortened}
+\label{lst:ch11-crl-asn1}
+\begin{minted}[linenos=false]{text}
+CertificateList ::= SEQUENCE {
+    tbsCertList          TBSCertList,
+    signatureAlgorithm   AlgorithmIdentifier,
+    signatureValue       BIT STRING }
+
+TBSCertList ::= SEQUENCE {
+    version              Version OPTIONAL,      -- v2(1) if there are extensions
+    signature            AlgorithmIdentifier,
+    issuer               Name,
+    thisUpdate           Time,
+    nextUpdate           Time OPTIONAL,         -- required by RFC 5280
+    revokedCertificates  SEQUENCE OF SEQUENCE {
+        userCertificate      CertificateSerialNumber,
+        revocationDate       Time,
+        crlEntryExtensions   Extensions OPTIONAL } OPTIONAL,
+    crlExtensions        [0] EXPLICIT Extensions OPTIONAL }
+\end{minted}
+\end{listing}
+
+Extensions appear in two places: on the whole list and on each entry. Table~\ref{tab:ch11-crl-ext} lists those in common use. Two list extensions are required by \gls{rfc}~5280: the \gls{aki}, which picks the right \gls{ca} key when a \gls{ca} has several, and the \gls{crl} number, a sequence number that grows with every new list, so that a reader can tell which of two lists is newer.
+
+\begin{table}[H]
+\caption{CRL and CRL entry extensions of RFC 5280}
+\label{tab:ch11-crl-ext}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.7cm}>{\raggedright\arraybackslash}p{1.5cm}>{\raggedright\arraybackslash}p{1.2cm}>{\raggedright\arraybackslash}p{6.4cm}}
+\hline
+\textbf{Extension} & \textbf{OID} & \textbf{Where} & \textbf{Purpose} \\ \hline\hline
+authorityKeyIdentifier & 2.5.29.35 & List & Which key of the CA signed the list; required \\ \hline
+cRLNumber & 2.5.29.20 & List & A sequence number that only grows; required \\ \hline
+deltaCRLIndicator & 2.5.29.27 & List & Critical: this is a delta CRL, and its value is the number of the base CRL it extends \\ \hline
+issuingDistributionPoint & 2.5.29.28 & List & Critical: the list covers only part of the certificates, for example one partition or only CA certificates \\ \hline
+freshestCRL & 2.5.29.46 & List & Where to find the delta CRLs \\ \hline
+reasonCode & 2.5.29.21 & Entry & The reason of Table~\ref{tab:ch11-reasons} \\ \hline
+invalidityDate & 2.5.29.24 & Entry & When the key is believed to have been compromised \\ \hline
+certificateIssuer & 2.5.29.29 & Entry & In an indirect CRL, the CA that issued this certificate \\ \hline
+\end{tabular}
+\end{table}
+
+The \gls{jdk} reads \glspl{crl} with \texttt{CertificateFactory.generateCRL} and represents them as \texttt{X509CRL}, but has no public \gls{api} to create one. \gls{bc} has \texttt{X509v2CRLBuilder} in \texttt{bcpkix}. Listing~\ref{lst:ch11-crl} makes a \gls{ca} with \gls{ecdsa} P-256 and issues a \gls{crl} with three entries: one for a key compromise, with an invalidity date three days back, one for a superseded certificate, and one with no reason. It adds the \gls{aki} and the \gls{crl} number, signs the list, and hands the \gls{der} to the \gls{jdk}, which reads it as a program would after a download, checks the signature with the \gls{ca}'s public key, and looks up serial numbers.
+
+\captionof{listing}{A CA issues a CRL with Bouncy Castle, and the JDK reads and checks it}
+\label{lst:ch11-crl}
+\begin{minted}{java}
+package com.crypto.ch11;
+
+import java.io.ByteArrayInputStream;
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509CRL;
+import java.security.cert.X509CRLEntry;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+
+import org.bouncycastle.asn1.ASN1GeneralizedTime;
+import org.bouncycastle.asn1.ASN1Integer;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.CRLReason;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.ExtensionsGenerator;
+import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.cert.X509CRLHolder;
+import org.bouncycastle.cert.X509v2CRLBuilder;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.operator.ContentSigner;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+
+/** A CA issues a CRL with Bouncy Castle; the JDK reads and checks it. */
+public class CrlBasics {
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(256);
+        KeyPair caKeys = kpg.generateKeyPair();
+        Instant now = Instant.now();
+        X509Certificate ca = caCertificate(caKeys, now);
+
+        // the CRL: who signs it, when it was made, when the next one is due
+        X509v2CRLBuilder crl = new X509v2CRLBuilder(
+            X500Name.getInstance(ca.getSubjectX500Principal().getEncoded()),
+            Date.from(now));
+        crl.setNextUpdate(Date.from(now.plus(Duration.ofDays(7))));
+
+        // entry 1: key compromise, with the date the key was probably lost
+        ExtensionsGenerator entry = new ExtensionsGenerator();
+        entry.addExtension(Extension.reasonCode, false,
+            CRLReason.lookup(CRLReason.keyCompromise));
+        entry.addExtension(Extension.invalidityDate, false,
+            new ASN1GeneralizedTime(Date.from(now.minus(Duration.ofDays(3)))));
+        crl.addCRLEntry(BigInteger.valueOf(1001), Date.from(now),
+            entry.generate());
+        // entry 2: replaced by a new certificate; entry 3: no reason given
+        crl.addCRLEntry(BigInteger.valueOf(1002), Date.from(now),
+            CRLReason.superseded);
+        crl.addCRLEntry(BigInteger.valueOf(1003), Date.from(now),
+            CRLReason.unspecified);
+
+        // CRL extensions: the issuer's key identifier and a sequence number
+        crl.addExtension(Extension.authorityKeyIdentifier, false,
+            new JcaX509ExtensionUtils().createAuthorityKeyIdentifier(ca));
+        crl.addExtension(Extension.cRLNumber, false,
+            new ASN1Integer(1));
+
+        ContentSigner signer =
+            new JcaContentSignerBuilder("SHA256withECDSA").build(caKeys.getPrivate());
+        X509CRLHolder holder = crl.build(signer);
+        byte[] der = holder.getEncoded();
+
+        // the JDK reads the DER, as it would after a download
+        CertificateFactory cf = CertificateFactory.getInstance("X.509");
+        X509CRL jdkCrl =
+            (X509CRL) cf.generateCRL(new ByteArrayInputStream(der));
+        jdkCrl.verify(ca.getPublicKey());
+        System.out.println("CRL size       : " + der.length + " bytes, 3 entries");
+        System.out.println("issuer         : " + jdkCrl.getIssuerX500Principal());
+        System.out.println("signature      : " + jdkCrl.getSigAlgName()
+            + ", verifies");
+        System.out.println("valid for      : " + Duration.between(
+            jdkCrl.getThisUpdate().toInstant(),
+            jdkCrl.getNextUpdate().toInstant()).toDays() + " days");
+        System.out.println("CRL extensions : "
+            + jdkCrl.getNonCriticalExtensionOIDs());
+        for (X509CRLEntry e : jdkCrl.getRevokedCertificates()) {
+            System.out.println("serial " + e.getSerialNumber() + "    : "
+                + e.getRevocationReason() + ", entry extensions "
+                + e.getNonCriticalExtensionOIDs());
+        }
+        System.out.println("CA cert revoked: " + jdkCrl.isRevoked(ca));
+        System.out.println("1001 in CRL    : "
+            + (jdkCrl.getRevokedCertificate(BigInteger.valueOf(1001)) != null));
+        System.out.println("1004 in CRL    : "
+            + (jdkCrl.getRevokedCertificate(BigInteger.valueOf(1004)) != null));
+    }
+
+    /** A self-signed CA that may sign certificates and CRLs. */
+    static X509Certificate caCertificate(KeyPair keys, Instant now)
+            throws Exception {
+        X500Name name = new X500Name("C=PT,O=Crypto Notes,CN=Notes CA");
+        JcaX509v3CertificateBuilder b = new JcaX509v3CertificateBuilder(
+            name, BigInteger.ONE, Date.from(now.minus(Duration.ofMinutes(1))),
+            Date.from(now.plus(Duration.ofDays(3650))), name, keys.getPublic());
+        JcaX509ExtensionUtils u = new JcaX509ExtensionUtils();
+        b.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
+        b.addExtension(Extension.keyUsage, true,
+            new KeyUsage(KeyUsage.keyCertSign | KeyUsage.cRLSign));
+        b.addExtension(Extension.subjectKeyIdentifier, false,
+            u.createSubjectKeyIdentifier(keys.getPublic()));
+        ContentSigner s = new JcaContentSignerBuilder("SHA256withECDSA")
+            .build(keys.getPrivate());
+        return new JcaX509CertificateConverter().getCertificate(b.build(s));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of CrlBasics (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch11-crl-output}
+\begin{minted}[linenos=false]{text}
+CRL size       : 427 bytes, 3 entries
+issuer         : CN=Notes CA, O=Crypto Notes, C=PT
+signature      : SHA256withECDSA, verifies
+valid for      : 7 days
+CRL extensions : [2.5.29.20, 2.5.29.35]
+serial 1001    : KEY_COMPROMISE, entry extensions [2.5.29.21, 2.5.29.24]
+serial 1002    : SUPERSEDED, entry extensions [2.5.29.21]
+serial 1003    : null, entry extensions null
+CA cert revoked: false
+1001 in CRL    : true
+1004 in CRL    : false
+\end{minted}
+\end{listing}
+
+The output in Listing~\ref{lst:ch11-crl-output} shows:
+
+\begin{itemize}
+    \item \textbf{The size.} Three entries and the signature take 427 bytes. Section~\ref{sec:ch11-delta} measures how a list grows.
+    \item \textbf{The list extensions.} \texttt{2.5.29.20} is the \gls{crl} number and \texttt{2.5.29.35} the \gls{aki}.
+    \item \textbf{The entries.} The \gls{jdk} returns the reason as a \texttt{java.security.cert.CRLReason}. The first entry carries the reason code and the invalidity date (\texttt{2.5.29.24}). The third entry has no extension at all: \gls{bc}'s \texttt{addCRLEntry} leaves the reason out when it is \texttt{unspecified}, as \gls{rfc}~5280 asks, and \texttt{getRevocationReason} then returns \texttt{null}.
+    \item \textbf{Lookups.} \texttt{isRevoked} takes a certificate and \texttt{getRevokedCertificate} a serial number; neither checks the issuer, which is why a list must only be used for certificates whose issuer and \gls{aki} match its own.
+\end{itemize}
+
+\gls{bc} has its own reader as well, \texttt{X509CRLHolder}, and \texttt{JcaX509CRLConverter} turns a holder into an \texttt{X509CRL}; \texttt{new JcaX509CRLHolder(crl)} goes the other way.
+
+\subsubsection{The Next CRL and Delta CRLs}
+\label{sec:ch11-delta}
+
+A \gls{crl} is replaced, never edited: each new list has a higher \gls{crl} number, a new \texttt{thisUpdate}, and every entry that is still needed. An entry stays until the certificate it names expires, and may then be dropped, since an expired certificate fails validation anyway. \gls{bc}'s \texttt{X509v2CRLBuilder.addCRL} copies all the entries of a previous list into a new builder, so the next list is the old one plus the new revocations.
+
+A large \gls{ca} has a large list, and every reader must download all of it each time. Two techniques cut this down:
+
+\begin{itemize}
+    \item \textbf{Delta \glspl{crl}.} A \emph{base} \gls{crl} is published rarely, and between bases a small \emph{delta} \gls{crl} lists only the changes since the base. A delta has the critical \texttt{deltaCRLIndicator} extension, whose value is the number of its base. A reader combines the base and the newest delta. A delta can also release a certificate from hold, with the reason \texttt{removeFromCRL}.
+    \item \textbf{Partitioned \glspl{crl}.} The \gls{ca} splits its certificates into groups, each with its own list, and puts the \gls{url} of the right list in each certificate. The \texttt{issuingDistributionPoint} extension in the list names the partition, so that a reader cannot pass off one partition's list as another's. Public \glspl{ca} use this today: Let's Encrypt splits its revocations across many shards.
+\end{itemize}
+
+Listing~\ref{lst:ch11-crl-update} makes a \gls{crl} number 1 with one revocation, then two lists number 2: a complete one, built with \texttt{addCRL}, which adds the revocation of a server certificate, and a delta, which holds only that new revocation and points to base 1. It then asks the \gls{jdk}'s \gls{pkix} validator and \gls{bc}'s whether the server certificate is revoked, given either the base and the delta or the complete list. Finally, it measures complete lists with 0 to 100,000 entries, each with a 16-byte serial number and a reason code.
+
+\captionof{listing}{The next complete CRL, a delta CRL, and which validator reads the delta}
+\label{lst:ch11-crl-update}
+\begin{minted}{java}
+package com.crypto.ch11;
+
+import java.io.ByteArrayInputStream;
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PublicKey;
+import java.security.cert.CertPathParameters;
+import java.security.cert.CertPathValidator;
+import java.security.cert.CertPathValidatorException;
+import java.security.cert.CertStore;
+import java.security.cert.CertificateFactory;
+import java.security.cert.CollectionCertStoreParameters;
+import java.security.cert.PKIXParameters;
+import java.security.cert.TrustAnchor;
+import java.security.cert.X509CRL;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+import java.util.Set;
+
+import org.bouncycastle.asn1.ASN1Integer;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.CRLReason;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.cert.X509CRLHolder;
+import org.bouncycastle.cert.X509v2CRLBuilder;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.jcajce.PKIXExtendedParameters;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.operator.ContentSigner;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+
+/** The next full CRL, a delta CRL, and who understands the delta. */
+public class CrlUpdate {
+
+    static final X500Name CA = new X500Name("C=PT,O=Crypto Notes,CN=Notes CA");
+    static final Instant NOW = Instant.now();
+    static PublicKey caKey;   // for the authority key identifier of each CRL
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(256);
+        KeyPair caKeys = kpg.generateKeyPair();
+        caKey = caKeys.getPublic();
+        ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA")
+            .build(caKeys.getPrivate());
+        X509Certificate ca = issue(CA, BigInteger.ONE, caKeys.getPublic(),
+            signer, true);
+        X509Certificate leaf = issue(new X500Name("C=PT,CN=www.example.com"),
+            BigInteger.valueOf(1002), kpg.generateKeyPair().getPublic(),
+            signer, false);
+
+        // CRL number 1: one revocation
+        X509v2CRLBuilder b1 = start(1);
+        b1.addCRLEntry(BigInteger.valueOf(1001), Date.from(NOW),
+            CRLReason.keyCompromise);
+        X509CRLHolder crl1 = b1.build(signer);
+
+        // CRL number 2, complete: everything in CRL 1, plus the leaf
+        X509v2CRLBuilder b2 = start(2);
+        b2.addCRL(crl1);
+        b2.addCRLEntry(leaf.getSerialNumber(), Date.from(NOW),
+            CRLReason.superseded);
+        X509CRLHolder crl2 = b2.build(signer);
+
+        // CRL number 2, delta: only the changes since base CRL number 1
+        X509v2CRLBuilder d2 = start(2);
+        d2.addExtension(Extension.deltaCRLIndicator, true, new ASN1Integer(1));
+        d2.addCRLEntry(leaf.getSerialNumber(), Date.from(NOW),
+            CRLReason.superseded);
+        X509CRLHolder delta = d2.build(signer);
+
+        for (var c : List.of(crl1, crl2, delta)) {
+            System.out.printf("%-12s: entries %d, %d bytes%n",
+                (c == delta ? "delta CRL 2" : "full CRL "
+                    + (c == crl1 ? 1 : 2)),
+                c.getRevokedCertificates().size(), c.getEncoded().length);
+        }
+
+        // is the leaf revoked? JDK and BC, with CRL 1 plus the delta
+        CertificateFactory cf = CertificateFactory.getInstance("X.509");
+        X509CRL j1 = toJdk(cf, crl1), j2 = toJdk(cf, crl2), jd = toJdk(cf, delta);
+        System.out.println("JDK, CRL 1 + delta: " + validate(cf, ca, leaf,
+            List.of(j1, jd), null));
+        System.out.println("JDK, full CRL 2   : " + validate(cf, ca, leaf,
+            List.of(j2), null));
+        System.out.println("BC,  CRL 1 + delta: " + validate(cf, ca, leaf,
+            List.of(j1, jd), "BC"));
+
+        // how a complete CRL grows
+        for (int n : new int[] {0, 1, 1000, 100_000}) {
+            X509v2CRLBuilder g = start(3);
+            for (int i = 0; i < n; i++) {
+                g.addCRLEntry(BigInteger.valueOf(0x7000_0000_0000_0000L + i)
+                    .shiftLeft(64), Date.from(NOW), CRLReason.keyCompromise);
+            }
+            System.out.printf("entries %,7d: %,10d bytes%n",
+                n, g.build(signer).getEncoded().length);
+        }
+    }
+
+    static X509v2CRLBuilder start(int number) throws Exception {
+        X509v2CRLBuilder b = new X509v2CRLBuilder(CA, Date.from(NOW));
+        b.setNextUpdate(Date.from(NOW.plus(Duration.ofDays(7))));
+        b.addExtension(Extension.cRLNumber, false, new ASN1Integer(number));
+        b.addExtension(Extension.authorityKeyIdentifier, false,
+            new JcaX509ExtensionUtils().createAuthorityKeyIdentifier(caKey));
+        return b;
+    }
+
+    static X509CRL toJdk(CertificateFactory cf, X509CRLHolder h) throws Exception {
+        return (X509CRL) cf.generateCRL(new ByteArrayInputStream(h.getEncoded()));
+    }
+
+    /** Validates [leaf] under the CA, with the CRLs given. */
+    static String validate(CertificateFactory cf, X509Certificate ca,
+            X509Certificate leaf, List<X509CRL> crls, String provider)
+            throws Exception {
+        PKIXParameters p = new PKIXParameters(Set.of(new TrustAnchor(ca, null)));
+        p.addCertStore(CertStore.getInstance("Collection",
+            new CollectionCertStoreParameters(crls)));
+        p.setRevocationEnabled(true);
+        CertPathValidator v = CertPathValidator.getInstance("PKIX");
+        CertPathParameters params = p;
+        if (provider != null) {   // BC reads delta CRLs when asked to
+            v = CertPathValidator.getInstance("PKIX", new BouncyCastleProvider());
+            params = new PKIXExtendedParameters.Builder(p)
+                .setUseDeltasEnabled(true).build();
+        }
+        try {
+            v.validate(cf.generateCertPath(List.of(leaf)), params);
+            return "valid";
+        } catch (CertPathValidatorException e) {
+            return "rejected, " + e.getReason() + "\n  " + e.getMessage()
+                .replaceAll(", revocation date.*| after [^,]*", "");
+        }
+    }
+
+    static X509Certificate issue(X500Name subject, BigInteger serial,
+            PublicKey key, ContentSigner signer, boolean isCa) throws Exception {
+        JcaX509v3CertificateBuilder b = new JcaX509v3CertificateBuilder(CA, serial,
+            Date.from(NOW.minus(Duration.ofMinutes(1))),
+            Date.from(NOW.plus(Duration.ofDays(90))), subject, key);
+        b.addExtension(Extension.basicConstraints, true, new BasicConstraints(isCa));
+        b.addExtension(Extension.keyUsage, true, new KeyUsage(isCa
+            ? KeyUsage.keyCertSign | KeyUsage.cRLSign : KeyUsage.digitalSignature));
+        b.addExtension(Extension.authorityKeyIdentifier, false,
+            new JcaX509ExtensionUtils().createAuthorityKeyIdentifier(caKey));
+        if (isCa) {
+            b.addExtension(Extension.subjectKeyIdentifier, false,
+                new JcaX509ExtensionUtils().createSubjectKeyIdentifier(key));
+        }
+        return new JcaX509CertificateConverter().getCertificate(b.build(signer));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of CrlUpdate (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch11-crl-update-output}
+\begin{minted}[linenos=false]{text}
+full CRL 1  : entries 1, 282 bytes
+full CRL 2  : entries 2, 315 bytes
+delta CRL 2 : entries 1, 295 bytes
+JDK, CRL 1 + delta: valid
+JDK, full CRL 2   : rejected, REVOKED
+  Certificate has been revoked, reason: SUPERSEDED
+BC,  CRL 1 + delta: rejected, REVOKED
+  Certificate revocation, reason: superseded
+entries       0:        244 bytes
+entries       1:        295 bytes
+entries   1,000:     49,249 bytes
+entries 100,000:  4,900,253 bytes
+\end{minted}
+\end{listing}
+
+Listing~\ref{lst:ch11-crl-update-output} holds a warning. Given the base \gls{crl} and a delta that revokes the certificate, the \gls{jdk} answers \texttt{valid}: its \gls{pkix} implementation does not support delta \glspl{crl}, and ignores a list with the critical \texttt{deltaCRLIndicator} that it does not understand. Only the complete list makes it report \texttt{REVOKED}. \gls{bc}'s validator reads deltas when \texttt{PKIXExtendedParameters} has \texttt{setUseDeltasEnabled(true)}, and finds the revocation. It also insisted on an \gls{aki} in every list: without it, a first version of this program failed with \texttt{CRL authority key identifier is null}. A Java program that uses the \gls{jdk}'s validator must therefore be given complete lists; where a \gls{ca} publishes deltas, use \gls{bc}'s validator, or build the complete list in the program.
+
+The last four lines show how a list grows: about 49 bytes per entry, so 100,000 revocations make a list of 4.9 megabytes. The 49 bytes can be counted by hand from the \gls{der} rules of Section~\ref{sec:asn1-ber}. The serial number is an \texttt{INTEGER} of 16 bytes, 18 with its tag and length. The revocation date is a \texttt{UTCTime} of 13 characters, 15 bytes. The reason code is an extension: an \gls{oid} of 3 bytes (5 with tag and length) and an \texttt{OCTET STRING} that holds the 3-byte \texttt{ENUMERATED} (5 bytes), in a \texttt{SEQUENCE} (12) inside the \texttt{SEQUENCE} of extensions (14). The entry's own \texttt{SEQUENCE} adds 2 bytes to $18 + 15 + 14$, which gives 49. The signature hardly matters at this size, but Section~\ref{sec:ch11-pq} shows that it does for small lists.
+
+\subsubsection{Where Programs Find CRLs}
+\label{sec:ch11-crldp}
+
+A certificate tells its readers where its issuer's list is, in the \gls{crl} distribution points extension (Section~\ref{sec:ch9-server}). The \gls{url} is usually \texttt{http}, sometimes \gls{ldap}; \gls{https} would need a certificate check of its own. Since the list is signed, it does not matter who serves it, only who signed it: the validator checks that the issuer of the list is the issuer of the certificate, and that the signature verifies with that issuer's key, or with a key that the issuer certified for signing \glspl{crl}.
+
+What the address can still do is cause harm to the reader. A certificate is data from someone else, and following any \gls{url} it names lets its issuer, or a forger, make the program connect to a host of their choosing, wait for a slow server or download a huge file. A careful program limits this: it takes lists only from the locations of \glspl{ca} it trusts, or from a local cache that another process fills, and it sets timeouts and size limits. The \gls{jdk} downloads lists from distribution points only when \texttt{com.sun.security.enableCRLDP} is \texttt{true} or when a \texttt{PKIXRevocationChecker} is used (Section~\ref{sec:ch11-ocsp-jdk}); it gives up after 15 seconds by default and refuses a list larger than 20 megabytes (\texttt{com.sun.security.crl.timeout}, \texttt{com.sun.security.crl.readtimeout}, \texttt{com.sun.security.crl.maxSize}). Lists can also be handed to the validator directly, through a \texttt{CertStore}, as the listings of this chapter do.
+
+\subsection{The Online Certificate Status Protocol}
+\label{sec:ch11-ocsp}
+
+\glspl{crl} have two weaknesses. Every reader downloads the whole list to learn about one certificate, and the list is only as fresh as its last update, often a week old. \gls{ocsp}, defined in \gls{rfc}~6960, answers both: the client sends the \gls{ca}'s \emph{responder} a request about specific certificates, and gets back a signed status for each (Figure~\ref{fig:ch11-crl-ocsp}). The responder may answer from the same data as the \gls{crl}, but it can also be updated within minutes of a revocation.
+
+\begin{figure}[H]
+\caption{A CRL answers for every certificate of a CA at once, and is downloaded whole and cached until its nextUpdate (left). OCSP answers for the certificates in the request, with a small signed response per certificate (right)}
+\label{fig:ch11-crl-ocsp}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  arr/.style={-{Latex[length=1.5mm]}},
+]
+% ---------------- Panel 1: CRL ----------------
+\begin{scope}[xshift=0cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.6);
+\node[font=\small\bfseries] at (3.3,0.7) {CRL: download the whole list};
+\node[dkey,font=\scriptsize,text width=1.6cm] (ca) at (1.0,-0.3) {CA, every few days};
+\node[ddata,font=\scriptsize,text width=2.2cm] (crl) at (5.3,-0.3) {CRL: serials, reasons, nextUpdate, signature};
+\draw[arr] (ca) -- node[above] {signs} (crl);
+\node[dgray,font=\scriptsize,text width=2.2cm] (web) at (5.3,-2.0) {HTTP server at the distribution point};
+\draw[arr] (crl) -- node[right] {publishes} (web);
+\node[dfn,font=\scriptsize,text width=1.6cm] (cl) at (1.0,-2.0) {client};
+\draw[arr] ([yshift=0.15cm]cl.east) -- node[above] {GET the list} ([yshift=0.15cm]web.west);
+\draw[arr] ([yshift=-0.15cm]web.west) -- node[below] {whole CRL} ([yshift=-0.15cm]cl.east);
+\node[dout,font=\scriptsize,text width=1.8cm] (cache) at (1.0,-3.6) {cache until nextUpdate; look up the serial};
+\draw[arr] (cl) -- (cache);
+\node[text width=3.4cm,align=left] at (4.6,-3.6) {one download answers for every certificate of the CA};
+\end{scope}
+% ---------------- Panel 2: OCSP ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.6);
+\node[font=\small\bfseries] at (3.3,0.7) {OCSP: ask about one certificate};
+\node[dfn,font=\scriptsize,text width=1.4cm] (oc) at (0.9,-0.6) {client};
+\node[dkey,font=\scriptsize,text width=2.3cm] (resp) at (5.3,-0.6) {OCSP responder: the CA's key or a delegated key};
+\draw[arr] ([yshift=0.2cm]oc.east) -- node[above] {CertID, nonce} ([yshift=0.2cm]resp.west);
+\draw[arr] ([yshift=-0.2cm]resp.west) -- node[below,text width=2.0cm,align=center] {good, revoked or unknown; signed} ([yshift=-0.2cm]oc.east);
+\node[dgray,font=\scriptsize,text width=2.3cm] (db) at (5.3,-2.5) {the CA's revocation records};
+\draw[arr] (db) -- (resp);
+\node[dout,font=\scriptsize,text width=1.6cm] (use) at (0.9,-2.6) {check the signature, the nonce and the times};
+\draw[arr] (oc) -- (use);
+\node[text width=6.4cm,align=left] at (3.3,-4.0) {a small answer for each certificate, but one request per check, and the responder learns which certificates the client looks at};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\subsubsection{Requests and Responses}
+\label{sec:ch11-ocsp-msg}
+
+A request names each certificate with a \texttt{CertID}: a hash algorithm, the hash of the issuer's name, the hash of the issuer's public key, and the serial number (Listing~\ref{lst:ch11-ocsp-asn1}). The two hashes identify the issuer without sending its certificate. Several \texttt{CertID}s fit in one request. The request can carry extensions, can be signed, though responders rarely ask for that, and can name the requestor.
+
+\begin{listing}[H]
+\caption{The ASN.1 definition of an OCSP request and response in RFC 6960, shortened}
+\label{lst:ch11-ocsp-asn1}
+\begin{minted}[linenos=false]{text}
+OCSPRequest ::= SEQUENCE {
+    tbsRequest         TBSRequest,          -- requestList and extensions
+    optionalSignature  [0] EXPLICIT Signature OPTIONAL }
+
+CertID ::= SEQUENCE {
+    hashAlgorithm   AlgorithmIdentifier,
+    issuerNameHash  OCTET STRING,        -- hash of the issuer's DN, in DER
+    issuerKeyHash   OCTET STRING,        -- hash of the issuer's public key bits
+    serialNumber    CertificateSerialNumber }
+
+OCSPResponse ::= SEQUENCE {
+    responseStatus  ENUMERATED { successful(0), malformedRequest(1),
+                        internalError(2), tryLater(3), sigRequired(5),
+                        unauthorized(6) },
+    responseBytes   [0] EXPLICIT SEQUENCE {
+        responseType  OBJECT IDENTIFIER,     -- id-pkix-ocsp-basic
+        response      OCTET STRING } OPTIONAL }   -- a BasicOCSPResponse
+
+BasicOCSPResponse ::= SEQUENCE {
+    tbsResponseData     ResponseData,       -- responderID, producedAt,
+    signatureAlgorithm  AlgorithmIdentifier,   -- responses, extensions
+    signature           BIT STRING,
+    certs               [0] EXPLICIT SEQUENCE OF Certificate OPTIONAL }
+
+SingleResponse ::= SEQUENCE {
+    certID      CertID,
+    certStatus  CHOICE { good [0] NULL, revoked [1] RevokedInfo,
+                         unknown [2] NULL },
+    thisUpdate  GeneralizedTime,
+    nextUpdate  [0] EXPLICIT GeneralizedTime OPTIONAL,
+    singleExtensions  [1] EXPLICIT Extensions OPTIONAL }
+\end{minted}
+\end{listing}
+
+The response has two layers, and they are easy to confuse. \texttt{responseStatus} says whether the responder could process the request at all; \texttt{successful} says nothing about any certificate. The statuses are inside, in a \texttt{BasicOCSPResponse}, which the responder signs. Each \texttt{SingleResponse} is a small \gls{crl} for one certificate: the \texttt{CertID} it answers, the status, the time the status was known to be correct and the time by which a newer one will be available. Its status is one of three:
+
+\begin{itemize}
+    \item \textbf{good}: the certificate is not revoked, as far as the responder knows. It does not even say that the certificate exists.
+    \item \textbf{revoked}: with the time and, optionally, the reason.
+    \item \textbf{unknown}: the responder does not know this certificate, for example because it serves another \gls{ca}. A client must treat it as no answer.
+\end{itemize}
+
+Who may sign a response is the most important rule for a client. \gls{rfc}~6960 allows three signers: the \gls{ca} that issued the certificate, a \emph{delegated responder} whose certificate the \gls{ca} issued with the \gls{eku} \texttt{id-kp-OCSPSigning}, or a responder that the client trusts by local configuration. A response signed by anyone else must be rejected, however valid its signature, or anyone with a certificate could vouch for anything. A delegated responder's certificate usually carries the extension \texttt{id-pkix-ocsp-nocheck}, which tells clients not to check its own revocation, since that would need another \gls{ocsp} request; for that reason it should live only a short time. The response names its signer in \texttt{responderID}, either by name or by the \gls{sha}-1 hash of its key, and may carry the signer's certificate in \texttt{certs}.
+
+Two request extensions are common:
+
+\begin{itemize}
+    \item \textbf{Nonce} (\texttt{id-pkix-ocsp-nonce}, 1.3.6.1.5.5.7.48.1.2). The client puts a random value in the request, and the responder copies it into the response. It proves that the response was made for this request, and was not recorded earlier and replayed, perhaps from before the certificate was revoked. \gls{rfc}~9654 (2024), which obsoletes \gls{rfc}~8954 and updates \gls{rfc}~6960, recommends 32 bytes. Responders that serve many clients, and those that answer from pre-computed responses, often ignore the nonce, and the client then has only the response times to judge freshness.
+    \item \textbf{Acceptable response types} (\texttt{id-pkix-ocsp-response}). A list of the response types that the client can read, in practice just \texttt{id-pkix-ocsp-basic}, which every responder must support.
+\end{itemize}
+
+A request goes over \gls{http}, either as the body of a \texttt{POST} or, when it is small enough, Base64-encoded in the path of a \texttt{GET}, which caches and proxies can serve. \gls{rfc}~9919 (July 2026), which obsoletes \gls{rfc}~5019, profiles \gls{ocsp} for high-volume use: responses signed in advance, no nonce, \texttt{GET} for requests of up to 255 bytes, and \gls{sha}-256 rather than \gls{sha}-1 for the \texttt{CertID}.
+
+Listing~\ref{lst:ch11-ocsp} builds both sides with \gls{bc}'s \texttt{org.bouncycastle.cert.ocsp} package. A \gls{ca} issues a certificate to a delegated responder, with \texttt{id-kp-OCSPSigning} and \texttt{ocsp-nocheck}. The client asks about three serial numbers, with \texttt{CertID}s hashed with \gls{sha}-256 and a 32-byte nonce, and the program recomputes the two hashes of the first \texttt{CertID} by hand. The responder, \texttt{respond}, reports 2001 as good, 2002 as revoked and anything else as unknown; it names itself by key hash and includes its certificate. The client then makes the checks of a real client: the response status, the responder's certificate (issued by the \gls{ca}, and with \texttt{OCSPSigning}), the signature and the nonce, before it reads the statuses.
+
+\captionof{listing}{An OCSP request with a nonce, a delegated responder, and the checks a client must make}
+\label{lst:ch11-ocsp}
+\begin{minted}{java}
+package com.crypto.ch11;
+
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.HexFormat;
+
+import org.bouncycastle.asn1.DERNull;
+import org.bouncycastle.asn1.DEROctetString;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
+import org.bouncycastle.asn1.ocsp.OCSPObjectIdentifiers;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.CRLReason;
+import org.bouncycastle.asn1.x509.ExtendedKeyUsage;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.Extensions;
+import org.bouncycastle.asn1.x509.KeyPurposeId;
+import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.cert.X509CertificateHolder;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateHolder;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.cert.ocsp.BasicOCSPResp;
+import org.bouncycastle.cert.ocsp.BasicOCSPRespBuilder;
+import org.bouncycastle.cert.ocsp.CertificateID;
+import org.bouncycastle.cert.ocsp.CertificateStatus;
+import org.bouncycastle.cert.ocsp.OCSPReq;
+import org.bouncycastle.cert.ocsp.OCSPReqBuilder;
+import org.bouncycastle.cert.ocsp.OCSPResp;
+import org.bouncycastle.cert.ocsp.OCSPRespBuilder;
+import org.bouncycastle.cert.ocsp.Req;
+import org.bouncycastle.cert.ocsp.RevokedStatus;
+import org.bouncycastle.cert.ocsp.SingleResp;
+import org.bouncycastle.cert.ocsp.UnknownStatus;
+import org.bouncycastle.operator.DigestCalculator;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder;
+import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder;
+
+/** An OCSP request, a delegated responder, and the checks of a client. */
+public class OcspRoundTrip {
+
+    static final Instant NOW = Instant.now();
+    static final X500Name CA = new X500Name("C=PT,O=Crypto Notes,CN=Notes CA");
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(256);
+        KeyPair caKeys = kpg.generateKeyPair();
+        KeyPair ocspKeys = kpg.generateKeyPair();
+        X509Certificate ca = issue(CA, BigInteger.ONE, caKeys.getPublic(),
+            caKeys.getPrivate(), false);
+        // the CA delegates OCSP signing to a key of its own
+        X509Certificate responder = issue(
+            new X500Name("C=PT,O=Crypto Notes,CN=Notes OCSP"), BigInteger.TWO,
+            ocspKeys.getPublic(), caKeys.getPrivate(), true);
+
+        // the client asks about three serial numbers, hashed with SHA-256
+        DigestCalculator sha256 = new JcaDigestCalculatorProviderBuilder().build()
+            .get(new AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256));
+        X509CertificateHolder caHolder = new JcaX509CertificateHolder(ca);
+        OCSPReqBuilder rb = new OCSPReqBuilder();
+        for (long serial : new long[] {2001, 2002, 2003}) {
+            rb.addRequest(new CertificateID(sha256, caHolder,
+                BigInteger.valueOf(serial)));
+        }
+        byte[] nonce = new byte[32];                 // RFC 9654: 32 octets
+        new SecureRandom().nextBytes(nonce);
+        // extnValue holds the DER of Nonce ::= OCTET STRING, so two wrappings
+        rb.setRequestExtensions(new Extensions(new Extension(
+            OCSPObjectIdentifiers.id_pkix_ocsp_nonce, false,
+            new DEROctetString(nonce).getEncoded())));
+        byte[] request = rb.build().getEncoded();
+
+        // the CertID by hand: digests of the issuer's name and of its key
+        CertificateID id = new OCSPReq(request).getRequestList()[0].getCertID();
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] nameHash = md.digest(ca.getSubjectX500Principal().getEncoded());
+        byte[] keyHash = md.digest(SubjectPublicKeyInfo.getInstance(
+            ca.getPublicKey().getEncoded()).getPublicKeyData().getBytes());
+        System.out.println("request        : " + request.length + " bytes, "
+            + "3 CertIDs, nonce of 32 bytes");
+        System.out.println("issuerNameHash : " + hex(nameHash, 8)
+            + "... by hand = in CertID: "
+            + Arrays.equals(nameHash, id.getIssuerNameHash()));
+        System.out.println("issuerKeyHash  : " + hex(keyHash, 8)
+            + "... by hand = in CertID: "
+            + Arrays.equals(keyHash, id.getIssuerKeyHash()));
+
+        byte[] response = respond(request, responder, ocspKeys.getPrivate());
+        System.out.println("response       : " + response.length
+            + " bytes, with the responder's certificate");
+
+        // the client: status, responder certificate, signature, nonce
+        OCSPResp resp = new OCSPResp(response);
+        System.out.println("responseStatus : " + resp.getStatus()
+            + " (successful)");
+        BasicOCSPResp basic = (BasicOCSPResp) resp.getResponseObject();
+        X509CertificateHolder rCert = basic.getCerts()[0];
+        boolean issuedByCa = rCert.isSignatureValid(
+            new JcaContentVerifierProviderBuilder().build(ca.getPublicKey()));
+        boolean ocspSigning = ExtendedKeyUsage.fromExtensions(rCert.getExtensions())
+            .hasKeyPurposeId(KeyPurposeId.id_kp_OCSPSigning);
+        System.out.println("responder cert : issued by the CA " + issuedByCa
+            + ", OCSPSigning " + ocspSigning);
+        System.out.println("signature      : " + basic.isSignatureValid(
+            new JcaContentVerifierProviderBuilder().build(rCert)));
+        byte[] echoed = DEROctetString.getInstance(basic.getExtension(
+            OCSPObjectIdentifiers.id_pkix_ocsp_nonce).getParsedValue()).getOctets();
+        System.out.println("nonce echoed   : " + Arrays.equals(nonce, echoed));
+        for (SingleResp r : basic.getResponses()) {
+            Object s = r.getCertStatus();
+            String status = s == CertificateStatus.GOOD ? "good"
+                : s instanceof RevokedStatus rs ? "revoked, reason "
+                    + rs.getRevocationReason()
+                : "unknown";
+            System.out.println("serial " + r.getCertID().getSerialNumber()
+                + "    : " + status + ", valid for "
+                + Duration.between(r.getThisUpdate().toInstant(),
+                    r.getNextUpdate().toInstant()).toDays() + " days");
+        }
+    }
+
+    /** The responder: 2001 is good, 2002 revoked, any other serial unknown. */
+    static byte[] respond(byte[] der, X509Certificate cert, PrivateKey key)
+            throws Exception {
+        OCSPReq req = new OCSPReq(der);
+        DigestCalculator sha1 = new JcaDigestCalculatorProviderBuilder().build()
+            .get(CertificateID.HASH_SHA1);
+        BasicOCSPRespBuilder b = new BasicOCSPRespBuilder(SubjectPublicKeyInfo
+            .getInstance(cert.getPublicKey().getEncoded()), sha1);  // byKey
+        Extension nonce = req.getExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce);
+        if (nonce != null) {
+            b.setResponseExtensions(new Extensions(nonce));
+        }
+        Date next = Date.from(NOW.plus(Duration.ofDays(4)));
+        for (Req r : req.getRequestList()) {
+            CertificateID id = r.getCertID();
+            CertificateStatus status = switch (id.getSerialNumber().intValue()) {
+                case 2001 -> CertificateStatus.GOOD;
+                case 2002 -> new RevokedStatus(Date.from(NOW),
+                    CRLReason.keyCompromise);
+                default -> new UnknownStatus();
+            };
+            b.addResponse(id, status, Date.from(NOW), next);
+        }
+        BasicOCSPResp basic = b.build(
+            new JcaContentSignerBuilder("SHA256withECDSA").build(key),
+            new X509CertificateHolder[] {new JcaX509CertificateHolder(cert)},
+            Date.from(NOW));
+        return new OCSPRespBuilder().build(OCSPRespBuilder.SUCCESSFUL, basic)
+            .getEncoded();
+    }
+
+    /** The CA (self-signed) or a responder certificate signed by the CA. */
+    static X509Certificate issue(X500Name subject, BigInteger serial,
+            PublicKey key, PrivateKey caKey, boolean ocsp) throws Exception {
+        JcaX509v3CertificateBuilder b = new JcaX509v3CertificateBuilder(CA, serial,
+            Date.from(NOW.minus(Duration.ofMinutes(1))),
+            Date.from(NOW.plus(Duration.ofDays(ocsp ? 30 : 3650))), subject, key);
+        b.addExtension(Extension.basicConstraints, true,
+            new BasicConstraints(!ocsp));
+        b.addExtension(Extension.keyUsage, true, new KeyUsage(ocsp
+            ? KeyUsage.digitalSignature : KeyUsage.keyCertSign | KeyUsage.cRLSign));
+        if (ocsp) {
+            b.addExtension(Extension.extendedKeyUsage, false,
+                new ExtendedKeyUsage(KeyPurposeId.id_kp_OCSPSigning));
+            // the responder's own certificate is not checked for revocation
+            b.addExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nocheck, false,
+                DERNull.INSTANCE);
+        }
+        return new JcaX509CertificateConverter().getCertificate(b.build(
+            new JcaContentSignerBuilder("SHA256withECDSA").build(caKey)));
+    }
+
+    static String hex(byte[] b, int n) {
+        return HexFormat.of().formatHex(b, 0, n);
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of OcspRoundTrip (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch11-ocsp-output}
+\begin{minted}[linenos=false]{text}
+request        : 332 bytes, 3 CertIDs, nonce of 32 bytes
+issuerNameHash : be003f56fd7e071c... by hand = in CertID: true
+issuerKeyHash  : cc818123de628673... by hand = in CertID: true
+response       : 1061 bytes, with the responder's certificate
+responseStatus : 0 (successful)
+responder cert : issued by the CA true, OCSPSigning true
+signature      : true
+nonce echoed   : true
+serial 2001    : good, valid for 4 days
+serial 2002    : revoked, reason 1, valid for 4 days
+serial 2003    : unknown, valid for 4 days
+\end{minted}
+\end{listing}
+
+Listing~\ref{lst:ch11-ocsp-output} shows:
+
+\begin{itemize}
+    \item \textbf{The \texttt{CertID} by hand.} The issuer name hash is the \gls{sha}-256 of the \gls{der} of the issuer's \gls{dn}, and the key hash the \gls{sha}-256 of the key bits only, the contents of the \texttt{BIT STRING} in \texttt{SubjectPublicKeyInfo} without the algorithm identifier. Both match what \gls{bc} computed.
+    \item \textbf{The sizes.} The request with three \texttt{CertID}s and a nonce takes 332 bytes. The response takes 1061 bytes, about half of which is the responder's certificate; without it, the client must find that certificate some other way.
+    \item \textbf{The statuses.} The revoked certificate has reason 1, \texttt{keyCompromise}. Serial 2003 is \texttt{unknown}, and must not be read as good. All three answers are valid for 4 days, set by \texttt{nextUpdate}; a client can cache them that long.
+\end{itemize}
+
+The nonce needs care. An extension's value is an \texttt{OCTET STRING} that holds the \gls{der} of the value, and the value of a nonce is itself an \texttt{OCTET STRING}, so the nonce is wrapped twice (Listing~\ref{lst:ch9-cert-asn1}). A first version of this program passed the raw nonce to the \texttt{Extension} constructor, wrapping it once; the request was sent without complaint, but reading the echoed nonce back failed with \texttt{corrupted stream - out of bounds length found}. Passing \texttt{new DEROctetString(nonce).getEncoded()} as a \texttt{byte[]} gives the right encoding.
+
+\subsubsection{OCSP in the JDK}
+\label{sec:ch11-ocsp-jdk}
+
+The \gls{jdk} has an \gls{ocsp} client inside its \gls{pkix} validator, but no public \gls{api} to build requests or responses. It is configured in one of two ways:
+
+\begin{itemize}
+    \item \textbf{The old way.} \texttt{PKIXParameters.setRevocationEnabled(true)}, the default, makes the validator check revocation with its built-in checker. That checker uses only \glspl{crl} unless the security property \texttt{ocsp.enable} is \texttt{true}; it then prefers \gls{ocsp} and falls back to \glspl{crl}. It downloads \glspl{crl} from distribution points only when the system property \texttt{com.sun.security.enableCRLDP} is \texttt{true}.
+    \item \textbf{\texttt{PKIXRevocationChecker}}, since Java~8 (JEP~124). The \texttt{getRevocationChecker} method of a \texttt{CertPathValidator} returns one, and \texttt{PKIXParameters.addCertPathChecker} installs it; once installed, it is used whatever \texttt{setRevocationEnabled} says. By default it prefers \gls{ocsp}, falls back to \glspl{crl}, downloads from distribution points, and checks every certificate of the path. Four options change that: \texttt{PREFER\_CRLS}, \texttt{NO\_FALLBACK} (only the preferred method), \texttt{ONLY\_END\_ENTITY}, and \texttt{SOFT\_FAIL}, which accepts a certificate whose status cannot be fetched and records why in \texttt{getSoftFailExceptions}. It can also be given the responder's \gls{url}, the responder's certificate, request extensions and responses obtained in advance.
+\end{itemize}
+
+Listing~\ref{lst:ch11-ocsp-jdk} runs a small responder on \texttt{localhost} with the \gls{jdk}'s \texttt{com.sun.net.httpserver}, built with \gls{bc} as before, and issues two server certificates whose \gls{aia} points to it. The \gls{jdk}'s validator, with a \texttt{PKIXRevocationChecker} set to \texttt{NO\_FALLBACK}, then checks the good certificate, the revoked one, the good one again with the nonce turned on, and the good one after the responder has been stopped, first failing hard and then with \texttt{SOFT\_FAIL}. The responder prints each request it receives.
+
+\captionof{listing}{The JDK's OCSP client asks a responder on localhost through PKIXRevocationChecker}
+\label{lst:ch11-ocsp-jdk}
+\begin{minted}{java}
+package com.crypto.ch11;
+
+import java.math.BigInteger;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.cert.CertPathValidator;
+import java.security.cert.CertPathValidatorException;
+import java.security.cert.CertificateFactory;
+import java.security.cert.PKIXParameters;
+import java.security.cert.PKIXRevocationChecker;
+import java.security.cert.PKIXRevocationChecker.Option;
+import java.security.cert.TrustAnchor;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Date;
+import java.util.List;
+import java.util.Set;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.ocsp.OCSPObjectIdentifiers;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.AccessDescription;
+import org.bouncycastle.asn1.x509.AuthorityInformationAccess;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.CRLReason;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.Extensions;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.cert.X509CertificateHolder;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.cert.ocsp.BasicOCSPRespBuilder;
+import org.bouncycastle.cert.ocsp.CertificateID;
+import org.bouncycastle.cert.ocsp.CertificateStatus;
+import org.bouncycastle.cert.ocsp.OCSPReq;
+import org.bouncycastle.cert.ocsp.OCSPRespBuilder;
+import org.bouncycastle.cert.ocsp.Req;
+import org.bouncycastle.cert.ocsp.RevokedStatus;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder;
+
+/** The JDK's own OCSP client, asking a small responder on localhost. */
+public class OcspWithJdk {
+
+    static final Instant NOW = Instant.now();
+    static final X500Name CA = new X500Name("C=PT,O=Crypto Notes,CN=Notes CA");
+    static X509Certificate ca;
+    static PrivateKey caKey;
+
+    public static void main(String[] args) throws Exception {
+        HttpServer http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        http.createContext("/", OcspWithJdk::answer);
+        http.start();
+        String url = "http://127.0.0.1:" + http.getAddress().getPort() + "/";
+
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(256);
+        KeyPair caKeys = kpg.generateKeyPair();
+        caKey = caKeys.getPrivate();
+        ca = issue(CA, 1, caKeys, null);
+        X509Certificate good = issue(new X500Name("CN=good.example.com"), 3001,
+            kpg.generateKeyPair(), url);
+        X509Certificate revoked = issue(new X500Name("CN=bad.example.com"), 3002,
+            kpg.generateKeyPair(), url);
+
+        // the checker: OCSP only (no fallback to CRLs), at the URL in the AIA
+        CertPathValidator v = CertPathValidator.getInstance("PKIX");
+        PKIXRevocationChecker rc = (PKIXRevocationChecker) v.getRevocationChecker();
+        rc.setOptions(Set.of(Option.NO_FALLBACK));
+        check("good    ", v, rc, good);
+        check("revoked ", v, rc, revoked);
+        System.setProperty("jdk.security.certpath.ocspNonce", "true");
+        check("w/ nonce", v, rc, good);
+
+        http.stop(0);                                  // the responder is down
+        check("down    ", v, rc, good);
+        rc.setOptions(Set.of(Option.NO_FALLBACK, Option.SOFT_FAIL));
+        check("soft    ", v, rc, good);
+        System.out.println("soft-fail exceptions: " + rc.getSoftFailExceptions()
+            .stream().map(e -> e.getClass().getSimpleName()).toList());
+    }
+
+    static void check(String label, CertPathValidator v, PKIXRevocationChecker rc,
+            X509Certificate leaf) throws Exception {
+        PKIXParameters p = new PKIXParameters(Set.of(new TrustAnchor(ca, null)));
+        p.addCertPathChecker(rc);   // revocation now goes through this checker
+        try {
+            v.validate(CertificateFactory.getInstance("X.509")
+                .generateCertPath(List.of(leaf)), p);
+            System.out.println(label + ": valid");
+        } catch (CertPathValidatorException e) {
+            System.out.println(label + ": rejected, " + e.getReason() + "\n  "
+                + e.getMessage().replaceAll(", revocation date.*", ""));
+        }
+    }
+
+    /** The responder: 3002 is revoked, everything else is good. */
+    static void answer(HttpExchange ex) throws java.io.IOException {
+        try (ex) {
+            boolean get = ex.getRequestMethod().equals("GET");
+            byte[] der = get
+                ? Base64.getDecoder().decode(URLDecoder.decode(ex.getRequestURI()
+                    .getRawPath().substring(1), StandardCharsets.US_ASCII))
+                : ex.getRequestBody().readAllBytes();
+            OCSPReq req = new OCSPReq(der);
+            Extension nonce =
+                req.getExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce);
+            System.out.println("  responder: " + ex.getRequestMethod() + ", "
+                + der.length + " bytes, nonce " + (nonce == null ? "none"
+                : ASN1OctetString.getInstance(nonce.getParsedValue())
+                    .getOctets().length + " bytes"));
+            BasicOCSPRespBuilder b = new BasicOCSPRespBuilder(
+                SubjectPublicKeyInfo.getInstance(ca.getPublicKey().getEncoded()),
+                new JcaDigestCalculatorProviderBuilder().build()
+                    .get(CertificateID.HASH_SHA1));
+            if (nonce != null) {
+                b.setResponseExtensions(new Extensions(nonce));
+            }
+            for (Req r : req.getRequestList()) {
+                CertificateID id = r.getCertID();
+                b.addResponse(id, id.getSerialNumber().intValue() == 3002
+                    ? new RevokedStatus(Date.from(NOW), CRLReason.keyCompromise)
+                    : CertificateStatus.GOOD,
+                    new Date(), Date.from(NOW.plus(Duration.ofDays(4))));
+            }
+            byte[] out = new OCSPRespBuilder().build(OCSPRespBuilder.SUCCESSFUL,
+                b.build(new JcaContentSignerBuilder("SHA256withECDSA").build(caKey),
+                    null, new Date())).getEncoded();
+            ex.getResponseHeaders().set("Content-Type",
+                "application/ocsp-response");
+            ex.sendResponseHeaders(200, out.length);
+            ex.getResponseBody().write(out);
+        } catch (Exception e) {
+            throw new java.io.IOException(e);
+        }
+    }
+
+    /** The CA (no URL) or a server certificate with the responder's URL. */
+    static X509Certificate issue(X500Name subject, long serial, KeyPair keys,
+            String ocspUrl) throws Exception {
+        JcaX509v3CertificateBuilder b = new JcaX509v3CertificateBuilder(CA,
+            BigInteger.valueOf(serial), Date.from(NOW.minus(Duration.ofMinutes(1))),
+            Date.from(NOW.plus(Duration.ofDays(90))), subject, keys.getPublic());
+        b.addExtension(Extension.basicConstraints, true,
+            new BasicConstraints(ocspUrl == null));
+        b.addExtension(Extension.keyUsage, true, new KeyUsage(ocspUrl == null
+            ? KeyUsage.keyCertSign | KeyUsage.cRLSign : KeyUsage.digitalSignature));
+        if (ocspUrl != null) {
+            b.addExtension(Extension.authorityInfoAccess, false,
+                new AuthorityInformationAccess(new AccessDescription(
+                    AccessDescription.id_ad_ocsp,
+                    new GeneralName(GeneralName.uniformResourceIdentifier,
+                        ocspUrl))));
+        }
+        X509CertificateHolder h = b.build(   // every certificate: the CA's key
+            new JcaContentSignerBuilder("SHA256withECDSA").build(caKey));
+        return new JcaX509CertificateConverter().getCertificate(h);
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of OcspWithJdk (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch11-ocsp-jdk-output}
+\begin{minted}[linenos=false]{text}
+  responder: GET, 69 bytes, nonce none
+good    : valid
+  responder: GET, 69 bytes, nonce none
+revoked : rejected, REVOKED
+  Certificate has been revoked, reason: KEY_COMPROMISE
+  responder: GET, 106 bytes, nonce 16 bytes
+w/ nonce: valid
+down    : rejected, UNDETERMINED_REVOCATION_STATUS
+  Unable to determine revocation status due to network error
+soft    : valid
+soft-fail exceptions: [CertPathValidatorException]
+\end{minted}
+\end{listing}
+
+The output in Listing~\ref{lst:ch11-ocsp-jdk-output} shows how the \gls{jdk} behaves:
+
+\begin{itemize}
+    \item \textbf{\texttt{GET}, \gls{sha}-1, no nonce.} The \gls{jdk} sends a 69-byte request with one \texttt{CertID}, hashed with \gls{sha}-1, by \texttt{GET}, because it is shorter than 255 bytes. \texttt{com.sun.security.ocsp.useget=false} makes it use \texttt{POST}. It sends a nonce only when the system property \texttt{jdk.security.certpath.ocspNonce} is \texttt{true}, and then a 16-byte one, below the 32 bytes that \gls{rfc}~9654 recommends.
+    \item \textbf{Revoked.} The validator throws \texttt{CertPathValidatorException} with the reason \texttt{REVOKED}, and its message gives the \gls{crl} reason.
+    \item \textbf{The responder is down.} With \texttt{NO\_FALLBACK}, the result is \texttt{UNDETERMINED\_REVOCATION\_STATUS}: the \gls{jdk} fails hard. With \texttt{SOFT\_FAIL}, the same certificate is \texttt{valid}, and the reason is in \texttt{getSoftFailExceptions}; a program that uses soft fail should at least log it.
+\end{itemize}
+
+The same program, with the keys and signatures changed to \gls{mldsa}-65, gave the same output: the \gls{jdk}'s \gls{ocsp} client accepts responses signed with \gls{mldsa}. Table~\ref{tab:ch11-props} collects the properties that control revocation in the \gls{jdk}. Security properties go in \texttt{java.security} or are set with \texttt{Security.setProperty}; system properties are set with \texttt{-D}.
+
+\begin{table}[htbp]
+\caption{Properties that control revocation checking in JDK 25}
+\label{tab:ch11-props}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{7.0cm}>{\raggedright\arraybackslash}p{1.2cm}>{\raggedright\arraybackslash}p{5.2cm}}
+\hline
+\textbf{Property} & \textbf{Kind} & \textbf{Effect (default)} \\ \hline\hline
+com.sun.net.ssl.checkRevocation & System & JSSE trust managers check revocation (false) \\ \hline
+ocsp.enable & Security & The old-style checker uses OCSP before CRLs (false) \\ \hline
+ocsp.responderURL & Security & One responder for every certificate, instead of the AIA \\ \hline
+com.sun.security.enableCRLDP & System & The old-style checker downloads CRLs from distribution points (false) \\ \hline
+com.sun.security.onlyCheckRevocationOfEECert & Security & The old-style checker skips CA certificates (false) \\ \hline
+jdk.security.certpath.ocspNonce & System & Send a 16-byte nonce in OCSP requests (false) \\ \hline
+com.sun.security.ocsp.useget & System & Use GET for requests of up to 255 bytes (true) \\ \hline
+com.sun.security.ocsp.timeout, .readtimeout & System & OCSP timeouts in milliseconds (15000) \\ \hline
+com.sun.security.crl.timeout, .readtimeout & System & CRL download timeouts in milliseconds (15000) \\ \hline
+com.sun.security.crl.maxSize & System & Largest CRL accepted, in bytes (20971520) \\ \hline
+com.sun.security.enableAIAcaIssuers & System & Download missing CA certificates from the AIA (false) \\ \hline
+jdk.tls.client.enableStatusRequestExtension & System & The TLS client asks for a stapled response (true) \\ \hline
+jdk.tls.server.enableStatusRequestExtension & System & The TLS server staples responses (false) \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Revocation in TLS and OCSP Stapling}
+\label{sec:ch11-tls}
+
+Plain \gls{ocsp} has two costs on the Web. Every client of a busy site asks the same responder the same question, and every question tells the \gls{ca} which site the client is visiting. \gls{ocsp} \emph{stapling} moves the question to the server (Figure~\ref{fig:ch11-stapling}). The server fetches the response for its own certificate, caches it while it is valid, and sends it inside the handshake. The client checks the response as if it had fetched it: it must be signed by the \gls{ca} or its delegated responder, so the server cannot forge a ``good''. The responder then sees one request per server every few hours instead of one per visitor, and learns nothing about the visitors.
+
+\begin{figure}[htbp]
+\caption{Without stapling, each client asks the responder, which learns whom it visits (left). With stapling, the server fetches the signed response once, caches it, and sends it in the TLS handshake, and the client checks the CA's signature on it (right)}
+\label{fig:ch11-stapling}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  arr/.style={-{Latex[length=1.5mm]}},
+]
+% ---------------- Panel 1: plain OCSP ----------------
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.3);
+\node[font=\small\bfseries] at (3.3,0.7) {Without stapling: the client asks};
+\node[dfn,font=\scriptsize,minimum width=1.6cm] (c1) at (0.9,-0.5) {client};
+\node[dgray,font=\scriptsize,minimum width=1.6cm] (s1) at (5.7,-0.5) {server};
+\node[dkey,font=\scriptsize,minimum width=2.2cm] (r1) at (5.7,-2.7) {OCSP responder};
+\draw[arr] (s1.west) -- node[above,text width=2.6cm,align=center] {1. certificate, in the handshake} (c1.east);
+\draw[arr] (c1.south) |- node[pos=0.75,above,text width=1.9cm,align=center] {2. status of this certificate?} ([yshift=0.15cm]r1.west);
+\draw[arr] ([yshift=-0.2cm]r1.west) -| node[pos=0.25,below] {3. signed answer} ([xshift=0.35cm]c1.south);
+\node[text width=6.4cm,align=left] at (3.3,-3.75) {every client asks; the responder learns which sites each client visits; a slow responder delays the handshake};
+% ---------------- Panel 2: stapling ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.3);
+\node[font=\small\bfseries] at (3.3,0.7) {With stapling: the server asks};
+\node[dfn,font=\scriptsize,minimum width=1.6cm] (c2) at (0.9,-0.5) {client};
+\node[dgray,font=\scriptsize,text width=1.6cm] (s2) at (5.2,-0.5) {server, with a cache};
+\node[dkey,font=\scriptsize,minimum width=2.2cm] (r2) at (5.2,-2.7) {OCSP responder};
+\draw[arr] ([xshift=-0.3cm]s2.south) -- node[left,text width=1.9cm,align=right] {1. status of my certificate?} ([xshift=-0.3cm]r2.north);
+\draw[arr] ([xshift=0.3cm]r2.north) -- node[right,text width=1.0cm] {2. signed answer} ([xshift=0.3cm]s2.south);
+\draw[arr] (s2.west) -- node[above,text width=2.6cm,align=center] {3. certificate and the stapled answer} (c2.east);
+\node[text width=2.8cm,align=left] at (1.3,-2.3) {the client checks the CA's signature, the times and the CertID, and asks no one};
+\node[text width=6.4cm,align=left] at (3.3,-3.75) {one request per server for as long as the answer is valid; the responder learns nothing about clients};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+In \gls{tls}, the client asks for a stapled response with the \texttt{status\_request} extension of \gls{rfc}~6066. In \gls{tls}~1.2 the server sends the response in a \texttt{CertificateStatus} message; in \gls{tls}~1.3 (\gls{rfc}~8446) it goes in an extension of the server's certificate entry, and the server may staple a response for every certificate of the chain, not only its own. \texttt{status\_request\_v2} (\gls{rfc}~6961), which did the same for \gls{tls}~1.2, is deprecated by \gls{rfc}~8446. \gls{rfc}~7633 added \emph{OCSP Must-Staple}, a certificate extension that tells clients to reject the certificate when no response is stapled, which turns stapling into a hard failure that an attacker cannot strip off; few clients enforced it, and Let's Encrypt stopped issuing such certificates in 2025, as part of ending \gls{ocsp}.
+
+The \gls{jdk} supports stapling since Java~9 (JEP~249). Its client asks for stapled responses by default, but uses them only when it checks revocation at all, and its server staples only when \texttt{jdk.tls.server.enableStatusRequestExtension} is \texttt{true}. The \gls{jsse} trust managers check revocation when the system property \texttt{com.sun.net.ssl.checkRevocation} is \texttt{true}; for finer control, a \texttt{TrustManagerFactory} can be initialised with \texttt{CertPathTrustManagerParameters}, wrapping \texttt{PKIXBuilderParameters} that hold a configured \texttt{PKIXRevocationChecker}.
+
+Listing~\ref{lst:ch11-stapling} puts this together in one program. A responder runs on \texttt{localhost} and counts its requests. A \gls{tls}~1.3 server, with stapling turned on, presents a certificate whose \gls{aia} names the responder, first with a good certificate and then with a revoked one; a client with \texttt{checkRevocation} turned on connects twice to each.
+
+\captionof{listing}{OCSP stapling in JSSE: the server fetches and caches the response, the client checks it}
+\label{lst:ch11-stapling}
+\begin{minted}{java}
+package com.crypto.ch11;
+
+import java.io.IOException;
+import java.math.BigInteger;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.PrivateKey;
+import java.security.cert.Certificate;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Date;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManagerFactory;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.AccessDescription;
+import org.bouncycastle.asn1.x509.AuthorityInformationAccess;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.CRLReason;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.GeneralNames;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.cert.ocsp.BasicOCSPRespBuilder;
+import org.bouncycastle.cert.ocsp.CertificateID;
+import org.bouncycastle.cert.ocsp.CertificateStatus;
+import org.bouncycastle.cert.ocsp.OCSPReq;
+import org.bouncycastle.cert.ocsp.OCSPRespBuilder;
+import org.bouncycastle.cert.ocsp.Req;
+import org.bouncycastle.cert.ocsp.RevokedStatus;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder;
+
+/** OCSP stapling: the server fetches the response, the client checks it. */
+public class JsseStapling {
+
+    static final Instant NOW = Instant.now();
+    static final X500Name CA = new X500Name("CN=Notes CA");
+    static final AtomicInteger REQUESTS = new AtomicInteger();
+    static X509Certificate ca;
+    static PrivateKey caKey;
+
+    public static void main(String[] args) throws Exception {
+        System.setProperty("jdk.tls.server.enableStatusRequestExtension", "true");
+        System.setProperty("com.sun.net.ssl.checkRevocation", "true");  // client
+
+        HttpServer http =
+            HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        http.createContext("/", JsseStapling::answer);
+        http.start();
+        String url = "http://127.0.0.1:" + http.getAddress().getPort() + "/";
+
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(256);
+        KeyPair caKeys = kpg.generateKeyPair();
+        caKey = caKeys.getPrivate();
+        ca = issue(CA, 1, caKeys, null);
+
+        KeyStore trust = KeyStore.getInstance("PKCS12");
+        trust.load(null, null);
+        trust.setCertificateEntry("ca", ca);
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance("PKIX");
+        tmf.init(trust);
+        SSLContext client = SSLContext.getInstance("TLSv1.3");
+        client.init(null, tmf.getTrustManagers(), null);
+
+        for (long serial : new long[] {5001, 5002}) {      // 5002 is revoked
+            KeyPair keys = kpg.generateKeyPair();
+            X509Certificate cert = issue(new X500Name("CN=localhost"), serial,
+                keys, url);
+            SSLServerSocket server = server(keys, cert);
+            for (int i = 1; i <= 2; i++) {
+                String result;
+                try (SSLSocket s = (SSLSocket) client.getSocketFactory()
+                        .createSocket("localhost", server.getLocalPort())) {
+                    s.startHandshake();
+                    result = "accepted";
+                } catch (IOException e) {
+                    result = "refused\n  " + e.getMessage()
+                        .replaceAll("PKIX path.*Exception: |, revocation date.*", "");
+                }
+                System.out.println("server " + serial + ", connection " + i
+                    + ", OCSP requests so far " + REQUESTS.get() + ": " + result);
+            }
+            server.close();
+        }
+        http.stop(0);
+    }
+
+    /** A TLS 1.3 server that accepts connections and says nothing. */
+    static SSLServerSocket server(KeyPair keys, X509Certificate cert)
+            throws Exception {
+        KeyStore ks = KeyStore.getInstance("PKCS12");
+        ks.load(null, null);
+        ks.setKeyEntry("server", keys.getPrivate(), "pw".toCharArray(),
+            new Certificate[] {cert, ca});
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance("PKIX");
+        kmf.init(ks, "pw".toCharArray());
+        SSLContext ctx = SSLContext.getInstance("TLSv1.3");
+        ctx.init(kmf.getKeyManagers(), null, null);
+        SSLServerSocket ss = (SSLServerSocket) ctx.getServerSocketFactory()
+            .createServerSocket(0);
+        Thread.ofVirtual().start(() -> {
+            while (!ss.isClosed()) {
+                try (SSLSocket s = (SSLSocket) ss.accept()) {
+                    s.startHandshake();
+                    s.getInputStream().read();
+                } catch (IOException e) {
+                    // the client refused the certificate, or the socket closed
+                }
+            }
+        });
+        return ss;
+    }
+
+    /** The OCSP responder of the CA: 5002 is revoked, all else is good. */
+    static void answer(HttpExchange ex) throws IOException {
+        REQUESTS.incrementAndGet();
+        try (ex) {
+            byte[] der = ex.getRequestMethod().equals("GET")
+                ? Base64.getDecoder().decode(URLDecoder.decode(ex.getRequestURI()
+                    .getRawPath().substring(1), StandardCharsets.US_ASCII))
+                : ex.getRequestBody().readAllBytes();
+            BasicOCSPRespBuilder b = new BasicOCSPRespBuilder(
+                SubjectPublicKeyInfo.getInstance(ca.getPublicKey().getEncoded()),
+                new JcaDigestCalculatorProviderBuilder().build()
+                    .get(CertificateID.HASH_SHA1));
+            for (Req r : new OCSPReq(der).getRequestList()) {
+                CertificateID id = r.getCertID();
+                b.addResponse(id, id.getSerialNumber().intValue() == 5002
+                    ? new RevokedStatus(Date.from(NOW), CRLReason.keyCompromise)
+                    : CertificateStatus.GOOD,
+                    new Date(), Date.from(NOW.plus(Duration.ofDays(4))));
+            }
+            byte[] out = new OCSPRespBuilder().build(OCSPRespBuilder.SUCCESSFUL,
+                b.build(new JcaContentSignerBuilder("SHA256withECDSA").build(caKey),
+                    null, new Date())).getEncoded();
+            ex.sendResponseHeaders(200, out.length);
+            ex.getResponseBody().write(out);
+        } catch (Exception e) {
+            throw new IOException(e);
+        }
+    }
+
+    /** The CA, or a server certificate for localhost with the OCSP URL. */
+    static X509Certificate issue(X500Name subject, long serial, KeyPair keys,
+            String ocspUrl) throws Exception {
+        JcaX509v3CertificateBuilder b = new JcaX509v3CertificateBuilder(CA,
+            BigInteger.valueOf(serial), Date.from(NOW.minus(Duration.ofMinutes(1))),
+            Date.from(NOW.plus(Duration.ofDays(90))), subject, keys.getPublic());
+        b.addExtension(Extension.basicConstraints, true,
+            new BasicConstraints(ocspUrl == null));
+        if (ocspUrl != null) {
+            b.addExtension(Extension.subjectAlternativeName, false,
+                new GeneralNames(new GeneralName(GeneralName.dNSName, "localhost")));
+            b.addExtension(Extension.authorityInfoAccess, false,
+                new AuthorityInformationAccess(new AccessDescription(
+                    AccessDescription.id_ad_ocsp, new GeneralName(
+                        GeneralName.uniformResourceIdentifier, ocspUrl))));
+        }
+        return new JcaX509CertificateConverter().getCertificate(b.build(
+            new JcaContentSignerBuilder("SHA256withECDSA").build(caKey)));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of JsseStapling (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch11-stapling-output}
+\begin{minted}[linenos=false]{text}
+server 5001, connection 1, OCSP requests so far 1: accepted
+server 5001, connection 2, OCSP requests so far 1: accepted
+server 5002, connection 1, OCSP requests so far 2: refused
+  (bad_certificate_status_response) Certificate has been revoked, reason: KEY_COMPROMISE
+server 5002, connection 2, OCSP requests so far 2: refused
+  (bad_certificate_status_response) Certificate has been revoked, reason: KEY_COMPROMISE
+\end{minted}
+\end{listing}
+
+Each server caused one request to the responder, for two connections: the server fetched the response once and served the second connection from its cache. The client made no request of its own. With the good certificate it accepted the connection, and with the revoked one it refused, with the \gls{tls} alert \texttt{bad\_certificate\_status\_response}. That the client relied only on the stapled response shows in a second run of the same program with server stapling turned off: every connection was refused with \texttt{certificate\_unknown}, \texttt{Could not determine revocation status}, and the responder received no request. \texttt{checkRevocation} alone switches on the old-style checker of Section~\ref{sec:ch11-ocsp-jdk}, which uses only \glspl{crl} and downloads none. A \gls{jsse} client that must check revocation without stapling therefore needs \texttt{ocsp.enable} or \texttt{com.sun.security.enableCRLDP} as well, or a \texttt{PKIXRevocationChecker} passed in through \texttt{CertPathTrustManagerParameters}.
+
+\subsubsection{Who Does What in OCSP}
+\label{sec:ch11-ocsp-roles}
+
+Four parties take part in an \gls{ocsp} check with stapling: the \gls{ca}, its responder, the \gls{tls} server and the \gls{tls} client. The check is safe only when each does its own part. Figure~\ref{fig:ch11-ocsp-roles} shows what passes between them and why each one is trusted for its part, and Table~\ref{tab:ch11-ocsp-roles} lists the duties of each and the Java settings that control them.
+
+The signature is what holds the scheme together. It runs from the \gls{ca}, or the responder it certified, to the client, and the server in between only carries it. That is why stapling can move the fetch to the server without asking the client to trust the server any more than before: a server with a revoked certificate cannot turn ``revoked'' into ``good'', and the most it can do is send no response at all.
+
+\begin{figure}[H]
+\caption{The four parties of an OCSP check with stapling: what each sends to the next, and why each is trusted for its part. The signature of the CA or its responder reaches the client unchanged, so the server only carries it}
+\label{fig:ch11-ocsp-roles}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  arr/.style={-{Latex[length=1.5mm]}},
+  whyb/.style={draw=gray!70,rounded corners=2pt,text width=3.0cm,align=left,
+    inner sep=3pt,anchor=north},
+]
+\draw[dashed,rounded corners=6pt] (-0.3,2.15) rectangle (14.3,-3.0);
+\node[font=\small\bfseries] at (7.0,1.8) {Who does what in OCSP with stapling};
+% the four parties
+\node[dkey,text width=1.9cm] (ca) at (1.45,0) {CA};
+\node[dkey,text width=1.9cm] (rs) at (5.15,0) {OCSP responder};
+\node[dgray,text width=1.9cm] (sv) at (8.85,0) {TLS server};
+\node[dfn,text width=1.9cm] (cl) at (12.55,0) {TLS client};
+% what passes between them
+\draw[arr] (ca) -- node[above,text width=1.3cm,align=center] {records, delegated key}
+  node[below,text width=1.3cm,align=center] {on each change} (rs);
+\draw[arr] (rs) -- node[above,text width=1.3cm,align=center] {signed response}
+  node[below,text width=1.3cm,align=center] {fetched once, cached} (sv);
+\draw[arr] (sv) -- node[above,text width=1.3cm,align=center] {certificate and staple}
+  node[below,text width=1.3cm,align=center] {in the handshake} (cl);
+\draw[arr,dashed] (cl.north) -- ++(0,0.85) -| node[pos=0.25,above]
+  {without a staple, the client may ask the responder itself} (rs.north);
+% why each party
+\node[whyb] at (1.45,-1.2) {\textbf{Holds the truth.} Only the issuer can revoke its certificates, and clients already trust its key.};
+\node[whyb] at (5.15,-1.2) {\textbf{Speaks for the CA.} It signs with the CA's key, or with a key that the CA certified for OCSPSigning.};
+\node[whyb] at (8.85,-1.2) {\textbf{Carries the answer.} It fetches and caches the response, but cannot forge or change it.};
+\node[whyb] at (12.55,-1.2) {\textbf{Judges.} It checks the signer, the CertID and the times, and decides what to accept.};
+\end{tikzpicture}
+\end{figure}
+
+\begin{table}[H]
+\caption{Who does what in OCSP with stapling, and the Java settings for each party}
+\label{tab:ch11-ocsp-roles}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.9cm}>{\raggedright\arraybackslash}p{6.1cm}>{\raggedright\arraybackslash}p{5.4cm}}
+\hline
+\textbf{Party} & \textbf{Responsibilities} & \textbf{In Java} \\ \hline\hline
+CA & Keeps the revocation records and updates them as soon as a certificate is revoked. Puts the responder's URL in the AIA of every certificate. Certifies a delegated responder with id-kp-OCSPSigning, usually with ocsp-nocheck and a short lifetime. & Bouncy Castle certificate builders, with the AIA, EKU and ocsp-nocheck extensions (Listing~\ref{lst:ch11-ocsp}) \\ \hline
+OCSP responder & Answers good, revoked or unknown for each CertID, and should not answer good for a serial number that was never issued. Signs every response, with thisUpdate and nextUpdate, and returns the nonce when the request has one. & No JDK API; BasicOCSPRespBuilder in Bouncy Castle (Listing~\ref{lst:ch11-ocsp}) \\ \hline
+TLS server & Fetches the response for its own certificate from the AIA URL; in TLS 1.3 it may staple one for each certificate of the chain. Caches it, fetches a new one before nextUpdate, and never sends one that has expired. Staples it when the client asks with status\_request. & jdk.tls.server.\allowbreak enableStatusRequestExtension set to true; jdk.tls.stapling.\allowbreak cacheSize (256), .cacheLifetime (3600 s), .responseTimeout (5000 ms), .responderURI and .responderOverride \\ \hline
+TLS client & Asks for a staple with status\_request. Checks the signer (the CA, or a delegated responder with OCSPSigning), the CertID and the times. Decides what to do without a status: ask the responder, use a CRL, fail hard or fail soft. & jdk.tls.client.\allowbreak enableStatusRequestExtension (true); com.sun.net.ssl.\allowbreak checkRevocation set to true, or a PKIXRevocationChecker in CertPathTrustManagerParameters \\ \hline
+\end{tabular}
+\end{table}
+
+Moving the fetch to the server has a price. A stapled response was fetched before the client connected and is sent to many clients, so it cannot carry the client's nonce; its freshness rests only on \texttt{thisUpdate} and \texttt{nextUpdate}. The client must check those times, and the server must fetch a new response before \texttt{nextUpdate} passes. A missing response is never a ``good'': what the client does then is its own policy, the choice between failing hard and failing soft of Section~\ref{sec:ch11-why}.
+
+\subsection{Revocation on the Web Today}
+\label{sec:ch11-web}
+
+Revocation on the public Web has changed more in the last few years than in the twenty before. \gls{ocsp} was meant to replace \glspl{crl}, but browsers lost faith in it: responders were slow or down, so browsers failed soft, which made the check useless against an attacker, and every check leaked the user's browsing to the \gls{ca}. Browsers built their own channels instead, and the \glspl{ca} followed:
+
+\begin{itemize}
+    \item \textbf{\glspl{crl} are back, \gls{ocsp} is optional.} Ballot SC-063 of the \gls{cabf} made \glspl{crl} mandatory for public \gls{tls} \glspl{ca} from 15 March 2024 and \gls{ocsp} optional. The Baseline Requirements ask for a new list at least every seven days, with a \texttt{nextUpdate} at most ten days ahead.
+    \item \textbf{Let's Encrypt has ended \gls{ocsp}.} It stopped issuing Must-Staple certificates early in 2025, removed the \gls{ocsp} \gls{url} from its certificates in May 2025, and shut down its responders in August 2025. It publishes partitioned \glspl{crl} instead.
+    \item \textbf{Browsers push revocations to their users.} Chrome does not normally check \glspl{crl} or \gls{ocsp} itself; it downloads \emph{CRLSets}, a list that Google compiles from the \glspl{crl} that \glspl{ca} disclose to the \gls{ccadb}, with the revocations that matter most. Firefox uses \emph{CRLite}, which compresses every revocation of every public \gls{tls} certificate, found through \gls{ct} and the disclosed \glspl{crl}, into a compact cascade of Bloom filters, updated during the day; Mozilla turned it on for desktop Firefox in 2025. In both, the check is local, fast and private, and does not fail soft.
+    \item \textbf{Short-lived certificates need no revocation.} SC-063 also defined short-lived certificates, which need no \gls{crl} or \gls{ocsp} \gls{url}, with a lifetime of at most ten days, and at most seven days from 15 March 2026. Let's Encrypt made six-day certificates (160 hours) generally available in January 2026. \gls{rfc}~9608 (2024) defines the \texttt{noRevAvail} extension, with which a \gls{ca} states that it will publish no revocation information for a certificate; it must not appear in \gls{ca} certificates. The shrinking limits for all public certificates (Table~\ref{tab:ch9-lifetimes}) push in the same direction: the shorter a certificate lives, the less revocation matters.
+\end{itemize}
+
+For a Java program, two things follow. First, the \gls{jdk} checks no revocation by default, neither in \gls{jsse} nor in \texttt{CertPathValidator} without \glspl{crl} or a checker. A program that talks to public servers and wants revocation must turn it on, and now needs \glspl{crl} rather than \gls{ocsp} for certificates from \glspl{ca} that have dropped it. Second, inside an organisation the choice is free: a private \gls{ca} can run a responder, staple, publish \glspl{crl}, or issue short-lived certificates through automation, and the rest of this chapter gives the tools for each.
+
+\subsection{Certification Paths}
+\label{sec:ch11-paths}
+
+A certification path, or chain, is the list of certificates from a trust anchor to the certificate we want to use, usually an end entity: each certificate is issued by the one before it. Section~\ref{sec:ch9-chain} showed the three links between neighbours, the name, the key identifier and the signature. A path is valid when each link holds, when no certificate is expired or revoked, and when every \gls{ca} on the path meant its certificate to be used this way: the issuers must be \glspl{ca}, their path length constraints must allow the certificates below them, the names must be within the limits that each \gls{ca} set, and the policies must agree.
+
+\gls{rfc}~5280, section~6, turns this into an algorithm, which most software implements, the \gls{jdk} and \gls{bc} included. Figure~\ref{fig:ch11-pkix} gives its outline. It starts from the trust anchor, a name and a public key, and walks down the path one certificate at a time, keeping a small \emph{state}: the key and the name that the next certificate must be signed by and issued by, how many \glspl{ca} may still follow, and which names and policies are still allowed. Each certificate is checked against the state and then updates it. Governments and large organisations often define \emph{profiles} of the algorithm, with their own policies and extra checks, so a path that one profile accepts may fail another.
+
+\begin{figure}[htbp]
+\caption{The path validation algorithm of RFC 5280. The trust anchor and the parameters set the initial state (left). Each certificate, from the one below the anchor down to the end entity, is checked against the state and then updates it (right)}
+\label{fig:ch11-pkix}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  arr/.style={-{Latex[length=1.5mm]}},
+  pstep/.style={dfn,font=\scriptsize,text width=5.6cm,align=left,minimum height=0.55cm},
+]
+% ---------------- Panel 1: inputs and state ----------------
+\begin{scope}[xshift=0cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-5.6);
+\node[font=\small\bfseries] at (3.3,0.7) {Inputs and state};
+\node[dkey,font=\scriptsize,text width=2.5cm] (ta) at (1.4,-0.2) {trust anchor: name and public key};
+\node[ddata,font=\scriptsize,text width=2.5cm] (par) at (5.2,-0.2) {parameters: time, policies, CRLs or a checker};
+\node[dgray,font=\scriptsize,text width=6.2cm,align=left] (st) at (3.3,-2.6)
+  {\textbf{state}\\working public key and parameters\\working issuer name\\max\_path\_length, counting down\\permitted and excluded name subtrees\\valid policy tree and policy counters};
+\draw[arr] (ta) -- (ta |- st.north);
+\draw[arr] (par) -- (par |- st.north);
+\node[dout,font=\scriptsize,text width=6.2cm] (res) at (3.3,-4.75) {result: the end entity's public key, the policy tree, or an exception with the index of the failing certificate};
+\end{scope}
+% ---------------- Panel 2: per certificate ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-5.6);
+\node[font=\small\bfseries] at (3.3,0.7) {Each certificate, from the anchor down};
+\node[pstep] (a) at (3.0,0.05) {1. the signature verifies with the working key};
+\node[pstep] (b) at (3.0,-0.7) {2. the validation time is within its dates};
+\node[pstep] (c) at (3.0,-1.45) {3. it is not revoked};
+\node[pstep] (d) at (3.0,-2.2) {4. its issuer is the working issuer name};
+\node[pstep] (e) at (3.0,-2.95) {5. its names fit the name constraints};
+\node[pstep] (f) at (3.0,-3.7) {6. its policies fit the policy tree};
+\node[dout,font=\scriptsize,text width=5.6cm,align=left] (g) at (3.0,-4.85) {not the last: it must be a CA with keyCertSign and path length left; its key and name become the working key and name\\last: no unknown critical extension};
+\foreach \u/\v in {a/b, b/c, c/d, d/e, e/f, f/g} { \draw[arr] (\u) -- (\v); }
+\draw[arr] (g.east) -- ++(0.3,0) |- (a.east);
+\node[rotate=90] at (6.55,-2.4) {next certificate};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\subsubsection{The CertPath API}
+\label{sec:ch11-api}
+
+The \gls{jdk} implements this in the \texttt{java.security.cert} package, with \gls{api} classes for the path, the parameters and the result, and service classes, \texttt{CertPathValidator} and \texttt{CertPathBuilder}, that each provider implements under the name \texttt{PKIX}. Table~\ref{tab:ch11-api} lists them. A program uses them in one of two ways:
+\begin{itemize}
+    \item \textbf{To validate a chain it already has, in order.} \texttt{CertificateFactory.generateCertPath} turns the list of certificates into a \texttt{CertPath}. \texttt{PKIXParameters}, made from the trust anchors, set the date, revocation and any extra checkers. \texttt{CertPathValidator.getInstance("PKIX").validate} then returns a \texttt{PKIXCertPathValidatorResult}, or throws a \texttt{CertPathValidatorException} whose \texttt{getIndex} and \texttt{getReason} say which certificate failed and why (Section~\ref{sec:ch11-validate}).
+    \item \textbf{To find a chain in a set of certificates.} An \texttt{X509CertSelector} describes the target, and \texttt{PKIXBuilderParameters} join it to the anchors, with \texttt{CertStore}s that hold the candidates. \texttt{CertPathBuilder.getInstance("PKIX").build} returns a \texttt{PKIXCertPathBuilderResult}, whose \texttt{getCertPath} is a path that has already been validated (Section~\ref{sec:ch11-build}).
+\end{itemize}
+
+The \gls{jdk}'s \gls{jsse} trust manager uses both. It validates the chain that the peer sends when its certificates are in order and end at a trusted certificate, and otherwise hands them to the builder, so a server that sends its chain out of order, or with extra certificates, still works with Java clients. \gls{bc} registers the same two services under its own provider name, with \texttt{PKIXExtendedParameters} for what the \gls{jdk}'s parameters lack, such as delta \glspl{crl} (Section~\ref{sec:ch11-delta}).
+
+\begin{table}[htbp]
+\caption{The classes of the CertPath API in java.security.cert}
+\label{tab:ch11-api}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{4.7cm}>{\raggedright\arraybackslash}p{8.9cm}}
+\hline
+\textbf{Class} & \textbf{Role} \\ \hline\hline
+CertPath & An ordered list of certificates, the target first and the anchor left out; made by CertificateFactory.generateCertPath \\ \hline
+TrustAnchor & A trusted certificate, or a name and a public key, at which a path ends \\ \hline
+CertPathValidator & Validates a given path against parameters; getInstance("PKIX") \\ \hline
+CertPathBuilder & Finds and validates a path to a target in a set of certificates \\ \hline
+PKIXParameters & Anchors, validation date, revocation on or off, CertStores, checkers, initial policies \\ \hline
+PKIXBuilderParameters & PKIXParameters plus the target selector and the maximum path length \\ \hline
+CertStore, CollectionCertStoreParameters, LDAPCertStoreParameters & Where the validator and the builder find certificates and CRLs \\ \hline
+X509CertSelector, X509CRLSelector & Criteria that match certificates or CRLs, such as subject, serial, key usage or issuer \\ \hline
+PKIXCertPathChecker & An extra check run on each certificate, for example for a private critical extension \\ \hline
+PKIXRevocationChecker & The configurable revocation checker of Section~\ref{sec:ch11-ocsp-jdk} \\ \hline
+PKIXCertPathValidatorResult, PKIXCertPathBuilderResult & The anchor used, the end entity's public key, the policy tree, and for the builder the path found \\ \hline
+CertPathValidatorException & The failure, with getIndex (the certificate, counting from the target at 0) and getReason \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Validating a Path}
+\label{sec:ch11-validate}
+
+Listing~\ref{lst:ch11-validate} builds a small hierarchy and lets the \gls{jdk}'s validator reject it in as many ways as it can. A root issues an issuing \gls{ca} with a path length of 0 and a name constraint that permits only \gls{dns} names under \texttt{example.com}. The issuing \gls{ca} issues a server certificate for \texttt{www.example.com}, one for \texttt{www.evil.org}, and, against its own path length, a sub-\gls{ca} that issues one more server certificate. The root and the issuing \gls{ca} each publish a \gls{crl}. Method \texttt{test} validates a path with revocation turned on whenever \glspl{crl} are given; the cases change one thing each: a revoked server, a revoked \gls{ca}, a missing list, a list past its \texttt{nextUpdate}, a validation date in the future, the name outside the constraint and the path that is too long.
+
+Figure~\ref{fig:ch11-pkix-example} follows the algorithm of Figure~\ref{fig:ch11-pkix} through the one valid path of this hierarchy: the root, the issuing \gls{ca}, and the server certificate for \texttt{www.example.com}. The trust anchor is not part of the path: the algorithm uses only its name and key, and does not check its own signature or dates. The walk starts with the certificate just below the anchor, the last one of the \texttt{CertPath}, and ends with the end entity, at index~0. Each certificate first passes the same six checks against the state. A certificate that is not the last must then prove it is a \gls{ca}, and hands the state its key, its name and its limits: \texttt{max\_path\_length} starts at the length of the path, drops by one for every \gls{ca}, and drops to the certificate's own \texttt{pathLen} if that is lower, so a \gls{ca} with \texttt{pathLen}~0 may sign end entities but no further \glspl{ca}. A name constraint works the same way: it limits the certificates below the \gls{ca} that sets it, not the \gls{ca}'s own certificate. The first check that fails stops the walk, with the index of the certificate that failed it. What the algorithm leaves out is the purpose: whether the end entity may be used for this host and this job is checked by the caller, in \gls{tls} by \gls{jsse}, which compares the host name and requires \texttt{serverAuth}.
+
+\begin{figure}[H]
+\caption{Validating a path of two certificates step by step. The certificates, with the fields that the checks use, from the anchor down (left), and what the validator checks and how the state changes at each certificate (right). The numbers of the checks are those of Figure~\ref{fig:ch11-pkix}}
+\label{fig:ch11-pkix-example}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  arr/.style={-{Latex[length=1.5mm]}},
+  card/.style={text width=5.6cm,align=left,anchor=north,font=\scriptsize},
+  row/.style={text width=6.4cm,align=left,anchor=north,font=\scriptsize},
+]
+% ---------------- Panel 1: the path ----------------
+\begin{scope}[xshift=0cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-12.4);
+\node[font=\small\bfseries] at (3.3,0.7) {The path, from the anchor down};
+\node[dkey,card] (ka) at (3.3,0.25) {\textbf{Trust anchor}, from the trust store\\name: CN=Root CA\\public key: $K_{\mathrm{root}}$\\only the name and the key are used};
+\node[ddata,card] (kb) at (3.3,-2.35) {\textbf{Intermediate}, index 1 in the CertPath\\subject: CN=Issuing CA\\issuer: CN=Root CA\\validity: 2025-01-01 to 2030-01-01\\public key: $K_{\mathrm{int}}$\\basicConstraints: CA, pathLen 0\\keyUsage: keyCertSign, cRLSign\\nameConstraints: permitted example.com\\signature: made with the key of Root CA};
+\node[ddata,card] (kc) at (3.3,-7.4) {\textbf{End entity}, index 0 in the CertPath\\subject: CN=www.example.com\\issuer: CN=Issuing CA\\validity: 2026-12-01 to 2027-03-01\\public key: $K_{\mathrm{ee}}$\\subjectAltName: www.example.com\\keyUsage: digitalSignature\\extKeyUsage: serverAuth\\signature: made with the key of Issuing CA};
+\draw[arr] ([xshift=-1.6cm]ka.south) -- node[right,text width=1.5cm] {name = issuer} ([xshift=-1.6cm]kb.north);
+\draw[arr] ([xshift=1.0cm]ka.south) -- node[right,text width=1.6cm] {$K_{\mathrm{root}}$ verifies the signature} ([xshift=1.0cm]kb.north);
+\draw[arr] ([xshift=-1.6cm]kb.south) -- node[right,text width=1.5cm] {subject = issuer} ([xshift=-1.6cm]kc.north);
+\draw[arr] ([xshift=1.0cm]kb.south) -- node[right,text width=1.6cm] {$K_{\mathrm{int}}$ verifies the signature} ([xshift=1.0cm]kc.north);
+\node[text width=6.2cm,align=left] at (3.3,-11.5) {The CertPath holds the end entity first, at index 0, and leaves the anchor out. The validator walks it backwards, from index 1 to index 0.};
+\end{scope}
+% ---------------- Panel 2: the checks and the state ----------------
+\begin{scope}[xshift=7.45cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-12.4);
+\node[font=\small\bfseries] at (3.3,0.7) {The checks and the state};
+\node[dgray,row] (sa) at (3.3,0.25) {\textbf{Initial state}, from the anchor and the parameters\\working key: $K_{\mathrm{root}}$\\working issuer name: CN=Root CA\\max\_path\_length: 2, the number of certificates\\permitted names: any; required policies: none\\validation time $T$: 2026-12-21};
+\node[dfn,row] (cb) at (3.3,-2.35) {\textbf{Index 1, the six checks}\\1. its signature verifies with $K_{\mathrm{root}}$\\2. $T$ is within its validity\\3. it is not revoked: Root CA's CRL, or OCSP\\4. its issuer is CN=Root CA\\5. its names fit the constraints: none yet\\6. its policies fit: none required};
+\node[dout,row] (ub) at (3.3,-4.85) {\textbf{Not the last, so it must be a CA}\\CA in basicConstraints, keyCertSign in keyUsage\\max\_path\_length: 2 > 0, so it drops to 1,\\then to 0, its pathLen\\permitted names: only example.com from now on\\working key: $K_{\mathrm{int}}$\\working issuer name: CN=Issuing CA};
+\node[dfn,row] (cc) at (3.3,-7.4) {\textbf{Index 0, the six checks}\\1. its signature verifies with $K_{\mathrm{int}}$\\2. $T$ is within its validity\\3. it is not revoked: Issuing CA's CRL, or OCSP\\4. its issuer is CN=Issuing CA\\5. www.example.com is within example.com\\6. its policies fit: none required};
+\node[dout,row] (uc) at (3.3,-9.9) {\textbf{The last certificate}\\no critical extension is left unprocessed\\max\_path\_length 0 is not tested: no CA follows};
+\node[ddata,row] (res) at (3.3,-11.25) {\textbf{Valid}: the result holds $K_{\mathrm{ee}}$. A failed check stops the walk with its index.};
+\draw[arr] (sa) -- (cb);
+\draw[arr] (cb) -- (ub);
+\draw[arr] (ub) -- (cc);
+\draw[arr] (cc) -- (uc);
+\draw[arr] (uc) -- (res);
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\captionof{listing}{PKIX validation in the JDK with CRLs, and eight paths, seven of which fail}
+\label{lst:ch11-validate}
+\begin{minted}{java}
+package com.crypto.ch11;
+
+import java.io.ByteArrayInputStream;
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.cert.CertPathValidator;
+import java.security.cert.CertPathValidatorException;
+import java.security.cert.CertStore;
+import java.security.cert.CertificateFactory;
+import java.security.cert.CollectionCertStoreParameters;
+import java.security.cert.PKIXParameters;
+import java.security.cert.TrustAnchor;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Set;
+
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.CRLReason;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.GeneralNames;
+import org.bouncycastle.asn1.x509.GeneralSubtree;
+import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.asn1.x509.NameConstraints;
+import org.bouncycastle.cert.X509v2CRLBuilder;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+
+/** PKIX validation in the JDK, with CRLs, and the ways a path fails. */
+public class PathValidation {
+
+    static final Instant NOW = Instant.now();
+    static final KeyPairGenerator KPG = generator();
+    static final CertificateFactory CF = factory();
+
+    record Node(X509Certificate cert, KeyPair keys) {}
+
+    public static void main(String[] args) throws Exception {
+        Node root = issue("Notes Root", null, 0, 1, null);
+        Node ca = issue("Notes CA", root, 0, 2, "example.com");  // path length 0
+        Node leaf = issue("www.example.com", ca, -1, 100, null);
+        Node bad = issue("www.evil.org", ca, -1, 101, null);
+        Node sub = issue("Notes Sub CA", ca, 0, 102, null);       // a CA below 0
+        Node deep = issue("api.example.com", sub, -1, 200, null);
+
+        Object rootCrl = crl(root, 7);                     // empty, fresh CRLs
+        Object caCrl = crl(ca, 7);
+        Object caCrlRevoked = crl(ca, 7, 100);             // revokes the leaf
+        Object rootCrlRevoked = crl(root, 7, 2);           // revokes the CA
+        Object caCrlStale = crl(ca, -1);                   // nextUpdate passed
+
+        test("valid path          ", root, NOW, List.of(leaf, ca), rootCrl, caCrl);
+        test("leaf revoked        ", root, NOW, List.of(leaf, ca), rootCrl,
+            caCrlRevoked);
+        test("CA revoked          ", root, NOW, List.of(leaf, ca), rootCrlRevoked,
+            caCrl);
+        test("no CRL for the CA   ", root, NOW, List.of(leaf, ca), rootCrl);
+        test("stale CRL           ", root, NOW, List.of(leaf, ca), rootCrl,
+            caCrlStale);
+        test("in 100 days         ", root, NOW.plus(Duration.ofDays(100)),
+            List.of(leaf, ca));
+        test("name not permitted  ", root, NOW, List.of(bad, ca));
+        test("path too long       ", root, NOW, List.of(deep, sub, ca));
+    }
+
+    /** Validates the path; with CRLs given, revocation is checked too. */
+    static void test(String label, Node anchor, Instant when, List<Node> path,
+            Object... crls) throws Exception {
+        PKIXParameters p = new PKIXParameters(
+            Set.of(new TrustAnchor(anchor.cert(), null)));
+        p.setDate(Date.from(when));
+        p.setRevocationEnabled(crls.length > 0);
+        p.addCertStore(CertStore.getInstance("Collection",
+            new CollectionCertStoreParameters(List.of(crls))));
+        List<X509Certificate> certs = new ArrayList<>();
+        path.forEach(n -> certs.add(n.cert()));
+        try {
+            CertPathValidator.getInstance("PKIX")
+                .validate(CF.generateCertPath(certs), p);
+            System.out.println(label + ": valid");
+        } catch (CertPathValidatorException e) {
+            System.out.println(label + ": " + e.getReason() + " at index "
+                + e.getIndex());
+        }
+    }
+
+    /** A CRL from the issuer, valid for the days given, revoking serials. */
+    static Object crl(Node issuer, int days, long... serials) throws Exception {
+        X509v2CRLBuilder b = new X509v2CRLBuilder(name(issuer.cert()),
+            Date.from(NOW.minus(Duration.ofDays(2))));
+        b.setNextUpdate(Date.from(NOW.plus(Duration.ofDays(days))));
+        for (long s : serials) {
+            b.addCRLEntry(BigInteger.valueOf(s), Date.from(NOW),
+                CRLReason.keyCompromise);
+        }
+        byte[] der = b.build(new JcaContentSignerBuilder("SHA256withECDSA")
+            .build(issuer.keys().getPrivate())).getEncoded();
+        return CF.generateCRL(new ByteArrayInputStream(der));
+    }
+
+    /** pathLen >= 0 makes a CA; permitted adds a DNS name constraint. */
+    static Node issue(String cn, Node issuer, int pathLen, long serial,
+            String permitted) throws Exception {
+        KeyPair keys = KPG.generateKeyPair();
+        X500Name subject = new X500Name("C=PT,O=Crypto Notes,CN=" + cn);
+        JcaX509v3CertificateBuilder b = new JcaX509v3CertificateBuilder(
+            issuer == null ? subject : name(issuer.cert()),
+            BigInteger.valueOf(serial), Date.from(NOW.minus(Duration.ofDays(1))),
+            Date.from(NOW.plus(Duration.ofDays(pathLen < 0 ? 90 : 3650))),
+            subject, keys.getPublic());
+        if (pathLen >= 0) {
+            b.addExtension(Extension.basicConstraints, true,
+                issuer == null ? new BasicConstraints(true)
+                               : new BasicConstraints(pathLen));
+            b.addExtension(Extension.keyUsage, true,
+                new KeyUsage(KeyUsage.keyCertSign | KeyUsage.cRLSign));
+        } else {
+            b.addExtension(Extension.keyUsage, true,
+                new KeyUsage(KeyUsage.digitalSignature));
+            b.addExtension(Extension.subjectAlternativeName, false,
+                new GeneralNames(new GeneralName(GeneralName.dNSName, cn)));
+        }
+        if (permitted != null) {
+            b.addExtension(Extension.nameConstraints, true,
+                new NameConstraints(new GeneralSubtree[] {new GeneralSubtree(
+                    new GeneralName(GeneralName.dNSName, permitted))}, null));
+        }
+        KeyPair signer = issuer == null ? keys : issuer.keys();
+        return new Node(new JcaX509CertificateConverter().getCertificate(
+            b.build(new JcaContentSignerBuilder("SHA256withECDSA")
+                .build(signer.getPrivate()))), keys);
+    }
+
+    static X500Name name(X509Certificate c) {
+        return X500Name.getInstance(c.getSubjectX500Principal().getEncoded());
+    }
+
+    static KeyPairGenerator generator() {
+        try {
+            KeyPairGenerator g = KeyPairGenerator.getInstance("EC");
+            g.initialize(256);
+            return g;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static CertificateFactory factory() {
+        try {
+            return CertificateFactory.getInstance("X.509");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of PathValidation (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch11-validate-output}
+\begin{minted}[linenos=false]{text}
+valid path          : valid
+leaf revoked        : REVOKED at index 0
+CA revoked          : REVOKED at index 1
+no CRL for the CA   : UNDETERMINED_REVOCATION_STATUS at index 0
+stale CRL           : UNDETERMINED_REVOCATION_STATUS at index 0
+in 100 days         : EXPIRED at index 0
+name not permitted  : INVALID_NAME at index 0
+path too long       : PATH_TOO_LONG at index 1
+\end{minted}
+\end{listing}
+
+Each failure in Listing~\ref{lst:ch11-validate-output} comes with a reason, from \texttt{CertPathValidatorException.BasicReason} or \texttt{PKIXReason}, and the index of the certificate that failed, counting from the target at 0:
+
+\begin{itemize}
+    \item \textbf{\texttt{REVOKED}} at index 0 for the server in its \gls{ca}'s list, and at index 1 for the issuing \gls{ca} in the root's list. A revoked \gls{ca} invalidates everything below it, with no entry for each of its certificates.
+    \item \textbf{\texttt{UNDETERMINED\_REVOCATION\_STATUS}} when the issuing \gls{ca}'s list is missing, and also when it is there but stale: a list past its \texttt{nextUpdate} counts as no list. The index is 0, the certificate whose status is unknown. With revocation turned on, every certificate below the anchor needs a status, including the \glspl{ca}.
+    \item \textbf{\texttt{EXPIRED}}, with \texttt{setDate} 100 days ahead, past the end of the 90-day server certificate. \texttt{setDate} is how an archive checks a signature at the time it was made.
+    \item \textbf{\texttt{INVALID\_NAME}} for \texttt{www.evil.org}: the issuing \gls{ca} could sign it, but its name constraint forbids the name. Name constraints let an organisation run its own \gls{ca} under a public root, limited to its own domains.
+    \item \textbf{\texttt{PATH\_TOO\_LONG}} at index 1, the sub-\gls{ca}: a path length of 0 lets the issuing \gls{ca} sign end entities only.
+\end{itemize}
+
+The anchor itself is never checked: not its dates, nor its revocation, nor its signature. It is trusted because it is in the trust store, as Section~\ref{sec:ch9-chain} explained; removing it from the store is the only way to revoke it.
+
+\subsubsection{Checks of Your Own}
+\label{sec:ch11-checker}
+
+A \texttt{PKIXCertPathChecker} adds a check to the validator. It has four methods: \texttt{init(boolean forward)}, called before each validation, which says in which direction the certificates will come; \texttt{isForwardCheckingSupported}, which says whether the checker can take them from the target up; \texttt{getSupportedExtensions}, the \glspl{oid} of the extensions it handles; and \texttt{check}, called once per certificate with the set of critical extensions that nothing has handled yet. A checker that handles an extension removes it from that set. Any critical extension still in the set at the end makes the validator reject the path, as \gls{rfc}~5280 requires.
+
+This is how a private profile adds its own rules. Listing~\ref{lst:ch11-checker} gives the issuing \gls{ca} and two server certificates a critical private extension that names the environment a certificate is for, under the enterprise number 32473 that \gls{rfc}~5612 reserves for documentation. Without a checker, the validator rejects the path; with \texttt{EnvironmentChecker}, it accepts certificates for \texttt{production} and refuses the one for \texttt{test}. Before Java~8 and \texttt{PKIXRevocationChecker}, such a checker was also the way to add \gls{ocsp} to a validator that only knew \glspl{crl}.
+
+\captionof{listing}{A critical private extension, and a PKIXCertPathChecker that handles it}
+\label{lst:ch11-checker}
+\begin{minted}{java}
+package com.crypto.ch11;
+
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.cert.CertPathValidator;
+import java.security.cert.CertPathValidatorException;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
+import java.security.cert.PKIXCertPathChecker;
+import java.security.cert.PKIXParameters;
+import java.security.cert.TrustAnchor;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.Date;
+import java.util.List;
+import java.util.Set;
+
+import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.DERUTF8String;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+
+/** A critical private extension, and a PKIXCertPathChecker that handles it. */
+public class CustomChecker {
+
+    // under 32473, the enterprise number that RFC 5612 reserves for examples
+    static final String ENV = "1.3.6.1.4.1.32473.1";
+
+    /** Accepts a certificate only if its environment is "production". */
+    static class EnvironmentChecker extends PKIXCertPathChecker {
+        @Override public void init(boolean forward) {
+            System.out.println("  init, forward = " + forward);
+        }
+        @Override public boolean isForwardCheckingSupported() { return false; }
+        @Override public Set<String> getSupportedExtensions() {
+            return Set.of(ENV);
+        }
+        @Override public void check(Certificate c, Collection<String> unresolved)
+                throws CertPathValidatorException {
+            X509Certificate x = (X509Certificate) c;
+            byte[] ext = x.getExtensionValue(ENV);
+            String env = ext == null ? "(none)" : DERUTF8String.getInstance(
+                ASN1OctetString.getInstance(ext).getOctets()).getString();
+            System.out.println("  check " + x.getSubjectX500Principal().getName()
+                .replaceAll(",.*", "") + ": environment " + env);
+            if (ext != null && !env.equals("production")) {
+                throw new CertPathValidatorException("not for production");
+            }
+            unresolved.remove(ENV);            // tell the validator: handled
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(256);
+        KeyPair rootKeys = kpg.generateKeyPair(), caKeys = kpg.generateKeyPair();
+        X509Certificate root = issue("Root", "Root", rootKeys, rootKeys, 1, null);
+        X509Certificate ca = issue("CA", "Root", caKeys, rootKeys, 2, "production");
+        X509Certificate prod = issue("prod", "CA", kpg.generateKeyPair(), caKeys, 3,
+            "production");
+        X509Certificate test = issue("test", "CA", kpg.generateKeyPair(), caKeys, 4,
+            "test");
+
+        System.out.println("no checker:");
+        validate(root, List.of(prod, ca), null);
+        System.out.println("with the checker:");
+        validate(root, List.of(prod, ca), new EnvironmentChecker());
+        validate(root, List.of(test, ca), new EnvironmentChecker());
+    }
+
+    static void validate(X509Certificate root, List<X509Certificate> path,
+            PKIXCertPathChecker checker) throws Exception {
+        PKIXParameters p = new PKIXParameters(Set.of(new TrustAnchor(root, null)));
+        p.setRevocationEnabled(false);
+        if (checker != null) {
+            p.addCertPathChecker(checker);
+        }
+        try {
+            CertPathValidator.getInstance("PKIX").validate(
+                CertificateFactory.getInstance("X.509").generateCertPath(path), p);
+            System.out.println("  -> valid");
+        } catch (CertPathValidatorException e) {
+            System.out.println("  -> rejected at index " + e.getIndex() + ": "
+                + e.getMessage());
+        }
+    }
+
+    /** Serial numbers 1 and 2 are CAs; env adds the private extension. */
+    static X509Certificate issue(String cn, String issuer, KeyPair keys,
+            KeyPair signer, long serial, String env) throws Exception {
+        Instant now = Instant.now();
+        JcaX509v3CertificateBuilder b = new JcaX509v3CertificateBuilder(
+            new X500Name("CN=" + issuer), BigInteger.valueOf(serial),
+            Date.from(now.minus(Duration.ofMinutes(1))),
+            Date.from(now.plus(Duration.ofDays(30))),
+            new X500Name("CN=" + cn), keys.getPublic());
+        b.addExtension(Extension.basicConstraints, true,
+            new BasicConstraints(serial <= 2));
+        if (env != null) {    // critical: a validator that does not know it fails
+            b.addExtension(new ASN1ObjectIdentifier(ENV), true,
+                new DERUTF8String(env));
+        }
+        return new JcaX509CertificateConverter().getCertificate(b.build(
+            new JcaContentSignerBuilder("SHA256withECDSA")
+                .build(signer.getPrivate())));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of CustomChecker (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch11-checker-output}
+\begin{minted}[linenos=false]{text}
+no checker:
+  -> rejected at index 1: unrecognized critical extension(s)
+with the checker:
+  init, forward = false
+  check CN=CA: environment production
+  check CN=prod: environment production
+  -> valid
+  init, forward = false
+  check CN=CA: environment production
+  check CN=test: environment test
+  -> rejected at index 0: not for production
+\end{minted}
+\end{listing}
+
+Listing~\ref{lst:ch11-checker-output} shows the \gls{jdk}'s order: \texttt{init(false)}, then the \gls{ca} and then the end entity, from the anchor down, as in Figure~\ref{fig:ch11-pkix}. The \gls{jdk}'s validator works only in that direction, so a checker that returns \texttt{false} from \texttt{isForwardCheckingSupported} loses nothing. The checker's exception has index 0, the \texttt{test} certificate, and its own message. The checker is called for every certificate, not only those that carry its extension, so it must accept a certificate without one, as \texttt{check} does here.
+
+\subsubsection{Building a Path}
+\label{sec:ch11-build}
+
+A validator needs the path in order. Often a program has only the end entity and a heap of certificates: the unordered \texttt{SET} of certificates in a signed \gls{cms} message, a bundle file, or a chain that a server sent in the wrong order, with extras. \texttt{CertPathBuilder} finds a path in such a heap: given the anchors, a selector that describes the target, and \texttt{CertStore}s with the candidates, it searches for a path from the target to an anchor and validates it. When several paths exist, \gls{rfc}~4158 discusses how to find a good one quickly; the \gls{jdk}'s builder works from the target upwards, towards the anchors.
+
+The builder is also what makes a change of root possible. A new root is not in the trust stores of old clients, and will not be for years. Its owner therefore asks an old, trusted root to issue a \emph{cross-certificate}: a certificate with the new root's name and key, signed by the old root. Servers send it in their chains. An old client builds the path up through the cross-certificate to the old root; a new client, which trusts the new root, stops one step earlier (Figure~\ref{fig:ch11-cross}). Let's Encrypt used such a cross-signature from IdenTrust for years, and post-quantum roots will need the same (Section~\ref{sec:ch11-pq}).
+
+Listing~\ref{lst:ch11-build} sets up this situation with \gls{ecdsa} P-384 keys: an old root, a new root, the cross-certificate, an issuing \gls{ca} under the new root and a server certificate. It shuffles them into one \texttt{CertStore}, together with an unrelated \gls{ca} and a certificate it issued, and then asks the \gls{jdk}'s builder for a path to the server certificate three times: for a client that trusts the old root, for one that trusts the new root, and for one that trusts only the unrelated \gls{ca}.
+
+\begin{figure}[H]
+\caption{A cross-certificate carries the new root's name and key, signed by the old root. An old client, which trusts only the old root, builds the longer path through it (left); a new client stops at the new root, which it trusts (right). The certificates the server sends are the same in both}
+\label{fig:ch11-cross}
+\centering
+\begin{tikzpicture}[
+  every node/.append style={font=\scriptsize,execute at begin node={\hyphenpenalty=10000}},
+  arr/.style={-{Latex[length=1.5mm]}},
+  crt/.style={dbox,font=\scriptsize,text width=2.9cm,minimum height=0.7cm},
+]
+\foreach \x/\title/\anchor in {0/{Old client: trusts Old Root}/old, 7.45/{New client: trusts New Root}/new} {
+\begin{scope}[xshift=\x cm]
+\draw[dashed,rounded corners=6pt] (-0.3,1.05) rectangle (6.9,-4.6);
+\node[font=\small\bfseries] at (3.3,0.7) {\title};
+\node[crt,fill=orange!20] (l) at (1.8,-0.1) {www.example.com\\by Issuing CA};
+\node[crt,fill=green!15] (i) at (1.8,-1.25) {Issuing CA\\by New Root};
+\node[text width=3.1cm,align=left] at (5.15,-0.65) {sent by the server in any order, together with the cross-certificate};
+\draw[arr] (l) -- node[right] {signed by} (i);
+\end{scope}
+}
+% old client: through the cross-certificate
+\node[crt,fill=yellow!20] (x) at (1.8,-2.4) {New Root\\by Old Root (cross)};
+\node[crt,fill=yellow!40,thick] (o) at (1.8,-3.6) {Old Root, self-signed\\in the trust store};
+\draw[arr] (1.8,-1.6) -- node[right] {signed by} (x);
+\draw[arr] (x) -- node[right] {signed by} (o);
+\node[text width=3.1cm,align=left] at (5.15,-3.0) {3 certificates checked; the cross-certificate with the old root's key};
+% new client: stops at the new root
+\begin{scope}[xshift=7.45cm]
+\node[crt,fill=yellow!40,thick] (n) at (1.8,-2.4) {New Root, self-signed\\in the trust store};
+\draw[arr] (1.8,-1.6) -- node[right] {signed by} (n);
+\node[text width=3.1cm,align=left] at (5.15,-2.4) {2 certificates checked; no cross-certificate needed};
+\end{scope}
+\end{tikzpicture}
+\end{figure}
+
+\captionof{listing}{CertPathBuilder finds a path in a shuffled set of certificates, through a cross-certificate when needed}
+\label{lst:ch11-build}
+\begin{minted}{java}
+package com.crypto.ch11;
+
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
+import java.security.cert.CertPathBuilder;
+import java.security.cert.CertPathBuilderException;
+import java.security.cert.CertStore;
+import java.security.cert.CollectionCertStoreParameters;
+import java.security.cert.PKIXBuilderParameters;
+import java.security.cert.PKIXCertPathBuilderResult;
+import java.security.cert.TrustAnchor;
+import java.security.cert.X509CertSelector;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+
+/** CertPathBuilder finds a path in a bag of certificates, to either root. */
+public class PathBuilding {
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(384);
+        KeyPair oldRoot = kpg.generateKeyPair(), newRoot = kpg.generateKeyPair();
+        KeyPair caKeys = kpg.generateKeyPair(), other = kpg.generateKeyPair();
+
+        X509Certificate r1 = issue("Old Root", oldRoot, "Old Root", oldRoot, true);
+        X509Certificate r2 = issue("New Root", newRoot, "New Root", newRoot, true);
+        // the cross-certificate: the new root's name and key, signed by the old
+        X509Certificate cross = issue("New Root", newRoot, "Old Root", oldRoot, true);
+        X509Certificate ca = issue("Issuing CA", caKeys, "New Root", newRoot, true);
+        X509Certificate leaf = issue("www.example.com", kpg.generateKeyPair(),
+            "Issuing CA", caKeys, false);
+        X509Certificate noise1 = issue("Other CA", other, "Other CA", other, true);
+        X509Certificate noise2 = issue("mail.other.org", kpg.generateKeyPair(),
+            "Other CA", other, false);
+
+        // what a protocol might deliver: unordered, with extra certificates
+        List<X509Certificate> bag = new ArrayList<>(
+            List.of(leaf, ca, cross, r2, noise1, noise2));
+        Collections.shuffle(bag);
+        CertStore store = CertStore.getInstance("Collection",
+            new CollectionCertStoreParameters(bag));
+
+        build("trusts the old root", Set.of(r1), store, leaf);
+        build("trusts the new root", Set.of(r2), store, leaf);
+        build("trusts another root", Set.of(noise1), store, leaf);
+    }
+
+    static void build(String label, Set<X509Certificate> roots, CertStore store,
+            X509Certificate target) throws Exception {
+        X509CertSelector wanted = new X509CertSelector();    // the end entity
+        wanted.setSubject(target.getSubjectX500Principal());
+        PKIXBuilderParameters p = new PKIXBuilderParameters(roots.stream()
+            .map(r -> new TrustAnchor(r, null)).collect(Collectors.toSet()), wanted);
+        p.addCertStore(store);
+        p.setRevocationEnabled(false);
+        try {
+            PKIXCertPathBuilderResult r = (PKIXCertPathBuilderResult)
+                CertPathBuilder.getInstance("PKIX").build(p);
+            List<X509Certificate> path = r.getCertPath().getCertificates()
+                .stream().map(c -> (X509Certificate) c).toList();
+            X509Certificate last = path.get(path.size() - 1);
+            System.out.println(label + ":\n  " + path.stream()
+                .map(c -> cn(c.getSubjectX500Principal().getName()))
+                .collect(Collectors.joining(" <- "))
+                + "\n  last one issued by " + cn(last.getIssuerX500Principal()
+                    .getName()) + ", anchor " + cn(r.getTrustAnchor()
+                    .getTrustedCert().getSubjectX500Principal().getName()));
+        } catch (CertPathBuilderException e) {
+            System.out.println(label + ": " + e.getMessage());
+        }
+    }
+
+    static String cn(String name) {
+        return name.substring(3);       // "CN=New Root" -> "New Root"
+    }
+
+    static X509Certificate issue(String subject, KeyPair keys, String issuer,
+            KeyPair signer, boolean isCa) throws Exception {
+        Instant now = Instant.now();
+        JcaX509ExtensionUtils u = new JcaX509ExtensionUtils();
+        JcaX509v3CertificateBuilder b = new JcaX509v3CertificateBuilder(
+            new X500Name("CN=" + issuer), new BigInteger(64, new SecureRandom()),
+            Date.from(now.minus(Duration.ofMinutes(1))),
+            Date.from(now.plus(Duration.ofDays(365))),
+            new X500Name("CN=" + subject), keys.getPublic());
+        b.addExtension(Extension.basicConstraints, true, new BasicConstraints(isCa));
+        b.addExtension(Extension.keyUsage, true, new KeyUsage(isCa
+            ? KeyUsage.keyCertSign | KeyUsage.cRLSign : KeyUsage.digitalSignature));
+        b.addExtension(Extension.subjectKeyIdentifier, false,
+            u.createSubjectKeyIdentifier(keys.getPublic()));
+        b.addExtension(Extension.authorityKeyIdentifier, false,
+            u.createAuthorityKeyIdentifier(signer.getPublic()));
+        return new JcaX509CertificateConverter().getCertificate(b.build(
+            new JcaContentSignerBuilder("SHA384withECDSA")
+                .build(signer.getPrivate())));
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of PathBuilding (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch11-build-output}
+\begin{minted}[linenos=false]{text}
+trusts the old root:
+  www.example.com <- Issuing CA <- New Root
+  last one issued by Old Root, anchor Old Root
+trusts the new root:
+  www.example.com <- Issuing CA
+  last one issued by New Root, anchor New Root
+trusts another root: unable to find valid certification path to requested target
+\end{minted}
+\end{listing}
+
+The builder found both paths of Figure~\ref{fig:ch11-cross} in the shuffled set (Listing~\ref{lst:ch11-build-output}). For the old client it used the cross-certificate, the \texttt{New Root} issued by \texttt{Old Root}; for the new client it stopped at the self-signed new root, and ignored the cross-certificate. The third client gets the most familiar error message of Java \gls{tls}: \texttt{unable to find valid certification path to requested target}. It comes from \texttt{SunCertPathBuilderException}, and means just this: no path leads from the target to any anchor in the trust store, usually because the trust store lacks the root, or the server did not send an intermediate \gls{ca}. Setting \texttt{com.sun.security.enableAIAcaIssuers} to \texttt{true} lets the builder download a missing intermediate from the \gls{aia}'s \texttt{caIssuers} \gls{url}, with the same cautions as for \gls{crl} downloads.
+
+Two details of the parameters deserve care. The target selector should be as precise as possible: the listing matches the subject name, but two certificates with the same name, such as the old and the renewed certificate of a server, would make the result depend on the search. \texttt{setCertificate} on the selector, or an issuer and serial number, picks exactly one. And \gls{jsse} limits the length of the chains it accepts, to 10 certificates from a server and 8 from a client by default (\texttt{jdk.tls.maxCertificateChainLength} and its client and server variants), which a long chain of cross-certificates can reach.
+
+\subsection{Post-Quantum Revocation and Paths}
+\label{sec:ch11-pq}
+
+\glspl{crl} and \gls{ocsp} responses are signatures, so a quantum computer threatens them as it threatens certificates (Section~\ref{sec:ch9-pq}). With Shor's algorithm (Section~\ref{sec:ch1-pq}), an attacker who recovers a \gls{ca}'s private key can issue a \gls{crl} without a revocation, or an \gls{ocsp} response that says \texttt{good} for a certificate that was revoked, and a client that checks the signature will believe it. Revocation then fails at the moment it is needed most, after a key compromise. Grover's algorithm changes little: the \gls{sha}-1 and \gls{sha}-256 hashes of a \texttt{CertID} only identify an issuer, and a second preimage would cost $2^{80}$ or more quantum steps for \gls{sha}-1. Revocation information is also short-lived by design, so harvest now, decrypt later does not apply; what matters is that the signatures are post-quantum by the time a quantum computer exists, and that the \glspl{ca} which issue them are.
+
+\subsubsection{The Standards and Their Support}
+
+No new standard is needed. A \gls{crl} and an \gls{ocsp} response carry an \texttt{AlgorithmIdentifier} for their signature, and the identifiers of \gls{mldsa} (\gls{rfc}~9881), \gls{slhdsa} (\gls{rfc}~9909) and composite \gls{mldsa} (\gls{rfc}~10073) fit there as they fit in certificates. A \gls{ca} signs its lists with its own key, so a post-quantum \gls{ca} produces post-quantum \glspl{crl} and responses without further change; a delegated \gls{ocsp} responder may use any algorithm the \gls{ca} certifies for it. An \gls{mlkem} key cannot sign, so it can never sign a \gls{crl} or a response, and an \gls{mlkem} certificate always sits at the end of a path whose \glspl{ca} use a signature algorithm.
+
+The \gls{jdk} reads \gls{mldsa} certificates, \glspl{crl} and \gls{ocsp} responses since Java~24, as the listings below and the \gls{mldsa} run of Listing~\ref{lst:ch11-ocsp-jdk} confirm; it does not support \gls{slhdsa} or the composites in Java~25. \gls{bc} 1.87 builds and verifies all of them with the \texttt{bcpkix} classes of this chapter.
+
+\subsubsection{The Size of Revocation}
+
+Listing~\ref{lst:ch11-pq-sizes} measures what the signature does to each kind of revocation information. For each algorithm, it makes an empty \gls{crl}, a \gls{crl} with 1,000 entries, an \gls{ocsp} response with one status signed by the \gls{ca}, and the same response signed by a delegated responder that includes its certificate. It then checks the empty \gls{crl} with the \gls{jdk}'s providers only, and with \gls{bc} when none of them can.
+
+\captionof{listing}{The size of CRLs and OCSP responses for classical, post-quantum and composite signatures}
+\label{lst:ch11-pq-sizes}
+\begin{minted}{java}
+package com.crypto.ch11;
+
+import java.io.ByteArrayInputStream;
+import java.math.BigInteger;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Provider;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.Security;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509CRL;
+import java.security.spec.ECGenParameterSpec;
+import java.security.spec.X509EncodedKeySpec;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.CRLReason;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.cert.X509CertificateHolder;
+import org.bouncycastle.cert.X509v2CRLBuilder;
+import org.bouncycastle.cert.X509v3CertificateBuilder;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.cert.ocsp.BasicOCSPRespBuilder;
+import org.bouncycastle.cert.ocsp.CertificateID;
+import org.bouncycastle.cert.ocsp.CertificateStatus;
+import org.bouncycastle.cert.ocsp.OCSPRespBuilder;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.operator.ContentSigner;
+import org.bouncycastle.operator.DigestCalculator;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder;
+
+/** The size of CRLs and OCSP responses for each signature algorithm. */
+public class PqRevocationSizes {
+
+    static final Provider BC = new BouncyCastleProvider();
+    static final Instant NOW = Instant.now();
+    static final X500Name CA = new X500Name("C=PT,O=Crypto Notes,CN=Notes CA");
+
+    public static void main(String[] args) throws Exception {
+        Security.addProvider(BC);       // last: the JDK verifies what it can
+        String[] algs = {"SHA256withECDSA", "Ed25519", "SHA256withRSA",
+            "ML-DSA-44", "ML-DSA-65", "ML-DSA-87", "SLH-DSA-SHA2-128S",
+            "MLDSA65-ECDSA-P256-SHA512"};
+        DigestCalculator sha1 = new JcaDigestCalculatorProviderBuilder().build()
+            .get(CertificateID.HASH_SHA1);
+        System.out.printf("%-25s %5s %6s %10s %6s %10s  %s%n", "algorithm",
+            "sig", "CRL", "1000 revs", "OCSP", "OCSP+cert", "JDK verifies CRL");
+        for (String alg : algs) {
+            KeyPair ca = keys(alg), responder = keys(alg);
+            ContentSigner caSigner = signer(alg, ca);
+
+            // an empty CRL, and one with 1,000 entries of 16-byte serials
+            X509v2CRLBuilder empty = crl();
+            X509v2CRLBuilder full = crl();
+            for (int i = 0; i < 1000; i++) {
+                full.addCRLEntry(new BigInteger(127, new SecureRandom())
+                    .setBit(126), Date.from(NOW), CRLReason.keyCompromise);
+            }
+            byte[] emptyCrl = empty.build(caSigner).getEncoded();
+            int fullCrl = full.build(signer(alg, ca)).getEncoded().length;
+
+            // one status, signed by the CA, then by a responder with its cert
+            X509v3CertificateBuilder rb = new JcaX509v3CertificateBuilder(CA,
+                BigInteger.TWO, Date.from(NOW), Date.from(NOW.plus(Duration
+                    .ofDays(30))), new X500Name("CN=OCSP"), responder.getPublic());
+            X509CertificateHolder rCert = rb.build(signer(alg, ca));
+            CertificateID id = new CertificateID(sha1, rCert, BigInteger.TEN);
+            int ocsp = ocsp(id, ca, signer(alg, ca), null);
+            int ocspCert = ocsp(id, responder, signer(alg, responder), rCert);
+
+            X509CRL c = (X509CRL) CertificateFactory.getInstance("X.509")
+                .generateCRL(new ByteArrayInputStream(emptyCrl));
+            System.out.printf("%-25s %5d %6d %,10d %6d %,10d  %s%n", alg,
+                rCert.getSignature().length, emptyCrl.length, fullCrl, ocsp,
+                ocspCert, jdkVerify(c, ca.getPublic()));
+        }
+    }
+
+    /** Tries the JDK's providers first, and Bouncy Castle only after them. */
+    static String jdkVerify(X509CRL crl, PublicKey key) throws Exception {
+        for (Provider p : Security.getProviders()) {
+            if (p == BC) {
+                continue;
+            }
+            try {
+                PublicKey k = KeyFactory.getInstance(key.getAlgorithm(), p)
+                    .generatePublic(new X509EncodedKeySpec(key.getEncoded()));
+                crl.verify(k, p);
+                return "yes, " + p.getName();
+            } catch (GeneralSecurityException e) {
+                // this provider does not have the key type or the algorithm
+            }
+        }
+        crl.verify(key, BC);
+        return "no, BC does";
+    }
+
+    static X509v2CRLBuilder crl() {
+        X509v2CRLBuilder b = new X509v2CRLBuilder(CA, Date.from(NOW));
+        b.setNextUpdate(Date.from(NOW.plus(Duration.ofDays(7))));
+        return b;
+    }
+
+    /** The size of a successful OCSP response with one good status. */
+    static int ocsp(CertificateID id, KeyPair signerKeys, ContentSigner signer,
+            X509CertificateHolder cert) throws Exception {
+        BasicOCSPRespBuilder b = new BasicOCSPRespBuilder(
+            SubjectPublicKeyInfo.getInstance(signerKeys.getPublic().getEncoded()),
+            new JcaDigestCalculatorProviderBuilder().build()
+                .get(CertificateID.HASH_SHA1));
+        b.addResponse(id, CertificateStatus.GOOD, Date.from(NOW),
+            Date.from(NOW.plus(Duration.ofDays(4))));
+        return new OCSPRespBuilder().build(OCSPRespBuilder.SUCCESSFUL,
+            b.build(signer, cert == null ? null
+                : new X509CertificateHolder[] {cert}, Date.from(NOW)))
+            .getEncoded().length;
+    }
+
+    static ContentSigner signer(String alg, KeyPair keys) throws Exception {
+        return new JcaContentSignerBuilder(alg).setProvider(BC)
+            .build(keys.getPrivate());
+    }
+
+    static KeyPair keys(String alg) throws Exception {
+        KeyPairGenerator g;
+        switch (alg) {
+            case "SHA256withECDSA" -> {
+                g = KeyPairGenerator.getInstance("EC");
+                g.initialize(new ECGenParameterSpec("secp256r1"));
+            }
+            case "SHA256withRSA" -> {
+                g = KeyPairGenerator.getInstance("RSA");
+                g.initialize(3072);
+            }
+            case "Ed25519" -> g = KeyPairGenerator.getInstance(alg);
+            default -> g = KeyPairGenerator.getInstance(alg, BC);
+        }
+        return g.generateKeyPair();
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of PqRevocationSizes, sizes in bytes (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch11-pq-sizes-output}
+\begin{minted}[linenos=false]{text}
+algorithm                   sig    CRL  1000 revs   OCSP  OCSP+cert  JDK verifies CRL
+SHA256withECDSA              72    193     49,199    263        585  yes, SunEC
+Ed25519                      64    176     49,183    249        505  yes, SunEC
+SHA256withRSA               384    515     49,521    584      1,555  yes, SunRsaSign
+ML-DSA-44                  2420   2547     51,553   2618      6,533  yes, SUN
+ML-DSA-65                  3309   3436     52,442   3507      8,951  yes, SUN
+ML-DSA-87                  4627   4754     53,760   4825     12,227  yes, SUN
+SLH-DSA-SHA2-128S          7856   7983     56,989   8054     16,120  no, BC does
+MLDSA65-ECDSA-P256-SHA512  3380   3505     52,511   3576      9,155  no, BC does
+\end{minted}
+\end{listing}
+
+The output in Listing~\ref{lst:ch11-pq-sizes-output} separates two cases:
+
+\begin{itemize}
+    \item \textbf{Large lists hardly change.} A \gls{crl} with 1,000 entries grows from 49 kilobytes with \gls{ecdsa} to 52 with \gls{mldsa}-65 and 57 with \gls{slhdsa}: the entries, at 49 bytes each, dominate, and the signature is paid once per list.
+    \item \textbf{Small messages grow many times.} An empty \gls{crl}, a delta \gls{crl}, a small partition and an \gls{ocsp} response are mostly signature. An \gls{ocsp} response grows from 263 bytes with \gls{ecdsa} to 3507 with \gls{mldsa}-65, more than 13 times, and to 8951 bytes with the responder's certificate. This is the cost that a client pays on every \gls{ocsp} check and that a server pays in every stapled handshake: in \gls{tls}~1.3, a stapled \gls{mldsa}-65 response for the server's certificate and one for its issuing \gls{ca} add about 7 kilobytes to the handshake, on top of a post-quantum chain of about 11 kilobytes such as the one in Listing~\ref{lst:ch11-pq-paths-output}.
+\end{itemize}
+
+The last column shows the support: the \gls{jdk}'s \texttt{SUN} provider verifies all three \gls{mldsa} sets, while \gls{slhdsa} and the composite need \gls{bc}. The sizes favour the trends of Section~\ref{sec:ch11-web}: \glspl{crl} that are pushed to clients in bulk, and short-lived certificates, which need no revocation messages at all. They also favour a delegated responder that is named by key hash and whose certificate the client already holds, so that the certificate is not resent in every response.
+
+\subsubsection{Mixed Paths and New Roots}
+
+The move to post-quantum \glspl{ca} is a change of root, which Section~\ref{sec:ch11-build} handled with a cross-certificate. Listing~\ref{lst:ch11-pq-paths} applies it: a classical root, with \gls{ecdsa} P-384, cross-signs a new root with \gls{mldsa}-87. The new root issues an \gls{mldsa}-65 \gls{ca}, which issues an end-entity certificate for an \gls{mlkem}-768 key, with \texttt{keyEncipherment} as its only key usage, as \gls{rfc}~9935 requires. Each \gls{ca} publishes a \gls{crl} signed with its own algorithm, and the \gls{jdk}'s \texttt{CertPathBuilder} builds and validates the path, with revocation, for an old client and for a new one. All the keys come from the \gls{jdk}; \gls{bc} only builds the structures.
+
+\captionof{listing}{A classical root cross-signs an ML-DSA root, and the JDK validates both paths with revocation}
+\label{lst:ch11-pq-paths}
+\begin{minted}{java}
+package com.crypto.ch11;
+
+import java.io.ByteArrayInputStream;
+import java.math.BigInteger;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PublicKey;
+import java.security.cert.CertPathBuilder;
+import java.security.cert.CertPathBuilderException;
+import java.security.cert.CertStore;
+import java.security.cert.CertificateFactory;
+import java.security.cert.CollectionCertStoreParameters;
+import java.security.cert.PKIXBuilderParameters;
+import java.security.cert.PKIXCertPathBuilderResult;
+import java.security.cert.TrustAnchor;
+import java.security.cert.X509CertSelector;
+import java.security.cert.X509Certificate;
+import java.security.spec.ECGenParameterSpec;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Set;
+
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.KeyUsage;
+import org.bouncycastle.cert.X509v2CRLBuilder;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+
+/** A classical root cross-signs an ML-DSA root; the JDK builds both paths. */
+public class PqPaths {
+
+    static final Instant NOW = Instant.now();
+    static final CertificateFactory CF = factory();
+    static long serial;
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator ec = KeyPairGenerator.getInstance("EC");
+        ec.initialize(new ECGenParameterSpec("secp384r1"));
+        KeyPair oldRoot = ec.generateKeyPair();
+        KeyPair newRoot = KeyPairGenerator.getInstance("ML-DSA-87").generateKeyPair();
+        KeyPair caKeys = KeyPairGenerator.getInstance("ML-DSA-65").generateKeyPair();
+        PublicKey kemKey = KeyPairGenerator.getInstance("ML-KEM-768")
+            .generateKeyPair().getPublic();      // a KEM key cannot sign
+
+        X509Certificate r1 = issue("Old Root", oldRoot.getPublic(), "Old Root",
+            oldRoot, "SHA384withECDSA", true);
+        X509Certificate r2 = issue("New Root", newRoot.getPublic(), "New Root",
+            newRoot, "ML-DSA-87", true);
+        X509Certificate cross = issue("New Root", newRoot.getPublic(), "Old Root",
+            oldRoot, "SHA384withECDSA", true);
+        X509Certificate ca = issue("PQ CA", caKeys.getPublic(), "New Root",
+            newRoot, "ML-DSA-87", true);
+        X509Certificate leaf = issue("kem.example.com", kemKey, "PQ CA",
+            caKeys, "ML-DSA-65", false);
+
+        // each CA publishes a CRL, signed with its own algorithm
+        List<Object> store = new ArrayList<>(List.of(leaf, ca, cross, r2,
+            crl("Old Root", oldRoot, "SHA384withECDSA"),
+            crl("New Root", newRoot, "ML-DSA-87"),
+            crl("PQ CA", caKeys, "ML-DSA-65")));
+        System.out.println("certificates: leaf " + leaf.getEncoded().length
+            + ", CA " + ca.getEncoded().length + ", cross "
+            + cross.getEncoded().length + ", new root " + r2.getEncoded().length
+            + " bytes");
+        build("old client, trusts Old Root", r1, store, leaf);
+        build("new client, trusts New Root", r2, store, leaf);
+    }
+
+    static void build(String label, X509Certificate root, List<Object> store,
+            X509Certificate leaf) throws Exception {
+        X509CertSelector target = new X509CertSelector();
+        target.setCertificate(leaf);
+        PKIXBuilderParameters p = new PKIXBuilderParameters(
+            Set.of(new TrustAnchor(root, null)), target);
+        p.addCertStore(CertStore.getInstance("Collection",
+            new CollectionCertStoreParameters(store)));
+        p.setRevocationEnabled(true);                   // with the CRLs above
+        try {
+            PKIXCertPathBuilderResult r = (PKIXCertPathBuilderResult)
+                CertPathBuilder.getInstance("PKIX").build(p);
+            List<String> sigs = new ArrayList<>();
+            int bytes = 0;
+            for (var c : r.getCertPath().getCertificates()) {
+                sigs.add(((X509Certificate) c).getSigAlgName());
+                bytes += c.getEncoded().length;
+            }
+            System.out.println(label + ": valid, " + sigs.size()
+                + " certificates, " + bytes + " bytes\n  signatures " + sigs
+                + "\n  only post-quantum signatures: "
+                + sigs.stream().allMatch(s -> s.startsWith("ML-DSA")));
+        } catch (CertPathBuilderException e) {
+            System.out.println(label + ": " + e.getMessage());
+        }
+    }
+
+    static Object crl(String issuer, KeyPair keys, String alg) throws Exception {
+        X509v2CRLBuilder b = new X509v2CRLBuilder(new X500Name("CN=" + issuer),
+            Date.from(NOW.minus(Duration.ofMinutes(1))));
+        b.setNextUpdate(Date.from(NOW.plus(Duration.ofDays(7))));
+        return CF.generateCRL(new ByteArrayInputStream(b.build(
+            new JcaContentSignerBuilder(alg).build(keys.getPrivate())).getEncoded()));
+    }
+
+    /** A CA certificate, or an end-entity certificate for a KEM key. */
+    static X509Certificate issue(String subject, PublicKey key, String issuer,
+            KeyPair signer, String alg, boolean isCa) throws Exception {
+        JcaX509ExtensionUtils u = new JcaX509ExtensionUtils();
+        JcaX509v3CertificateBuilder b = new JcaX509v3CertificateBuilder(
+            new X500Name("CN=" + issuer), BigInteger.valueOf(++serial),
+            Date.from(NOW.minus(Duration.ofMinutes(1))),
+            Date.from(NOW.plus(Duration.ofDays(365))),
+            new X500Name("CN=" + subject), key);
+        b.addExtension(Extension.basicConstraints, true, new BasicConstraints(isCa));
+        b.addExtension(Extension.keyUsage, true, new KeyUsage(isCa
+            ? KeyUsage.keyCertSign | KeyUsage.cRLSign : KeyUsage.keyEncipherment));
+        b.addExtension(Extension.subjectKeyIdentifier, false,
+            u.createSubjectKeyIdentifier(key));
+        b.addExtension(Extension.authorityKeyIdentifier, false,
+            u.createAuthorityKeyIdentifier(signer.getPublic()));
+        return new JcaX509CertificateConverter().getCertificate(b.build(
+            new JcaContentSignerBuilder(alg).build(signer.getPrivate())));
+    }
+
+    static CertificateFactory factory() {
+        try {
+            return CertificateFactory.getInstance("X.509");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}
+\end{minted}
+
+\begin{listing}[htbp]
+\caption{Output of PqPaths (Java 25.0.5.1, Bouncy Castle 1.87)}
+\label{lst:ch11-pq-paths-output}
+\begin{minted}[linenos=false]{text}
+certificates: leaf 4738, CA 6820, cross 2934, new root 7463 bytes
+old client, trusts Old Root: valid, 3 certificates, 14492 bytes
+  signatures [ML-DSA-65, ML-DSA-87, SHA384withECDSA]
+  only post-quantum signatures: false
+new client, trusts New Root: valid, 2 certificates, 11558 bytes
+  signatures [ML-DSA-65, ML-DSA-87]
+  only post-quantum signatures: true
+\end{minted}
+\end{listing}
+
+Both clients accept the path (Listing~\ref{lst:ch11-pq-paths-output}), with every \gls{crl} checked, including the \gls{ecdsa} list of the old root that covers the cross-certificate. But they do not get the same security. A path is only as strong as its weakest signature: the old client's path ends in an \gls{ecdsa} signature, and an attacker with a quantum computer could forge a different cross-certificate, or a \gls{crl} of the old root that hides its revocation, and the old client would believe it. Only the new client, whose trust store holds the post-quantum root, gets a path that is post-quantum all the way. The cross-certificate is a bridge for availability, not for security: old clients keep working during the transition, and they gain post-quantum protection only when their trust store is updated and the old root removed.
+
+The sizes show the other cost. The \gls{mlkem} end-entity certificate, the smallest here, is 4738 bytes, and the path that a server sends, end entity and \gls{ca}, is 11.5 kilobytes; through the cross-certificate it is 14.5 kilobytes.
+
+\subsubsection{Moving Revocation to Post-Quantum}
+
+\begin{itemize}
+    \item \textbf{Revocation follows the \gls{ca}.} Once a \gls{ca} has a post-quantum key, sign its \glspl{crl} and its \gls{ocsp} responses with it, or with a delegated responder key of the same strength; a classical responder key would undo the \gls{ca}'s protection.
+    \item \textbf{Prefer methods that send few signatures.} Short-lived certificates, complete \glspl{crl} fetched in the background, and stapling with cached responses all keep the number of large signatures per connection low. Avoid per-request \gls{ocsp} with nonces, which needs a fresh signature for every check.
+    \item \textbf{Distribute post-quantum roots early} and cross-sign them from the current roots, so that paths keep working; then remove the classical roots from trust stores as soon as the clients allow, since until then a forged classical signature still works.
+    \item \textbf{Check the limits.} \glspl{crl} grow little, but \gls{ocsp} responses, stapled extensions and chains grow by kilobytes; check buffer sizes, \texttt{com.sun.security.crl.maxSize}, the chain length limits of \gls{jsse} and the sizes of \gls{tls} messages.
+    \item \textbf{Use \gls{bc} for \gls{slhdsa} and composite paths.} In Java~25 the \gls{jdk} validates \gls{mldsa} paths, \glspl{crl} and responses; for the others, use \gls{bc}'s \texttt{PKIX} validator.
+\end{itemize}
+
+\subsection{Choosing a Revocation Method}
+\label{sec:ch11-choose}
+
+Table~\ref{tab:ch11-compare} compares the methods of this chapter, and Table~\ref{tab:ch11-choose} gives a recommendation for each situation.
+
+\begin{table}[htbp]
+\caption{Revocation methods compared}
+\label{tab:ch11-compare}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{2.8cm}}
+\hline
+\textbf{Method} & \textbf{Freshness} & \textbf{Cost and privacy} & \textbf{JDK 25} & \textbf{Post-quantum} \\ \hline\hline
+Complete CRL & Hours to 7 days & One download per CA, cached; private & Read, validated; download only when enabled & One signature per list; size set by the entries \\ \hline
+Delta CRL & Hours & Small downloads; private & Not supported; use BC & One signature per delta, which dominates its size \\ \hline
+OCSP & Minutes to days & One request per check; the CA learns what is checked & A revocation checker, or ocsp.enable & One signature per response, 3.5 KB with ML-DSA-65 \\ \hline
+OCSP stapling & As the stapled response & One request per server; private & Client and server since Java 9 & As OCSP, sent in every handshake \\ \hline
+Short-lived certificates & The certificate's life, at most 7 days & Nothing to fetch; frequent automated renewal & Nothing to configure & No revocation signatures at all \\ \hline
+Pushed lists (CRLSets, CRLite) & Hours & A background download; private & Not available; browsers only & Built from CRLs \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\caption{Choosing a revocation method and path settings}
+\label{tab:ch11-choose}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{9.4cm}}
+\hline
+\textbf{Situation} & \textbf{Use} \\ \hline\hline
+A Java client of public TLS servers & Revocation on, with CRLs: a PKIXRevocationChecker with PREFER\_CRLS through CertPathTrustManagerParameters, or checkRevocation with enableCRLDP; OCSP only for CAs that still run responders \\ \hline
+A private CA for services & Short-lived certificates issued automatically, or OCSP stapling with a delegated responder; publish complete CRLs as well \\ \hline
+A Java TLS server & Turn on stapling (jdk.tls.server.enableStatusRequestExtension) when the CA runs a responder \\ \hline
+Validating signatures in archives & CertPathValidator with setDate at the signing time, and the CRLs or OCSP responses kept with the signature \\ \hline
+Unordered certificates, as in CMS & CertPathBuilder with a precise X509CertSelector \\ \hline
+Company rules for certificates & A PKIXCertPathChecker for private extensions; name constraints for a subordinate CA \\ \hline
+A CA that publishes delta CRLs & BC's PKIX validator with setUseDeltasEnabled, or complete lists for the JDK \\ \hline
+Post-quantum CAs & ML-DSA-signed CRLs and responses; cross-certificates from the old roots; BC for SLH-DSA and composites \\ \hline
+Avoid & Soft fail without logging, OCSP responses signed by keys the CA did not certify, CRLs past their nextUpdate, following AIA and CRL URLs to anywhere without limits \\ \hline
+\end{tabular}
+\end{table}
+
+Whatever the method, test it with a certificate that is really revoked. A check that has never seen a revoked certificate may be switched off without anyone noticing, as the \texttt{checkRevocation} run of Section~\ref{sec:ch11-tls} showed: the property alone made the client refuse every certificate, which a test finds at once, but another setting could just as well make it accept every one. Issue a certificate from a test \gls{ca}, revoke it, and check that the program refuses it, both with the \gls{crl} or the responder reachable and with it blocked, as the listings of this chapter do.
+
+Then decide, and write down, what the program does when the status cannot be fetched. Hard failure suits anything that moves money, grants access or installs software; soft failure, with an alert for each miss, suits only programs where availability matters more and an attacker who blocks the check gains little. Set the timeouts of Table~\ref{tab:ch11-props} to fit the program, since the default of 15 seconds per download can stall a handshake, and cache what can be cached: a \gls{crl} and an \gls{ocsp} response are both valid until their \texttt{nextUpdate}, and a program that fetches them in the background never makes a user wait.
+
+In short: decide on purpose whether a program checks revocation, because the \gls{jdk} does not do it by default. For public servers, rely on \glspl{crl} and the short lifetimes that the \gls{cabf} now requires; for your own \glspl{ca}, prefer short-lived certificates or stapling, which keep the client private and the number of signatures low, an advantage that grows with post-quantum signatures. Let \texttt{CertPathBuilder} find paths rather than trusting the order you were sent, give it precise selectors, and add your own rules with a \texttt{PKIXCertPathChecker}. When a \gls{ca} moves to \gls{mldsa}, its revocation moves with it, and cross-certificates carry old clients across until their trust stores are updated.
+
+\subsection{Summary}
+
+\begin{itemize}
+    \item A \gls{ca} revokes a certificate whose binding can no longer be trusted, with a reason code; \texttt{keyCompromise} casts doubt on earlier signatures, \texttt{superseded} does not. A check that cannot get an answer must fail hard to protect against an attacker.
+    \item A \gls{crl} (\gls{rfc}~5280) is a signed list of revoked serial numbers with \texttt{thisUpdate}, \texttt{nextUpdate}, a \gls{crl} number and the \gls{aki}; each entry takes about 49 bytes. \gls{bc} builds them with \texttt{X509v2CRLBuilder}, and \texttt{addCRL} carries the entries into the next list. The \gls{jdk} reads them, but ignores delta \glspl{crl}, which \gls{bc}'s validator supports.
+    \item \gls{ocsp} (\gls{rfc}~6960) answers good, revoked or unknown per \texttt{CertID}, signed by the \gls{ca} or a delegated responder with \texttt{id-kp-OCSPSigning}. The response status says only whether the request was processed. A nonce (\gls{rfc}~9654) ties a response to its request; the \gls{jdk} sends one only on request, of 16 bytes.
+    \item The \gls{jdk} checks revocation with its built-in checker (\glspl{crl} only unless \texttt{ocsp.enable}) or with a \texttt{PKIXRevocationChecker} (\gls{ocsp} first, with the options \texttt{PREFER\_CRLS}, \texttt{NO\_FALLBACK}, \texttt{ONLY\_END\_ENTITY} and \texttt{SOFT\_FAIL}). \gls{jsse} checks nothing unless \texttt{com.sun.net.ssl.checkRevocation} is set, and a \gls{jdk} server staples \gls{ocsp} responses only when told to.
+    \item On the Web, \glspl{crl} are mandatory and \gls{ocsp} optional since 2024, Let's Encrypt ended \gls{ocsp} in 2025, browsers push revocations through CRLSets and CRLite, and short-lived certificates of at most seven days need no revocation.
+    \item Path validation (\gls{rfc}~5280, section~6) walks from the anchor down, checking signature, dates, revocation, names, constraints and policies. \texttt{CertPathValidator} reports a reason and an index, \texttt{PKIXCertPathChecker} adds checks and claims critical extensions, and \texttt{CertPathBuilder} finds a path in an unordered set, through cross-certificates when the client trusts an older root.
+    \item Post-quantum signatures leave large \glspl{crl} almost unchanged but make \gls{ocsp} responses and small lists ten times larger or more, 3.5 kilobytes with \gls{mldsa}-65. The \gls{jdk} validates \gls{mldsa} paths, \glspl{crl} and \gls{ocsp} responses; \gls{bc} adds \gls{slhdsa} and composites. A cross-signed post-quantum root keeps old clients working, but only clients that trust the new root get a path that is post-quantum all the way.
+\end{itemize}
+
+\Needspace{6\baselineskip}
+\subsection{Further Reading}
+
+Documentation, specifications and articles:
+\begin{itemize}
+    \item \href{https://www.rfc-editor.org/rfc/rfc5280}{RFC 5280: Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile}, with the \gls{crl} format in section~5 and path validation in section~6, and \href{https://www.rfc-editor.org/rfc/rfc9608}{RFC 9608: No Revocation Available for X.509 Public Key Certificates}
+    \item \href{https://www.rfc-editor.org/rfc/rfc6960}{RFC 6960: X.509 Internet Public Key Infrastructure Online Certificate Status Protocol -- OCSP}, \href{https://www.rfc-editor.org/rfc/rfc9654}{RFC 9654: Online Certificate Status Protocol (OCSP) Nonce Extension} and \href{https://www.rfc-editor.org/rfc/rfc9919}{RFC 9919: The Lightweight Online Certificate Status Protocol (OCSP) Profile for High-Volume Environments}
+    \item \href{https://www.rfc-editor.org/rfc/rfc6066}{RFC 6066} (the \texttt{status\_request} extension), \href{https://www.rfc-editor.org/rfc/rfc8446}{RFC 8446} (\gls{ocsp} in \gls{tls}~1.3, section~4.4.2.1) and \href{https://www.rfc-editor.org/rfc/rfc7633}{RFC 7633} (Must-Staple)
+    \item \href{https://www.rfc-editor.org/rfc/rfc4158}{RFC 4158: Internet X.509 Public Key Infrastructure: Certification Path Building}
+    \item The \href{https://docs.oracle.com/en/java/javase/25/security/java-pki-programmers-guide.html}{Java PKI Programmer's Guide} for Java~25, with the \texttt{CertPath} \gls{api} and the revocation properties, and the \href{https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/cert/PKIXRevocationChecker.html}{Java 25 API of \texttt{PKIXRevocationChecker}}
+    \item \href{https://openjdk.org/jeps/124}{JEP 124: Enhance the Certificate Revocation-Checking API} and \href{https://openjdk.org/jeps/249}{JEP 249: OCSP Stapling for TLS}, and the \href{https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html}{JSSE Reference Guide} for Java~25
+    \item \href{https://cabforum.org/2023/07/14/ballot-sc063v4-make-ocsp-optional-require-crls-and-incentivize-automation/}{Ballot SC-063v4: Make OCSP Optional, Require CRLs, and Incentivize Automation}
+    \item Let's Encrypt: \href{https://letsencrypt.org/2022/09/07/new-life-for-crls/}{A New Life for Certificate Revocation Lists}, \href{https://letsencrypt.org/2024/12/05/ending-ocsp/}{Ending OCSP Support in 2025} and \href{https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability/}{6-day and IP Address Certificates are Generally Available}
+    \item Mozilla, \href{https://hacks.mozilla.org/2025/08/crlite-fast-private-and-comprehensive-certificate-revocation-checking-in-firefox/}{CRLite: Fast, private, and comprehensive certificate revocation checking in Firefox}, and the Chromium page on \href{https://www.chromium.org/Home/chromium-security/crlsets/}{CRLSets}
+    \item J. Larisch and others, \href{https://www.ieee-security.org/TC/SP2017/papers/567.pdf}{CRLite: A Scalable System for Pushing All TLS Revocations to All Browsers}, IEEE Symposium on Security and Privacy 2017
+    \item \gls{nist}'s \href{https://csrc.nist.gov/projects/pki-testing}{PKI Testing} page, with the Public Key Interoperability Test Suite (PKITS) for path validation
+\end{itemize}
+
+\subsubsection{Books}
+
+\begin{itemize}
+    \item Russ Housley and Tim Polk, \emph{Planning for PKI: Best Practices Guide for Deploying Public Key Infrastructure} (Wiley, 2001, ISBN 978-0-471-39702-1), by two authors of the \gls{pkix} standards, with chapters on \glspl{crl}, \gls{ocsp} and certification paths.
+    \item Ivan Risti\'c, \href{https://www.feistyduck.com/books/bulletproof-tls-and-pki/}{\emph{Bulletproof TLS and PKI}}, 2nd edition (Feisty Duck), on the Web \gls{pki}, and why revocation has been so hard to make work in browsers.
+\end{itemize}
+
+\subsubsection{Videos}
+
+\begin{itemize}
+    \item Sunny Classroom, \href{https://www.youtube.com/watch?v=WXNKQ_otO_g}{\emph{Revocation of digital certificates: CRL, OCSP, OCSP stapling}} (YouTube).
+    \item Keytos Security, \href{https://www.youtube.com/watch?v=3Z-ZbOWWoyM}{\emph{CRL vs. OCSP: Certificate Revocation Explained}} (YouTube).
+    \item Professor Messer, \href{https://www.youtube.com/watch?v=cLa94BZH_9s}{\emph{Certificates -- CompTIA Security+ SY0-701 -- 1.4}} (YouTube), with revocation and \gls{ocsp} stapling.
+    \item IEEE Symposium on Security and Privacy, \href{https://www.youtube.com/watch?v=CZpqKvYyd9k}{\emph{CRLite: A Scalable System for Pushing All TLS Revocations to All Browsers}} (YouTube), the talk behind Firefox's CRLite.
+\end{itemize}
+
+\subsubsection{Online Courses}
+
+\begin{itemize}
+    \item Udemy, \href{https://www.udemy.com/course/pki-explained-trust-models-x509-digital-signatures/}{\emph{PKI Explained: Trust Models, X.509 \& Digital Signatures}}, which covers \glspl{crl}, \gls{ocsp}, stapling and the design of a revocation strategy for an enterprise \gls{pki}.
+    \item Coursera, \href{https://www.coursera.org/learn/applied-cryptography-pki-security-essentials}{\emph{Applied Cryptography and PKI Security Essentials}}, with modules on X.509 certificates, chains and revocation.
+\end{itemize}
+
+\subsubsection{Practice}
+
+\begin{itemize}
+    \item Run the PKITS test suite from \gls{nist} against the \gls{jdk}'s \texttt{CertPathValidator}, and then against \gls{bc}'s. Note which tests each one fails; the delta \gls{crl} tests are a good place to start.
+    \item Fetch the \gls{crl} of a public \gls{ca} from the distribution point of a real certificate, read it with \texttt{CertificateFactory}, and count its entries and bytes per entry. Compare it with Section~\ref{sec:ch11-delta}.
+    \item Change Listing~\ref{lst:ch11-ocsp} so that the responder signs with a key that the \gls{ca} did not certify, and check that the client rejects it; then do the same with the \gls{jdk}'s client of Listing~\ref{lst:ch11-ocsp-jdk}.
+    \item Make the responder of Listing~\ref{lst:ch11-ocsp-jdk} ignore the nonce, and find out what the \gls{jdk} does with \texttt{jdk.security.certpath.ocspNonce} set.
+    \item In Listing~\ref{lst:ch11-stapling}, replace \texttt{checkRevocation} with a \texttt{PKIXRevocationChecker} passed through \texttt{CertPathTrustManagerParameters}, turn stapling off, and confirm that the client now asks the responder itself.
+    \item Add a policy to the issuing \gls{ca} of Listing~\ref{lst:ch11-validate} with the certificate policies extension, require it with \texttt{setInitialPolicies} and \texttt{setExplicitPolicyRequired}, and read the policy tree from the result.
+    \item Turn Listing~\ref{lst:ch11-pq-paths} into a composite path with \gls{bc}'s \texttt{MLDSA65-ECDSA-P256-SHA512}, validate it with \gls{bc}'s \texttt{PKIX} validator, and see what the \gls{jdk}'s validator says.
+\end{itemize}

@@ -34,7 +34,7 @@ X.509 is the format of these certificates. It began in 1988 as part of the X.500
     \item \textbf{Post-quantum certificates}: \gls{mldsa}, \gls{slhdsa}, \gls{mlkem} and composite keys in X.509, checked against the examples of their \glspl{rfc}, and what their size means for a chain.
 \end{itemize}
 
-Checking whole chains, with revocation through \glspl{crl} and \gls{ocsp}, is the subject of the next chapter; here, the \gls{pkix} validator of the \gls{jdk} appears only to show that a chain is built correctly. Figure~\ref{fig:ch9-binding} shows the two sides of a certificate: the \gls{ca} signs the encoded fields with its private key, and anyone who holds the \gls{ca}'s public key can check them.
+Checking whole chains, with revocation through \glspl{crl} and \gls{ocsp}, is the subject of Section~\ref{sec:revocation}; here, the \gls{pkix} validator of the \gls{jdk} appears only to show that a chain is built correctly. Figure~\ref{fig:ch9-binding} shows the two sides of a certificate: the \gls{ca} signs the encoded fields with its private key, and anyone who holds the \gls{ca}'s public key can check them.
 
 \begin{figure}[H]
 \caption{Issuing a certificate: the CA encodes the subject's name, its public key, the validity and the extensions, and signs the result (left). Checking it: the relying party verifies the signature over the same bytes with the issuer's public key, then checks the fields (right)}
@@ -1058,7 +1058,7 @@ public class CertificateChain {
         CertificateFactory cf = CertificateFactory.getInstance("X.509");
         PKIXParameters params =
             new PKIXParameters(Set.of(new TrustAnchor(root, null)));
-        params.setRevocationEnabled(false);   // revocation: the next chapter
+        params.setRevocationEnabled(false);   // revocation: see chapter 11
         CertPathValidator validator = CertPathValidator.getInstance("PKIX");
         CertPath path = cf.generateCertPath(List.of(server, ca));
         validator.validate(path, params);
@@ -1114,7 +1114,7 @@ The output in Listing~\ref{lst:ch9-chain-output} reads as follows:
     \item \textbf{Validity.} The server certificate is valid for 199 days, just below the limit of 200 days that applies to public \gls{tls} certificates in 2026 (Section~\ref{sec:ch9-web}). It also starts one minute in the past, a common precaution for clocks that run slightly behind.
 \end{itemize}
 
-The \gls{pkix} algorithm, the \texttt{CertPathBuilder} that finds a path in a set of certificates, and revocation, which this listing switches off, are covered in the next chapter.
+The \gls{pkix} algorithm, the \texttt{CertPathBuilder} that finds a path in a set of certificates, and revocation, which this listing switches off, are covered in Section~\ref{sec:revocation}.
 
 \subsection{Certificates on the Web}
 \label{sec:ch9-web}
@@ -1652,7 +1652,7 @@ The certificate also holds \glspl{url} of its own, which tell a client where to 
 
 These \glspl{url} use \texttt{http}, not \texttt{https}. A client that fetched a \gls{crl} over \texttt{https} would first have to validate the certificate of that server, and its revocation, and so on without end, so \gls{rfc}~5280 asks \glspl{ca} not to use \texttt{https} in these extensions. Plain \texttt{http} is safe here, because the certificates, \glspl{crl} and \gls{ocsp} responses that it delivers are signed.
 
-The \glspl{url} for revocation have changed in recent years. Since 15 March 2024, ballot SC-063 of the \gls{cabf} makes \glspl{crl} mandatory for public \glspl{ca} and \gls{ocsp} optional. Let's Encrypt removed the \gls{ocsp} \gls{url} from its certificates in May 2025 and shut down its responders in August 2025. Listing~\ref{lst:ch9-server} keeps an \gls{ocsp} \gls{url} to show the field. By default, \gls{jsse} uses none of these \glspl{url}: it checks revocation only when the system property \texttt{com.sun.net.ssl.checkRevocation} is \texttt{true}, and downloads a missing issuer only when \texttt{com.sun.security.enableAIAcaIssuers} is \texttt{true}. Revocation is the subject of the next chapter.
+The \glspl{url} for revocation have changed in recent years: public \glspl{ca} must now publish \glspl{crl}, while \gls{ocsp} has become optional, and Let's Encrypt has shut down its responders (Section~\ref{sec:ch11-web}). Listing~\ref{lst:ch9-server} keeps an \gls{ocsp} \gls{url} to show the field. By default, \gls{jsse} uses none of these \glspl{url}; Section~\ref{sec:ch11-ocsp-jdk} shows the properties that turn them on.
 
 \subsubsection{Building and Testing the Certificate}
 
