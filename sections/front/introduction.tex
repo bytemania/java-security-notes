@@ -24,9 +24,16 @@ What these notes add is the following:
 \subsection*{What Is in the Notes}
 The notes have twelve chapters and four appendices. Chapter~\ref{sec:asn1} and Chapter~\ref{sec:overview} give the base: how keys and signatures are encoded, and how the Java provider architecture and \gls{bc} work. Chapters~\ref{sec:ciphers} to~\ref{sec:pbkdf} cover the symmetric side: ciphers, digests and \glspl{mac}, authenticated encryption and key wrapping, and keys from passwords. Chapters~\ref{sec:sig} and~\ref{sec:kex} cover the public-key side: signatures, and key transport, agreement and exchange. Chapters~\ref{sec:x509} to~\ref{sec:certreq} cover certificates: X.509, key stores, revocation and paths, and certification requests. The appendices explain how to install \gls{bc} (Appendix~\ref{app:installation}), how to find the cause of common failures (Appendix~\ref{app:troubleshooting}), Merkle trees (Appendix~\ref{app:merkle}), and a Spring Boot application that runs \gls{tls}~1.3 with a post-quantum key exchange and post-quantum certificates (Appendix~\ref{app:pqtls}).
 
-Protocols built on top of these parts, such as \gls{cms}, OpenPGP and the full \gls{tls} handshake, are outside these notes and are left for a second volume.
-
 Chapters can be read on their own, and they refer to each other with cross-references instead of repeating material. A reader who is new to the subject should read Chapters~\ref{sec:asn1} and~\ref{sec:overview} first. A reader who only needs to plan the move to post-quantum algorithms can start at Section~\ref{sec:ch1-plan}.
+
+\subsection*{The Series}
+The notes are three volumes, each built on the ones before it:
+\begin{enumerate}
+    \item \emph{Java Security} (this volume): the cryptographic primitives with the \gls{jca}, the \gls{jce} and \gls{bc}.
+    \item \emph{Java Network Programming}: sockets, \gls{tcp}, non-blocking I/O, servers and pools, scalability, debugging, interoperability, and a secure channel built by hand with \gls{bc}.
+    \item \emph{Java Network Protocols}: \gls{cms} and \gls{smime}, OpenPGP, \gls{tls}~1.3 and mutual \gls{tls}, \gls{http}, mail and AS2, file transfer, and cloud storage.
+\end{enumerate}
+Protocols built on top of the parts in this volume, such as \gls{cms}, OpenPGP and the full \gls{tls} handshake, are outside it and are left for the third volume, after the second has laid the network foundation they run on.
 
 \subsection*{The Source Code and the Source of the Notes}
 The Java programs printed in the notes are published in a separate project:
