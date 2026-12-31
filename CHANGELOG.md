@@ -4,6 +4,12 @@ Every commit adds one entry here, newest first: a heading with the subject of th
 
 ## 2026-12-31
 
+### Remove the Chapters page and the DRAFT marks, and simplify the Appendices page
+
+- The "Chapters" divider page before the Introduction is gone.
+- The "Appendices" page is a centred title with a page number, as in volume 2.
+- The DRAFT watermark and the DRAFT tag on the front cover are switched off.
+
 ### Show the whole frame of the pictures in the e-books
 
 - In the EPUB and the MOBI, the pictures of the cipher modes (Figure 52) are no longer cut off on the right.
