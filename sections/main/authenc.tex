@@ -73,6 +73,38 @@ The streaming modes of Section~\ref{sec:ciphers}, such as \gls{ctr} and ChaCha20
 
 Listing~\ref{lst:ch5-malleable} does exactly this. A payment order is encrypted with \gls{aes}-\gls{ctr}. The attacker knows that byte 4 holds the first digit of the amount, and \gls{xor}s it with \texttt{'1'} \gls{xor} \texttt{'9'}. The same change is then made to a message encrypted with \gls{aes}-\gls{gcm}. Listing~\ref{lst:ch5-malleable-output} shows the result: \gls{ctr} hands over the forged order, \gls{gcm} refuses it.
 
+The programs of this chapter share a few fixed test values, which are in the small class of Listing~\ref{lst:ch5-demo}. It is like the \texttt{Demo} class of Section~\ref{sec:ciphers}, but in the package \texttt{com.crypto.ch5} and with other fields.
+
+\begin{listing}[htbp]
+\caption{Shared test values (Demo.java)}
+\label{lst:ch5-demo}
+\begin{minted}{java}
+package com.crypto.ch5;
+
+import java.security.Security;
+import java.util.HexFormat;
+import javax.crypto.spec.SecretKeySpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.util.encoders.Hex;
+
+/** Shared test values. Fixed keys and nonces are for demonstrations only. */
+final class Demo {
+    static {
+        Security.addProvider(new BouncyCastleProvider());
+    }
+
+    static final SecretKeySpec KEY = new SecretKeySpec(
+            Hex.decode("000102030405060708090a0b0c0d0e0f"), "AES");
+    static final byte[] NONCE = Hex.decode("cafebabefacedbaddecaf888");
+    static final HexFormat HEX = HexFormat.of();
+
+    static void print(String label, byte[] data) {
+        System.out.printf("%-12s: %s%n", label, Hex.toHexString(data));
+    }
+}
+\end{minted}
+\end{listing}
+
 \begin{listing}[H]
 \caption{Changing an encrypted amount without the key}
 \label{lst:ch5-malleable}
@@ -298,7 +330,7 @@ for the example of Figure~\ref{fig:ch5-gcm}, where $L$ is the length block. That
 
 \subsubsection{GCM Written Out}
 
-Listing~\ref{lst:ch5-gcm-hand} builds \gls{gcm} from \gls{aes} in \gls{ecb} mode, which here only encrypts single blocks, plus \gls{xor} and the field multiplication. The \texttt{multiply} method is Algorithm~1 of SP~800-38D, explained in Section~\ref{sec:ch5-gf}. The program first runs test case~2 of the original \gls{gcm} specification (a zero key, a zero nonce and one zero block), then encrypts a 33-byte message with \gls{aad} and compares the result with the \gls{jdk}. It is for learning only: it is slow and not constant time.
+Listing~\ref{lst:ch5-gcm-hand} builds \gls{gcm} from \gls{aes} in \gls{ecb} mode, which here only encrypts single blocks, plus \gls{xor} and the field multiplication. The \texttt{multiply} method is Algorithm~1 of SP~800-38D, explained in Section~\ref{sec:ch5-gf}. The program first runs test case~2 of the original \gls{gcm} specification: a zero key, a zero nonce and one zero block. Then it encrypts a 33-byte message with \gls{aad} and compares the result with the \gls{jdk}. It is for learning only: it is slow and not constant time.
 
 \captionof{listing}{AES-GCM written out with AES, XOR and GHASH}
 \label{lst:ch5-gcm-hand}
@@ -420,7 +452,7 @@ same as the JDK: true
 \end{minted}
 \end{listing}
 
-The ciphertext \texttt{0388dace\ldots} and the tag \texttt{ab6e47d4\ldots} are the published values of test case~2, and the 33-byte message, which ends in a partial block, gives the same bytes as the \gls{jdk}.
+In Listing~\ref{lst:ch5-gcm-hand-output}, the ciphertext \texttt{0388dace\ldots} and the tag \texttt{ab6e47d4\ldots} are the published values of test case~2, and the 33-byte message, which ends in a partial block, gives the same bytes as the \gls{jdk}.
 
 \subsubsection{GCM in Java}
 
@@ -507,7 +539,7 @@ header changed    : rejected (Tag mismatch)
 \end{minted}
 \end{listing}
 
-Both forgeries fail with \texttt{AEADBadTagException}, a subclass of \texttt{BadPaddingException}. The exception tells you only that something was wrong, not what, and that is as it should be: a precise error message would give an attacker an oracle (Section~\ref{sec:ch2-padding-oracle}). The usual way to send the result is nonce $\|$ ciphertext $\|$ tag, with the \gls{aad} either known to both sides or sent in front.
+Both forgeries fail (Listing~\ref{lst:ch5-gcm-basics-output}) with \texttt{AEADBadTagException}, a subclass of \texttt{BadPaddingException}. The exception tells you only that something was wrong, not what, and that is as it should be: a precise error message would give an attacker an oracle (Section~\ref{sec:ch2-padding-oracle}). The usual way to send the result is nonce $\|$ ciphertext $\|$ tag, with the \gls{aad} either known to both sides or sent in front.
 
 \subsubsection{Limits of GCM}
 
@@ -620,7 +652,7 @@ BC: update() returned 48 bytes, doFinal() returned 0 bytes
 \end{minted}
 \end{listing}
 
-The output shows three things:
+The output in Listing~\ref{lst:ch5-gcm-rules-output} shows three things:
 
 \begin{itemize}
     \item Both providers refuse to encrypt twice with the same key and nonce \emph{on the same object}. That catches the common mistake of initialising once and encrypting in a loop.
@@ -628,12 +660,12 @@ The output shows three things:
     \item The SunJCE provider keeps all the plaintext until \texttt{doFinal()} has checked the tag: \texttt{update()} returned nothing. Bouncy Castle returns the decrypted bytes from \texttt{update()} at once, before the tag is checked. Its \texttt{doFinal()} still throws if the tag is wrong, but by then the program may already have used the data. With Bouncy Castle, or with streams such as \texttt{CipherInputStream} (Listing~\ref{lst:ch2-tamper}), do not act on any output until the end of the message has been reached without an exception.
 \end{itemize}
 
-The \gls{jdk} behaviour has a cost too: it holds the whole message in memory. For very large files, split the data into chunks of, say, 64~KiB, and encrypt each chunk as its own \gls{gcm} message. Give each chunk its own nonce, and authenticate its position and whether it is the last one, for example in the \gls{aad}, so that chunks cannot be reordered, dropped or cut off at the end.
+The \gls{jdk} behaviour has a cost too: it holds the whole message in memory. For very large files, split the data into chunks of, say, 64~KiB, and encrypt each chunk as its own \gls{gcm} message. Give each chunk its own nonce. Also authenticate its position and whether it is the last one, for example in the \gls{aad}. Then chunks cannot be reordered, dropped or cut off at the end.
 
 Other points worth knowing:
 
 \begin{itemize}
-    \item \textbf{Short tags.} A tag of $t$ bits can be guessed with probability $2^{-t}$ per try, but for \gls{gcm} a successful forgery against a short tag also reveals information about $H$, which makes the next forgery easier. Keep 128 bits.
+    \item \textbf{Short tags.} A tag of $t$ bits can be guessed with probability $2^{-t}$ per try. For \gls{gcm} it is worse: a successful forgery against a short tag also reveals information about $H$, which makes the next forgery easier. Keep 128 bits.
     \item \textbf{\gls{gmac}.} \gls{gcm} with only \gls{aad} and no plaintext is a \gls{mac} called \gls{gmac}. It needs a unique nonce per message, unlike \gls{hmac}.
     \item \textbf{Key commitment.} A \gls{gcm} ciphertext can be built that decrypts without error under two different keys. That does not matter for ordinary use, but it does in designs where the receiver tries several keys, or where the key itself must be bound to the message.
 \end{itemize}
@@ -737,7 +769,7 @@ The division works like long division, but each subtraction is an \gls{xor} (sub
  & \texttt{00 0000 1100 0001} & (\texttt{00c1}) & \text{below } x^8\text{: done}
 \end{array}
 \]
-The remainder is \texttt{c1}, so $\texttt{57} \cdot \texttt{83} = \texttt{c1}$ in the \gls{aes} field. Why does the \gls{xor} with $m(x)$ do the right thing? Because $m(x)$ counts as zero: $x^8 + x^4 + x^3 + x + 1 = 0$, so $x^8$ can be replaced by $x^4 + x^3 + x + 1$ (\texttt{1b}), and every $x^{8+k}$ by the same thing shifted by $k$. The two \gls{xor}s above did exactly that for $x^{13}$ and $x^{11}$.
+The remainder is \texttt{c1}, so $\texttt{57} \cdot \texttt{83} = \texttt{c1}$ in the \gls{aes} field. Why does the \gls{xor} with $m(x)$ do the right thing? Because $m(x)$ counts as zero: $x^8 + x^4 + x^3 + x + 1 = 0$. So $x^8$ can be replaced by $x^4 + x^3 + x + 1$ (\texttt{1b}), and every $x^{8+k}$ by the same thing shifted by $k$. The two \gls{xor}s above did exactly that for $x^{13}$ and $x^{11}$.
 
 \paragraph{3. Doing both at once: shift and add.} Programs rarely build a 14-bit product. They reduce after every shift instead. Multiplying by $x$ is a shift left by one bit; if a bit falls out at position 8, \gls{xor} the result with \texttt{1b}. This operation is often called \texttt{xtime}. The product is then a loop over the bits of one factor: for each 1 bit, \gls{xor} the current shifted value into the result (Figure~\ref{fig:ch5-gf-mult}). It gives the same \texttt{c1}.
 
@@ -761,7 +793,7 @@ The remainder is \texttt{c1}, so $\texttt{57} \cdot \texttt{83} = \texttt{c1}$ i
 \end{tikzpicture}
 \end{figure}
 
-Listing~\ref{lst:ch5-gf-multiply} runs the shift-and-add loop and prints each step.
+Listing~\ref{lst:ch5-gf-multiply} runs the shift-and-add loop and prints each step (Listing~\ref{lst:ch5-gf-multiply-output}).
 
 \begin{listing}[htbp]
 \caption{Multiplication in GF($2^8$) step by step}
@@ -827,7 +859,7 @@ GHASH works the same way, with 128-bit blocks and the polynomial
 \[
 g(x) = x^{128} + x^7 + x^2 + x + 1.
 \]
-So $x^{128}$ is replaced by $x^7 + x^2 + x + 1$ whenever the degree reaches 128. The only surprise is the bit order. \gls{gcm} reads a block from the \emph{left}: the first bit of the first byte, the one Java would call the highest bit of byte 0, is the coefficient of $x^0$, and the last bit of byte 15 is the coefficient of $x^{127}$ (Figure~\ref{fig:ch5-gf-order}). Multiplying by $x$ moves every coefficient one place up, which in this order is a shift to the \emph{right}. If a bit falls off the right end, $x^{128}$ is replaced by $1 + x + x^2 + x^7$: bits 0, 1, 2 and 7 from the left, which is the byte \texttt{e1} at the start of the block. That is the constant $R = \texttt{e1} \| 0^{120}$ of SP~800-38D.
+So $x^{128}$ is replaced by $x^7 + x^2 + x + 1$ whenever the degree reaches 128. The only surprise is the bit order. \gls{gcm} reads a block from the \emph{left} (Figure~\ref{fig:ch5-gf-order}). The first bit of the first byte, the one Java would call the highest bit of byte 0, is the coefficient of $x^0$. The last bit of byte 15 is the coefficient of $x^{127}$. Multiplying by $x$ moves every coefficient one place up, which in this order is a shift to the \emph{right}. If a bit falls off the right end, $x^{128}$ is replaced by $1 + x + x^2 + x^7$. Those are the bits 0, 1, 2 and 7 from the left, which is the byte \texttt{e1} at the start of the block. That is the constant $R = \texttt{e1} \| 0^{120}$ of SP~800-38D.
 
 \begin{figure}[H]
 \caption{GCM bit order: the leftmost bit is the coefficient of $x^0$}
@@ -846,7 +878,7 @@ So $x^{128}$ is replaced by $x^7 + x^2 + x + 1$ whenever the degree reaches 128.
 \end{tikzpicture}
 \end{figure}
 
-The \texttt{multiply} method of Listing~\ref{lst:ch5-gcm-hand} is a direct transcription. It walks through the bits of $X$ from the left. For each 1 bit it adds the current $V$ to the result; after each bit it multiplies $V$ by $x$, that is, shifts it right and \gls{xor}s \texttt{e1} into the first byte if a bit fell off. 128 rounds give $X \cdot Y$. Real implementations use tables or the carry-less multiplication instructions of modern processors, such as PCLMULQDQ on x86, which is why \gls{gcm} is so fast in hardware.
+The \texttt{multiply} method of Listing~\ref{lst:ch5-gcm-hand} is a direct transcription. It walks through the bits of $X$ from the left. For each 1 bit it adds the current $V$ to the result. After each bit it multiplies $V$ by $x$: it shifts $V$ right, and \gls{xor}s \texttt{e1} into the first byte if a bit fell off. 128 rounds give $X \cdot Y$. Real implementations use tables or the carry-less multiplication instructions of modern processors, such as PCLMULQDQ on x86, which is why \gls{gcm} is so fast in hardware.
 
 POLYVAL, used by \gls{gcm}-\gls{siv}, is the same field with the opposite bit order, which suits little-endian processors better.
 
@@ -902,7 +934,7 @@ Blocks that are equal in both messages, such as an identical \gls{aad}, drop out
 \[
 p(H) = (X_1 \oplus X'_1) H^{m} \oplus \ldots \oplus (X_m \oplus X'_m) H \oplus (T \oplus T') = 0.
 \]
-All coefficients are known, so $H$ is a root of a polynomial of degree at most $m$ over GF($2^{128}$). A polynomial of degree $m$ has at most $m$ roots there, and the roots of such a polynomial can be found efficiently: first keep only the factors that have roots in the field (a greatest common divisor with $x^{2^{128}} - x$), then split them into linear factors with a randomised method (Cantor--Zassenhaus). The result is a short list of candidates for $H$. A third message with the same nonce, or one test forgery, removes the wrong ones.
+All coefficients are known, so $H$ is a root of a polynomial of degree at most $m$ over GF($2^{128}$). A polynomial of degree $m$ has at most $m$ roots there, and they can be found efficiently. First keep only the factors that have roots in the field, with a greatest common divisor with $x^{2^{128}} - x$. Then split them into linear factors with a randomised method (Cantor--Zassenhaus). The result is a short list of candidates for $H$. A third message with the same nonce, or one test forgery, removes the wrong ones.
 
 The simplest case needs no factoring at all. Take two messages of one block each, without \gls{aad}, so that the chain is $Y = (C \cdot H \oplus L) \cdot H$ and the length blocks $L$ are equal. The $L$ terms cancel, and
 \[
@@ -1002,7 +1034,7 @@ forged message accepted: pay 900 EUR to A
 \end{minted}
 \end{listing}
 
-The recovered value equals $E_K(0^{128})$, and the \gls{jdk} accepts the changed order: the receiver sees ``pay 900 EUR to A'', with a tag that checks out. All it took was two messages and some multiplications, without a key.
+Listing~\ref{lst:ch5-forbidden-output} shows that the recovered value equals $E_K(0^{128})$, and that the \gls{jdk} accepts the changed order: the receiver sees ``pay 900 EUR to A'', with a tag that checks out. All it took was two messages and some multiplications, without a key.
 
 \paragraph{How to stay safe.}
 \begin{itemize}
@@ -1084,7 +1116,7 @@ Poly1305 is, like GHASH, a polynomial evaluated at a secret point, but in a diff
     \item \textbf{Finish.} $tag = (acc + s) \bmod 2^{128}$: add $s$ and keep the low 16 bytes.
 \end{enumerate}
 
-The next three figures show the steps. Figure~\ref{fig:ch5-poly-key} splits the key and clamps $r$: the mask is applied byte by byte with a bitwise \texttt{AND}, and the red bytes are the ones that lose bits (\texttt{0f} clears the top four bits of a byte, \texttt{fc} the bottom two).
+The next three figures show the steps. Figure~\ref{fig:ch5-poly-key} splits the key and clamps $r$. The mask is applied byte by byte with a bitwise \texttt{AND}. The red bytes are the ones that lose bits: \texttt{0f} clears the top four bits of a byte, and \texttt{fc} the bottom two.
 
 \begin{figure}[htbp]
 \caption{The Poly1305 key: $r$ is clamped with a mask, $s$ is kept as it is}
@@ -1144,7 +1176,7 @@ Figure~\ref{fig:ch5-poly-chain} shows the loop and the end. The accumulator star
 \end{tikzpicture}
 \end{figure}
 
-Adding $s$ at the end masks the result, just as $E_K(J_0)$ masks GHASH. The pair $(r, s)$ must be used for one message only: two tags with the same pair let an attacker solve for $r$ and forge messages. In ChaCha20-Poly1305 the pair comes from the nonce, so that requirement is the same as ``never repeat a nonce''. There is one difference from \gls{gcm}: because a new $r$ is made for every nonce, a repeated nonce exposes only the messages with that nonce, while in \gls{gcm} the leaked $H$ is valid for the whole key. The key stream still repeats, so a repeated nonce is a serious failure in both.
+Adding $s$ at the end masks the result, just as $E_K(J_0)$ masks GHASH. The pair $(r, s)$ must be used for one message only: two tags with the same pair let an attacker solve for $r$ and forge messages. In ChaCha20-Poly1305 the pair comes from the nonce, so that requirement is the same as ``never repeat a nonce''. There is one difference from \gls{gcm}. Because a new $r$ is made for every nonce, a repeated nonce exposes only the messages with that nonce. In \gls{gcm}, the leaked $H$ is valid for the whole key. The key stream still repeats, so a repeated nonce is a serious failure in both.
 
 Listing~\ref{lst:ch5-poly-hand} writes Poly1305 out with \texttt{BigInteger}, using the example of \gls{rfc}~8439, section~2.5.2, and compares the result with the \texttt{Poly1305} class of the Bouncy Castle lightweight \gls{api}.
 
@@ -1230,7 +1262,7 @@ same as Bouncy Castle: true
 \end{minted}
 \end{listing}
 
-The clamped $r$ (\texttt{85d6be08\ldots}) and the tag (\texttt{a8061dc1\ldots}) are the values printed in the \gls{rfc}.
+The clamped $r$ (\texttt{85d6be08\ldots}) and the tag (\texttt{a8061dc1\ldots}) in Listing~\ref{lst:ch5-poly-hand-output} are the values printed in the \gls{rfc}.
 
 \subsubsection{ChaCha20-Poly1305 in Java}
 
@@ -1297,7 +1329,7 @@ XChaCha20-Poly1305 with a 24-byte nonce: 28 bytes
 \end{minted}
 \end{listing}
 
-As with \gls{gcm}, the output is 16 bytes longer than the input, and the \gls{jdk} refuses to encrypt twice with the key and nonce it used last. It throws \texttt{InvalidKeyException} at \texttt{init()} already. Again, this protects only against a mistake inside one \texttt{Cipher} object.
+As with \gls{gcm}, the output is 16 bytes longer than the input, and the \gls{jdk} refuses to encrypt twice with the key and nonce it used last (Listing~\ref{lst:ch5-chachapoly-output}). It throws \texttt{InvalidKeyException} at \texttt{init()} already. Again, this protects only against a mistake inside one \texttt{Cipher} object.
 
 \subsubsection{XChaCha20-Poly1305}
 
@@ -1353,7 +1385,7 @@ Nonce reused & $H$ found: any captured message under the key can be altered & $r
 \end{tikzpicture}
 \end{figure}
 
-The catch is that plain \gls{cbcmac} is secure only when all messages have the \emph{same length}. With variable lengths it can be forged: if the tag of $m$ is $t$, and the tag of another message $m'$ is $t'$, then the message $m \,\|\, (m'_1 \oplus t) \,\|\, m'_2 \ldots$ also has the tag $t'$, because the first block of $m'$ is cancelled by $t$. Two fixes exist. \gls{ccm} puts the length of the message into the first block $B_0$, so the attacker cannot extend it. \gls{cmac} (\gls{nist} SP~800-38B) \gls{xor}s a key-derived subkey into the last block, which makes the last block special and stops the trick for any length.
+The catch is that plain \gls{cbcmac} is secure only when all messages have the \emph{same length}. With variable lengths it can be forged. Let the tag of $m$ be $t$, and the tag of another message $m'$ be $t'$. Then the message $m \,\|\, (m'_1 \oplus t) \,\|\, m'_2 \ldots$ also has the tag $t'$. The $t$ that the attacker added cancels the state of the chain after $m$, so the rest is processed like $m'$ on its own. Two fixes exist. \gls{ccm} puts the length of the message into the first block $B_0$, so the attacker cannot extend it. \gls{cmac} (\gls{nist} SP~800-38B) \gls{xor}s a key-derived subkey into the last block, which makes the last block special and stops the trick for any length.
 
 \paragraph{The three steps of CCM.}
 \begin{enumerate}
@@ -1408,7 +1440,7 @@ The catch is that plain \gls{cbcmac} is secure only when all messages have the \
 
 \subsubsection{EAX}
 
-\gls{eax} was proposed by Bellare, Rogaway and Wagner in 2004. Like \gls{ccm} it builds an \gls{aead} from two simple parts, \gls{ctr} for confidentiality and a block-cipher \gls{mac} for authenticity, but it is a cleaner design: the nonce can have any length, the \gls{aad} and the message can be processed as a stream without knowing the length first (it is \emph{online}), and there is a security proof from the security of the block cipher alone. The name is usually read as ``encrypt-then-authenticate-then-translate'', which hints at what it does: encrypt, authenticate the result, and tie everything together with the nonce.
+\gls{eax} was proposed by Bellare, Rogaway and Wagner in 2004. Like \gls{ccm} it builds an \gls{aead} from two simple parts, \gls{ctr} for confidentiality and a block-cipher \gls{mac} for authenticity, but it is a cleaner design. The nonce can have any length. The \gls{aad} and the message can be processed as a stream without knowing the length first, so the mode is \emph{online}. And there is a security proof that needs only the security of the block cipher. The name is usually read as ``encrypt-then-authenticate-then-translate'', which hints at what it does: encrypt, authenticate the result, and tie everything together with the nonce.
 
 The \gls{mac} is \gls{cmac}, which the paper calls OMAC. It is used three times with the same key. To make the three outputs independent, the input of each call starts with one block that holds the number 0, 1 or 2. Written as $\text{OMAC}^t_K(x) = \text{CMAC}_K([t]_{128} \,\|\, x)$:
 \begin{align*}
@@ -1520,17 +1552,17 @@ Figure~\ref{fig:ch5-eax-detail} opens the three \gls{cmac} boxes and the counter
 \end{tikzpicture}
 \end{figure}
 
-In the figure, each \gls{cmac} is a \gls{cbcmac} chain that starts with the block holding its prefix (0, 1 or 2) and ends with the last data block \gls{xor}ed with a secret subkey, as in the \gls{cmac} description above. The counter blocks for the encryption are $N, N+1, \ldots$, so the first keystream block already depends on the authenticated nonce. The ciphertext blocks $C_1$ and $C_2$, not the plaintext, are what the second lane authenticates, which makes \gls{eax} an encrypt-then-\gls{mac} design. The final \gls{xor} joins the three lanes, so a change in any input changes the tag.
+In the figure, each \gls{cmac} is a \gls{cbcmac} chain that starts with the block holding its prefix (0, 1 or 2). It ends with the last data block \gls{xor}ed with a secret subkey, as in the \gls{cmac} description above. The counter blocks for the encryption are $N, N+1, \ldots$, so the first keystream block already depends on the authenticated nonce. The ciphertext blocks $C_1$ and $C_2$, not the plaintext, are what the second lane authenticates, which makes \gls{eax} an encrypt-then-\gls{mac} design. The final \gls{xor} joins the three lanes, so a change in any input changes the tag.
 
 \subsubsection{OCB: Offset Codebook Mode}
 
 \gls{ocb}, by Phillip Rogaway, is the fastest of the block-cipher modes. It needs \emph{one} \gls{aes} call per block, where \gls{gcm}, \gls{ccm} and \gls{eax} need one for the encryption and another (a multiplication or a second \gls{aes} call) for the authentication. This works because the cipher does both jobs at once.
 
-The idea is a \emph{tweakable block cipher}. A plain block cipher always maps a block to the same output. \gls{ocb} wants a different permutation for every block position, so that swapping or repeating blocks is detected, but without paying for a new key each time. The trick is a secret \emph{offset} $\Delta_i$ that is \gls{xor}ed into the block before and after the cipher (a construction called \gls{xor}-encrypt-\gls{xor}):
+The idea is a \emph{tweakable block cipher}. A plain block cipher always maps a block to the same output. \gls{ocb} wants a different permutation for every block position, so that swapping or repeating blocks is detected, but without paying for a new key each time. The trick is a secret \emph{offset} $\Delta_i$ that is \gls{xor}ed into the block before and after the cipher, a construction called \gls{xor}-encrypt-\gls{xor} (Figure~\ref{fig:ch5-ocb}):
 \[
 C_i = \Delta_i \oplus E_K(P_i \oplus \Delta_i).
 \]
-The offsets come from the key and the nonce. The first, $\Delta_0$, is derived by encrypting the nonce, and every next offset is the previous one \gls{xor}ed with a value $L_{\mathrm{ntz}(i)}$ taken from a small table that depends only on the key ($\mathrm{ntz}(i)$ is the number of trailing zero bits of $i$, so the table is short). This costs one \gls{xor} per block and makes every offset different.
+The offsets come from the key and the nonce. The first, $\Delta_0$, is derived by encrypting the nonce. Every next offset is the previous one \gls{xor}ed with a value $L_{\mathrm{ntz}(i)}$, taken from a small table that depends only on the key. Here $\mathrm{ntz}(i)$ is the number of trailing zero bits of $i$, so the table is short. This costs one \gls{xor} per block and makes every offset different.
 
 \begin{figure}[H]
 \caption{OCB: XOR with an offset, encrypt, XOR with the same offset; the plaintext blocks are also XORed into a checksum}
@@ -1600,7 +1632,7 @@ The tag is computed from the \gls{xor} of all plaintext blocks (the checksum), w
 \end{tikzpicture}
 \end{figure}
 
-Figure~\ref{fig:ch5-siv-detail} shows the four steps in detail, for a message of two blocks and an \gls{aad} of one block.
+Figure~\ref{fig:ch5-siv-detail} shows these steps in detail and in three parts, for a message of two blocks and an \gls{aad} of one block.
 
 \begin{figure}[htbp]
 \caption{GCM-SIV in detail: derive the keys, authenticate the plaintext, then use the tag as the counter}
@@ -1647,7 +1679,7 @@ Figure~\ref{fig:ch5-siv-detail} shows the four steps in detail, for a message of
 \foreach \x in {1.85,3.75,5.65,7.55} \draw[arr] (\x,4.45) -- (\x,4.88);
 \node[bb,fill=orange!25,minimum width=1.6cm] (ek1) at (11.9,3.9) {enc key};
 \draw[arr] (ek1.north) -- (te.south);
-\node[nt,anchor=west] at (4.9,3.9) {each $\bullet$ multiplies by $H$ in the field};
+\node[nt,anchor=west] at (4.9,3.9) {each $\otimes$ multiplies by $H$ in the field};
 % step 3
 \node[bb,fill=red!15,minimum width=1.9cm] (tb) at (0.9,1.9) {tag, top bit set};
 \node[bb] (cc0) at (3.9,1.9) {$T$}; \node[bb] (cc1) at (6.6,1.9) {$T+1$};
@@ -1666,7 +1698,7 @@ Figure~\ref{fig:ch5-siv-detail} shows the four steps in detail, for a message of
 \end{tikzpicture}
 \end{figure}
 
-In step~1 the master key encrypts four blocks, each made of a little-endian 32-bit counter 0 to 3 and the nonce, and keeps the first 8 bytes of every result. The first two halves form the authentication key $H$, the last two the encryption key. Because both keys depend on the nonce, a repeated nonce is the only thing two messages share. In step~2 POLYVAL (a version of GHASH with a different bit order) treats the padded \gls{aad}, the padded plaintext and a final block with both lengths as one chain: each block is \gls{xor}ed into the running value, which is then multiplied by $H$. The nonce is \gls{xor}ed into the result, one bit is cleared, and the \emph{encryption} of that value is the tag. In step~3 the tag, with its top bit set again, is the first counter, and counter mode produces the ciphertext. The tag therefore depends on every plaintext bit before any ciphertext exists, which is why two different messages never share a key stream and why the plaintext must be read twice.
+In part~1 the master key encrypts four blocks, each made of a little-endian 32-bit counter 0 to 3 and the nonce, and keeps the first 8 bytes of every result. The first two halves form the authentication key $H$, and the last two the encryption key. That is for a 128-bit key; a 256-bit key takes six blocks, four of them for the encryption key. Because both keys depend on the nonce, a repeated nonce is the only thing two messages share. In part~2 POLYVAL treats the padded \gls{aad}, the padded plaintext and a final block with both lengths as one chain. Each block is \gls{xor}ed into the running value, which is then multiplied by $H$. The nonce is \gls{xor}ed into the result, one bit is cleared, and the \emph{encryption} of that value is the tag. In part~3 the tag, with its top bit set again, is the first counter, and counter mode produces the ciphertext. The tag therefore depends on every plaintext bit before any ciphertext exists, which is why two different messages never share a key stream and why the plaintext must be read twice.
 
 If two messages share a nonce but differ in content, they get different tags and therefore different key streams, so nothing leaks. If they are identical, the outputs are identical, which shows the attacker only that the same message was sent twice. The cost is that encryption needs two passes over the plaintext: the tag must be finished before the first byte can be encrypted, so \gls{gcm}-\gls{siv} is not online. It suits short messages and keys, for example in database fields and tokens.
 
@@ -1743,7 +1775,7 @@ GCM-SIV  same text twice gives the same output: true; C1 xor C2 = P1 xor P2 in 0
 \end{minted}
 \end{listing}
 
-Every mode turns 12 bytes into 28: the ciphertext and a 16-byte tag. The last two lines show the difference under a repeated nonce. Both modes are deterministic for the same input, but \gls{gcm} leaks the \gls{xor} of the two plaintexts in all 16 bytes, while in \gls{gcm}-\gls{siv} the \gls{xor} of the ciphertexts is unrelated to the plaintexts (0 of 16 bytes match).
+Listing~\ref{lst:ch5-other-modes-output} shows that every mode turns 12 bytes into 28: the ciphertext and a 16-byte tag. The last two lines show the difference under a repeated nonce. Both modes are deterministic for the same input. But \gls{gcm} leaks the \gls{xor} of the two plaintexts in all 16 bytes, while in \gls{gcm}-\gls{siv} the \gls{xor} of the ciphertexts is unrelated to the plaintexts (0 of 16 bytes match).
 
 \subsubsection{Ascon-AEAD128: Lightweight Authenticated Encryption}
 \label{sec:ch5-ascon}
@@ -1758,7 +1790,7 @@ Ascon is not built on a block cipher. It uses a fixed permutation, with no key, 
     \item $p_L$ mixes the bits within each word: every word is \gls{xor}ed with two rotations of itself, $S_i \leftarrow S_i \oplus (S_i \ggg r_i) \oplus (S_i \ggg r'_i)$, with the rotation amounts $(19,28)$, $(61,39)$, $(1,6)$, $(10,17)$ and $(7,41)$ for $S_0$ to $S_4$.
 \end{itemize}
 
-Figure~\ref{fig:ch5-ascon-round} follows the first round on real values: the initial state for the key and nonce of Listing~\ref{lst:ch5-ascon}, as computed by a small program that implements the round exactly as in the by-hand code of that listing. The constant changes a single digit. The S-box changes 67 of the 80 hexadecimal digits, but it works only inside columns, so each digit of its output depends only on the digits at the same position in the five words; for example, column 0, the lowest bit, holds $1,0,0,0,0$ in $S_0$ to $S_4$ and comes out as $1,1,1,1,0$. The linear layer then spreads every bit across its word, and changes 61 of the 80 digits again. In a test that flipped each of the 320 input bits in random states, every output bit had changed after 4 rounds, and Ascon-p[12] runs three times as many.
+Figure~\ref{fig:ch5-ascon-round} follows the first round on real values: the initial state for the key and nonce of Listing~\ref{lst:ch5-ascon}, as computed by a small program that implements the round exactly as in the by-hand code of that listing. The constant changes a single digit. The S-box changes 67 of the 80 hexadecimal digits, but it works only inside columns. Each digit of its output therefore depends only on the digits at the same position in the five words. For example, column 0, the lowest bit, holds $1,0,0,0,0$ in $S_0$ to $S_4$ and comes out as $1,1,1,1,0$. The linear layer then spreads every bit across its word, and changes 61 of the 80 digits again. In a test that flipped each of the 320 input bits in random states, every output bit had changed after 4 rounds, and Ascon-p[12] runs three times as many.
 
 Ascon-AEAD128 uses a 128-bit key $K$, a 128-bit nonce $N$ and a 128-bit tag. The permutation runs with 12 rounds at the start and at the end, and with 8 rounds between data blocks:
 
@@ -1769,7 +1801,7 @@ Ascon-AEAD128 uses a 128-bit key $K$, a 128-bit nonce $N$ and a 128-bit tag. The
     \item \textbf{Finalise.} \gls{xor} the key into the state just after the rate, apply Ascon-p[12], and output the last 128 bits \gls{xor} the key as the tag.
 \end{enumerate}
 
-Decryption runs the same steps, but puts each ciphertext block into the rate, and returns the plaintext only if the tag matches. Because the key is \gls{xor}ed in again after the first permutation and before the last, an attacker who learns the internal state while data is being processed can neither run the permutation backwards to the key nor compute the tag of another message.
+Decryption runs the same steps, but puts each ciphertext block into the rate, and returns the plaintext only if the tag matches. The key is \gls{xor}ed in again after the first permutation and before the last. So an attacker who learns the internal state while data is being processed can neither run the permutation backwards to the key nor compute the tag of another message.
 
 \begin{figure}[htbp]
 \caption{Ascon-AEAD128: encryption as a duplex over a 320-bit state, with one block of associated data and two of plaintext (top), and the three layers of one round of the permutation Ascon-p (bottom)}
@@ -1887,7 +1919,7 @@ Decryption runs the same steps, but puts each ciphertext block into the rate, an
 \end{figure}
 
 \begin{figure}[htbp]
-\caption{The first round of Ascon-p, on the initial state for the key and nonce of Listing~\ref{lst:ch5-ascon} (computed by a small program); each box is one hexadecimal digit, 4 bits, with the most significant digit on the left, and orange boxes changed in that layer}
+\caption{The first round of Ascon-p, on the initial state for the key and nonce of Listing~\ref{lst:ch5-ascon} (computed by a small program). Each box is one hexadecimal digit, 4 bits, with the most significant digit on the left. Orange boxes changed in that layer}
 \label{fig:ch5-ascon-round}
 \centering
 \begin{tikzpicture}[every node/.append style={font=\scriptsize},ar/.style={-{Latex[length=1.6mm]}}]
@@ -2250,13 +2282,13 @@ SP~800-232 adds requirements and options:
 
 \begin{itemize}
     \item \textbf{Unique nonces.} A nonce must not repeat under a key. If it does, with the same \gls{aad}, the state is the same up to the first plaintext block, so that block leaks the \gls{xor} of the two plaintexts, as in a stream cipher. The blocks after the first difference are unrelated, because the ciphertext is fed back into the state.
-    \item \textbf{Limits.} At most $2^{54}$ bytes per key, after which the key must be changed. Tags may be truncated, to no fewer than 64 bits in general and to 32 bits only after a careful risk analysis, and the number of failed decryptions under a key is limited to $2^{\lambda - 32}$ for a $\lambda$-bit tag.
+    \item \textbf{Limits.} At most $2^{54}$ bytes per key, after which the key must be changed. Tags may be truncated, to no fewer than 64 bits in general and to 32 bits only after a careful risk analysis. The number of failed decryptions under a key is limited to $2^{\lambda - 32}$ for a $\lambda$-bit tag.
     \item \textbf{Nonce masking.} An option with a 256-bit key $K_1 \| K_2$ encrypts with $K_1$ and the nonce $N \oplus K_2$. It keeps 128-bit security when an attacker targets many keys at once, which plain Ascon-AEAD128 loses (it gives $128 - \log_2 u$ bits for $u$ keys). It does not raise the strength above 128 bits.
 \end{itemize}
 
 The same standard defines a hash function, Ascon-Hash256, and two \glspl{xof}, Ascon-XOF128 and Ascon-CXOF128, all with the same permutation. \gls{bc}~1.87 has all four, the \gls{aead} cipher as \texttt{ASCON-AEAD128}; the \gls{jdk} has none of them.
 
-Listing~\ref{lst:ch5-ascon} implements Ascon-AEAD128 encryption by hand from SP~800-232, and checks it and \gls{bc} against a known-answer test from the reference code of the Ascon designers. Then it shows what tampering and a repeated nonce do. SP~800-232 stores the state words in little-endian order: \texttt{load} and \texttt{store} start from the least significant byte, the padding byte \texttt{0x01} goes just after the data, and the domain-separation bit, the last bit of the state, is the top bit of $S_4$.
+Listing~\ref{lst:ch5-ascon} implements Ascon-AEAD128 encryption by hand from SP~800-232, and checks it and \gls{bc} against a known-answer test from the reference code of the Ascon designers. Then it shows what tampering and a repeated nonce do. SP~800-232 stores the state words in little-endian order: \texttt{load} and \texttt{store} start from the least significant byte, and the padding byte \texttt{0x01} goes just after the data. The domain-separation bit, the last bit of the state, is the top bit of $S_4$.
 
 \needspace{6\baselineskip}
 \captionof{listing}{Ascon-AEAD128 by hand, compared with Bouncy Castle and a known-answer test}
@@ -2419,7 +2451,7 @@ Ascon-AEAD128 has only a 128-bit key, so against a quantum computer it reaches c
 \subsubsection{Two More Modes: AES-SIV and AEGIS}
 \label{sec:ch5-siv-aegis}
 
-Two more modes appear in protocols and libraries, although neither the \gls{jdk} nor \gls{bc}~1.87 offers them. \textbf{AES-\gls{siv}} (\gls{rfc}~5297) is the original synthetic-\gls{iv} mode. It computes a tag with S2V, a chain of \gls{cmac} computations over the \gls{aad} and the plaintext, and uses that tag as the \gls{iv} for \gls{ctr} encryption with a second key. It needs no nonce at all: without one it is \emph{deterministic} authenticated encryption, in which equal messages give equal ciphertexts, which suits key wrapping (Section~\ref{sec:ch5-wrap}); with a nonce as one more input, it resists nonce misuse like \gls{gcm}-\gls{siv}, but it is slower, because \gls{cmac} handles one block at a time. \textbf{AEGIS} (AEGIS-128L and AEGIS-256) keeps a large state that is updated with the \gls{aes} round function for every block, which makes it faster than \gls{gcm} on processors with \gls{aes} instructions. AEGIS-256 has a 256-bit key and nonce, so random nonces are safe with it. AEGIS was published in September 2026 as \gls{rfc}~10032, an Informational \gls{rfc} from the Crypto Forum Research Group of the Internet Research Task Force, not a \gls{nist} standard.
+Two more modes appear in protocols and libraries, although neither the \gls{jdk} nor \gls{bc}~1.87 offers them. \textbf{AES-\gls{siv}} (\gls{rfc}~5297) is the original synthetic-\gls{iv} mode. It computes a tag with S2V, a chain of \gls{cmac} computations over the \gls{aad} and the plaintext, and uses that tag as the \gls{iv} for \gls{ctr} encryption with a second key. It needs no nonce at all. Without one it is \emph{deterministic} authenticated encryption, in which equal messages give equal ciphertexts, which suits key wrapping (Section~\ref{sec:ch5-wrap}). With a nonce as one more input, it resists nonce misuse like \gls{gcm}-\gls{siv}. But it is slower, because \gls{cmac} handles one block at a time. \textbf{AEGIS} (AEGIS-128L and AEGIS-256) keeps a large state that is updated with the \gls{aes} round function for every block, which makes it faster than \gls{gcm} on processors with \gls{aes} instructions. AEGIS-256 has a 256-bit key and nonce, so random nonces are safe with it. AEGIS was published in September 2026 as \gls{rfc}~10032, an Informational \gls{rfc} from the Crypto Forum Research Group of the Internet Research Task Force, not a \gls{nist} standard.
 
 \subsubsection{Comparing the Modes}
 
@@ -2529,7 +2561,7 @@ That is $6n = 12$ calls to \gls{aes} for a 128-bit key. After the last step the 
 \end{tikzpicture}
 \end{figure}
 
-\paragraph{A complete run.}\raggedright Table~\ref{tab:ch5-kw-trace} lists all twelve steps for the 128-bit key \texttt{00112233445566778899aabbccddeeff}, wrapped with the \gls{kek} \texttt{000102030405060708090a0b0c0d0e0f} (test vector 4.1 of \gls{rfc}~3394). The values come from a short program that follows the algorithm above and prints $A$, $R_1$ and $R_2$ after every step. The last row is the wrapped key given in the \gls{rfc}. Watch how $R_1$ changes only in the odd steps and $R_2$ only in the even steps, while $A$ changes in every step and carries the effect of one register into the next.\par
+\paragraph{A complete run.} Table~\ref{tab:ch5-kw-trace} lists all twelve steps for the 128-bit key \texttt{00112233445566778899aabbccddeeff}, wrapped with the \gls{kek} \texttt{000102030405060708090a0b0c0d0e0f} (test vector 4.1 of \gls{rfc}~3394). The values come from a short program that follows the algorithm above and prints $A$, $R_1$ and $R_2$ after every step. The last row is the wrapped key given in the \gls{rfc}. Watch how $R_1$ changes only in the odd steps and $R_2$ only in the even steps, while $A$ changes in every step and carries the effect of one register into the next.
 
 \begin{table}[H]
 \caption{AES Key Wrap of a 128-bit key: the registers after every step}
@@ -2663,7 +2695,7 @@ damaged: integrity check failed, A = 442bdaee9026b4b5
 \end{minted}
 \end{listing}
 
-The wrapped value \texttt{1fa68b0a\ldots} is the one in the \gls{rfc}. After the damage, $A$ ends as \texttt{442bdaee\ldots} instead of \texttt{a6a6a6a6\ldots}, and the key is refused. The \gls{jdk} reports the same case as an \texttt{InvalidKeyException} with the message ``Integrity check failed''.
+The wrapped value \texttt{1fa68b0a\ldots} in Listing~\ref{lst:ch5-kw-hand-output} is the one in the \gls{rfc}. After the damage, $A$ ends as \texttt{442bdaee\ldots} instead of \texttt{a6a6a6a6\ldots}, and the key is refused. The \gls{jdk} reports the same case as an \texttt{InvalidKeyException} with the message ``Integrity check failed''.
 
 \subsubsection{Key Wrap with Padding}
 
@@ -2777,7 +2809,7 @@ AES-KW with 20 bytes: IllegalBlockSizeException
 \end{minted}
 \end{listing}
 
-The 32-byte key becomes 40 bytes, the KWP result is the value printed in \gls{rfc}~5649, and KW refuses 20 bytes. For an \gls{aes} key, use KW; for anything whose length is not a multiple of 8, use KWP. Private keys of asymmetric algorithms can be wrapped too, as their encoded bytes, with KWP. Wrapping with a public key, so that only the holder of the private key can unwrap, uses \gls{rsa} or key agreement (Section~\ref{sec:kex}).
+As Listing~\ref{lst:ch5-kw-jce-output} shows, the 32-byte key becomes 40 bytes, the KWP result is the value printed in \gls{rfc}~5649, and KW refuses 20 bytes. For an \gls{aes} key, use KW; for anything whose length is not a multiple of 8, use KWP. Private keys of asymmetric algorithms can be wrapped too, as their encoded bytes, with KWP. Wrapping with a public key, so that only the holder of the private key can unwrap, uses \gls{rsa} or key agreement (Section~\ref{sec:kex}).
 
 \subsection{The SealedObject Class}
 \label{sec:ch5-sealed}
@@ -2811,7 +2843,7 @@ There are three ways to open it:
     \item \texttt{getObject(Cipher)} uses a cipher that you have initialised yourself for decryption.
 \end{itemize}
 
-Each method decrypts the bytes and then \emph{deserializes} them. That second step deserves attention. Java deserialization can create objects of any class on the class path and run code in them, and it has a long history of remote code execution attacks. With an \gls{aead} cipher only a key holder can produce content that decrypts, which limits the risk, but the object read from the outer stream, and any program that uses an unauthenticated cipher such as \gls{cbc}, are still exposed. Since Java~9 (JEP~290), an \texttt{ObjectInputFilter} can restrict which classes may be deserialized. Set one, either in the program or with the \texttt{jdk.serialFilter} system property, and allow only the classes you expect.
+Each method decrypts the bytes and then \emph{deserializes} them. That second step deserves attention. Java deserialization can create objects of any class on the class path and run code in them, and it has a long history of remote code execution attacks. With an \gls{aead} cipher only a key holder can produce content that decrypts, which limits the risk. Two things are still exposed: the object read from the outer stream, and any program that uses an unauthenticated cipher such as \gls{cbc}. Since Java~9 (JEP~290), an \texttt{ObjectInputFilter} can restrict which classes may be deserialized. Set one, either in the program or with the \texttt{jdk.serialFilter} system property, and allow only the classes you expect.
 
 Listing~\ref{lst:ch5-sealed} sets a global filter that allows the example's own record, \texttt{SealedObject} itself and \texttt{java.lang}, and rejects everything else. It seals a payment with \gls{aes}-\gls{gcm}, sends it through serialization, and opens it with the key alone. It then seals a \texttt{HashMap} with a new nonce, which the filter does not allow.
 
@@ -2886,14 +2918,14 @@ filtered: InvalidClassException: filter status: REJECTED
 \end{minted}
 \end{listing}
 
-The output confirms that the object stores the algorithm with its parameters: \texttt{getObject(Key)} opened it without being told the nonce. The \texttt{HashMap} was decrypted, but the filter stopped its deserialization with an \texttt{InvalidClassException}.
+Listing~\ref{lst:ch5-sealed-output} confirms that the object stores the algorithm with its parameters: \texttt{getObject(Key)} opened it without being told the nonce. The \texttt{HashMap} was decrypted, but the filter stopped its deserialization with an \texttt{InvalidClassException}.
 
 Points to remember:
 
 \begin{itemize}
     \item The cipher is used once by the constructor. With \gls{gcm}, give it a new nonce for every object, as the example does.
     \item Choose an \gls{aead} cipher. With \gls{cbc} or \gls{ctr}, a changed \texttt{SealedObject} is decrypted and deserialized without any check.
-    \item The format is Java serialization, so only Java programs can read it, and class changes can break old data. For data shared with other systems or kept for a long time, and in fact for any new code, encode it in a neutral format such as \gls{json} or Protocol Buffers, encrypt it with \gls{gcm}, and put the type and version in the \gls{aad}.
+    \item The format is Java serialization, so only Java programs can read it, and class changes can break old data. In new code, and always for data that is shared with other systems or kept for a long time, encode it in a neutral format such as \gls{json} or Protocol Buffers. Then encrypt it with \gls{gcm}, and put the type and version in the \gls{aad}.
 \end{itemize}
 
 \subsubsection{The Modern Alternative}
@@ -2993,7 +3025,7 @@ damaged data: AEADBadTagException
 \end{minted}
 \end{listing}
 
-The stored value is 43 bytes: 12 for the nonce, 15 for the data and 16 for the tag. Compared with \texttt{SealedObject}:
+The stored value is 43 bytes: 12 for the nonce, 15 for the data and 16 for the tag (Listing~\ref{lst:ch5-sealed-alt-output}). Compared with \texttt{SealedObject}:
 \begin{itemize}
     \item Decryption returns plain bytes. No class is created until the tag has been checked and the decoder has read the fields, so there is no deserialization attack and no \texttt{ObjectInputFilter} to maintain.
     \item The format is yours. Other languages can read it, and renaming a Java class does not break stored data.
@@ -3207,7 +3239,7 @@ wrong private key: AEADBadTagException
   e = \begin{pmatrix} 2 \\ -1 \end{pmatrix}, \\
   t = A s + e = \begin{pmatrix} 1234 - 1134 + 2 \\ 2890 - 84 - 1 \end{pmatrix} = \begin{pmatrix} 102 \\ 2805 \end{pmatrix}.
 \end{gather*}
-Without $e$, $s$ would follow from $A$ and $t$ by Gaussian elimination; the noise is what makes it hard. To encrypt the bit~1, the sender encodes it as $\mu = \lceil q/2 \rfloor = 1665$, the point of the circle farthest from 0, chooses its own small $y = (-1, 2)$, $e_1 = (1, 0)$ and $e_2 = -2$, and computes
+Without $e$, $s$ would follow from $A$ and $t$ by Gaussian elimination; the noise is what makes it hard. To encrypt the bit~1, the sender encodes it as $\mu = \lceil q/2 \rfloor = 1665$, the point farthest from 0 when the numbers modulo $q$ are drawn on a circle. It chooses its own small $y = (-1, 2)$, $e_1 = (1, 0)$ and $e_2 = -2$, and computes
 \begin{gather*}
   u = A^{T} y + e_1 = \begin{pmatrix} -1234 + 5780 + 1 \\ -567 + 84 + 0 \end{pmatrix} = \begin{pmatrix} 1218 \\ 2846 \end{pmatrix}, \\
   v = t^{T} y + e_2 + \mu = -102 + 5610 - 2 + 1665 = 513,
@@ -3220,10 +3252,10 @@ which is close to 1665, so the bit is 1. Had the bit been 0, $v$ would be 2177 a
 \[
   w = v - s^{T} u = (A s + e)^{T} y + e_2 + \mu - s^{T} (A^{T} y + e_1) = \mu + \underbrace{e^{T} y + e_2 - s^{T} e_1}_{\text{small noise}} ,
 \]
-here $\mu + (-4 - 2 - 1) = \mu - 7$. The products with $A$ cancel, and only products of small numbers remain. An eavesdropper sees $u$ and $v$, but without $s$ cannot remove $t^{T} y$ from $v$. With two numbers this protects nothing, since the 25 possible small $s$ are quickly tried; \gls{mlkem}-768 has $3 \times 256 = 768$ secret coefficients, and recovering them is an \gls{mlwe} problem. Figure~\ref{fig:ch5-mlkem-pke} shows the same computation with the real shapes, and Figure~\ref{fig:ch5-mlkem-decode} shows the rounding: each of the 256 coefficients of $w$ carries one bit of a 32-byte message, and decoding is correct as long as the noise in it stays below $q/4 \approx 832$.
+here $\mu + (-4 - 2 - 1) = \mu - 7$. The products with $A$ cancel, and only products of small numbers remain. An eavesdropper sees $u$ and $v$, but without $s$ cannot remove $t^{T} y$ from $v$. With two numbers this protects nothing, since the 25 possible small $s$ are quickly tried; \gls{mlkem}-768 has $3 \times 256 = 768$ secret coefficients, and recovering them is an \gls{mlwe} problem. Figure~\ref{fig:ch5-mlkem-pke} shows the same computation with the real shapes, and Figure~\ref{fig:ch5-mlkem-decode} shows the rounding. Each of the 256 coefficients of $w$ carries one bit of a 32-byte message, and decoding is correct as long as the noise in it stays below $q/4 \approx 832$.
 
 \begin{figure}[htbp]
-\caption{K-PKE, the encryption scheme inside ML-KEM, drawn for ML-KEM-768 ($k = 3$): every box is one polynomial of 256 coefficients modulo 3329; key generation hides $s$ behind the noise $e$ (top), and encryption hides the message $\mu$ the same way, with $y$, $e_1$ and $e_2$ fresh each time (bottom)}
+\caption{K-PKE, the encryption scheme inside ML-KEM, drawn for ML-KEM-768 ($k = 3$). Every box is one polynomial of 256 coefficients modulo 3329. Key generation hides $s$ behind the noise $e$ (top). Encryption hides the message $\mu$ the same way, with $y$, $e_1$ and $e_2$ fresh each time (bottom)}
 \label{fig:ch5-mlkem-pke}
 \centering
 \begin{tikzpicture}[every node/.append style={font=\scriptsize}]
@@ -3317,8 +3349,8 @@ public key $ek$: $t$ and the 32-byte seed $\rho$\\private key $dk_{\mathrm{PKE}}
 \begin{enumerate}
     \item $(\rho, \sigma) = G(d \,\|\, k)$, with $G$ = SHA3-512. The byte $k$ separates the parameter sets, so that the same seed gives unrelated keys for \gls{mlkem}-512 and \gls{mlkem}-768.
     \item Each entry of the matrix is $\hat A[i, j] = \mathrm{SampleNTT}(\rho \,\|\, j \,\|\, i)$: SHAKE128 produces a stream that is cut into 12-bit numbers, and those below $q$ are kept (rejection sampling). The hat marks the \gls{ntt} representation described below; the matrix is sampled directly in it. The public key carries the 32-byte $\rho$ instead of the matrix, which would take 3,456 bytes for $k = 3$.
-    \item The secret $s$ and the noise $e$ are drawn with $\mathrm{SamplePolyCBD}_{\eta_1}(\mathrm{PRF}_{\eta_1}(\sigma, N))$, where the \gls{prf} is SHAKE256 of $\sigma$ and a counter byte $N$. Each coefficient of this \emph{centred binomial distribution} is a sum of $\eta$ random bits minus a sum of $\eta$ others; for $\eta = 2$ it takes the values $-2, -1, 0, 1, 2$ with probabilities $\frac{1}{16}, \frac{4}{16}, \frac{6}{16}, \frac{4}{16}, \frac{1}{16}$.
-    \item $\hat t = \hat A \circ \hat s + \hat e$. The encryption key is $ek = \mathrm{ByteEncode}_{12}(\hat t) \,\|\, \rho$, $384k + 32$ bytes, and the decryption key is $dk_{\mathrm{PKE}} = \mathrm{ByteEncode}_{12}(\hat s)$, $384k$ bytes. $\mathrm{ByteEncode}_d$ packs 256 numbers of $d$ bits each into $32d$ bytes.
+    \item The secret $s$ and the noise $e$ are drawn with $\mathrm{SamplePolyCBD}_{\eta_1}(\mathrm{PRF}_{\eta_1}(\sigma, N))$, where the \gls{prf} is SHAKE256 of $\sigma$ and a counter byte $N$. Each coefficient of this \emph{centred binomial distribution} is a sum of $\eta$ random bits minus a sum of $\eta$ others. For $\eta = 2$ it takes the values $-2, -1, 0, 1, 2$ with probabilities $\frac{1}{16}, \frac{4}{16}, \frac{6}{16}, \frac{4}{16}, \frac{1}{16}$.
+    \item $\hat t = \hat A \circ \hat s + \hat e$. The encryption key is $ek = \mathrm{ByteEncode}_{12}(\hat t) \,\|\, \rho$, $384k + 32$ bytes. The decryption key is $dk_{\mathrm{PKE}} = \mathrm{ByteEncode}_{12}(\hat s)$, $384k$ bytes. $\mathrm{ByteEncode}_d$ packs 256 numbers of $d$ bits each into $32d$ bytes.
 \end{enumerate}
 
 \paragraph{K-PKE encryption.} The message $m$ has 32 bytes, and 32 bytes $r$ supply the randomness (Algorithm~14):
@@ -3336,10 +3368,10 @@ Compression keeps only the top $d$ bits of each coefficient:
 \]
 Decompressing gives back a value within $\lceil q/2^{d+1} \rfloor$ of the original: at most 2 for $d_u = 10$ and 104 for $d_v = 4$ (Figure~\ref{fig:ch5-mlkem-decode}, right). This error is extra noise, and the parameters leave room for it. In exchange, the \gls{mlkem}-768 ciphertext takes 1,088 bytes instead of the 1,536 that $u$ and $v$ would need with 12 bits per coefficient.
 
-\paragraph{K-PKE decryption.} Unpack and decompress $u$ and $v$, compute $w = v - \mathrm{NTT}^{-1}(\hat s^{T} \circ \mathrm{NTT}(u))$, and round: $m = \mathrm{ByteEncode}_1(\mathrm{Compress}_1(w))$ (Algorithm~15). $\mathrm{Compress}_1$ is exactly the rounding of Figure~\ref{fig:ch5-mlkem-decode}: values within $q/4$ of 0 become 0, values within $q/4$ of $q/2$ become 1. The noise is the $e^{T} y + e_2 - s^{T} e_1$ of the example, plus the compression errors. Each coefficient of $e^{T} y$ is a sum of 768 products of small numbers, with random signs that largely cancel, so the total stays far below 832: the largest value that Listing~\ref{lst:ch5-pq-mlkem} measured in 1,000 encapsulations was 285. A larger noise is possible, but FIPS 203 gives its probability as $2^{-164.8}$ for \gls{mlkem}-768 (Table~\ref{tab:ch5-mlkem}).
+\paragraph{K-PKE decryption.} Unpack and decompress $u$ and $v$, compute $w = v - \mathrm{NTT}^{-1}(\hat s^{T} \circ \mathrm{NTT}(u))$, and round: $m = \mathrm{ByteEncode}_1(\mathrm{Compress}_1(w))$ (Algorithm~15). $\mathrm{Compress}_1$ is exactly the rounding of Figure~\ref{fig:ch5-mlkem-decode}: values within $q/4$ of 0 become 0, values within $q/4$ of $q/2$ become 1. The noise is the $e^{T} y + e_2 - s^{T} e_1$ of the example, plus the compression errors. Each coefficient of $e^{T} y$ is a sum of 768 products of small numbers, with random signs that largely cancel, so the total stays far below 832. The largest value that Listing~\ref{lst:ch5-pq-mlkem} measured in 1,000 encapsulations was 285. A larger noise is possible, but FIPS 203 gives its probability as $2^{-164.8}$ for \gls{mlkem}-768 (Table~\ref{tab:ch5-mlkem}).
 
 \begin{figure}[htbp]
-\caption{Rounding in ML-KEM, on the circle of the integers modulo $q = 3329$: a message bit is placed at $0$ or $1665$ and survives as long as the noise stays below $q/4 \approx 832$ (left); compression to $d$ bits keeps only the nearest of $2^d$ points, here for $d = 4$ (right)}
+\caption{Rounding in ML-KEM, on the circle of the integers modulo $q = 3329$. A message bit is placed at $0$ or $1665$ and survives as long as the noise stays below $q/4 \approx 832$ (left). Compression to $d$ bits keeps only the nearest of $2^d$ points, here for $d = 4$ (right)}
 \label{fig:ch5-mlkem-decode}
 \centering
 \begin{tikzpicture}[every node/.append style={font=\scriptsize},ar/.style={-{Latex[length=1.6mm]}}]
@@ -3404,10 +3436,10 @@ The factors are quadratic, not linear, because a full split would need a 512th r
 Each piece has a purpose:
 
 \begin{itemize}
-    \item \textbf{Randomness from the message.} Because $r$ comes from $m$, encryption is deterministic once $m$ is fixed, and the recipient can check that $c$ is exactly what an honest sender would have produced. This closes the attack on K-PKE alone: an attacker who shifts $u$ or $v$ a little and watches whether the shared secret changes learns, with each attempt, whether one noise value crossed a rounding boundary, and enough attempts reveal $s$. With the check, every modified ciphertext fails.
-    \item \textbf{Implicit rejection.} A failed check returns $J(z \,\|\, c)$, a secret that depends on the hidden $z$ and looks random, instead of an error. Both outcomes must also take the same time, so the comparison and the choice of key are constant-time. Timing matters in the rest of the code too: at the end of 2023 the KyberSlash reports showed that several libraries divided a secret value by $q$ in $\mathrm{Compress}$, with a division whose running time depends on its input, and demonstrated key recovery in some settings. Correct code multiplies by a precomputed constant instead of dividing.
+    \item \textbf{Randomness from the message.} Because $r$ comes from $m$, encryption is deterministic once $m$ is fixed, and the recipient can check that $c$ is exactly what an honest sender would have produced. This closes the attack on K-PKE alone. There, an attacker shifts $u$ or $v$ a little and watches whether the shared secret changes. Each attempt tells them whether one noise value crossed a rounding boundary, and enough attempts reveal $s$. With the check, every modified ciphertext fails.
+    \item \textbf{Implicit rejection.} A failed check returns $J(z \,\|\, c)$, a secret that depends on the hidden $z$ and looks random, instead of an error. Both outcomes must also take the same time, so the comparison and the choice of key are constant-time. Timing matters in the rest of the code too. At the end of 2023 the KyberSlash reports showed that several libraries divided a secret value by $q$ in $\mathrm{Compress}$, with a division whose running time depends on its input. The reports demonstrated key recovery in some settings. Correct code multiplies by a precomputed constant instead of dividing.
     \item \textbf{The hash of the public key in $G$.} It binds $K$ to the recipient's key, so a ciphertext made for one key gives unrelated secrets under another, and an attacker gains nothing by attacking many keys at once.
-    \item \textbf{Input checks.} Before encapsulating, FIPS 203 requires a \emph{modulus check} on $ek$: every 12-bit value must be below $q$, which $\mathrm{ByteEncode}_{12}(\mathrm{ByteDecode}_{12}(ek))$ tests. Before decapsulating, the lengths and the \emph{hash check}, that $H$ of the stored $ek$ equals $h$, guard against a damaged key. Both libraries do the modulus check: given a public key whose first value is 4095, the \gls{jdk} throws an \texttt{InvalidKeyException} (``Coefficients in public key not in specified range'') when the encapsulator is created, and Bouncy Castle refuses the key already in its \texttt{KeyFactory} (``Modulus check failed''). The listing below leaves the checks out.
+    \item \textbf{Input checks.} Before encapsulating, FIPS 203 requires a \emph{modulus check} on $ek$: every 12-bit value must be below $q$, which $\mathrm{ByteEncode}_{12}(\mathrm{ByteDecode}_{12}(ek))$ tests. Before decapsulating, the lengths and the \emph{hash check}, that $H$ of the stored $ek$ equals $h$, guard against a damaged key. Both libraries do the modulus check. Given a public key whose first value is 4095, the \gls{jdk} throws an \texttt{InvalidKeyException} (``Coefficients in public key not in specified range'') when the encapsulator is created. Bouncy Castle refuses the key already in its \texttt{KeyFactory} (``Modulus check failed''). The listing below leaves the checks out.
 \end{itemize}
 
 \begin{figure}[htbp]
@@ -3828,7 +3860,7 @@ largest noise in 1000 runs: 285 (decoding fails above 832)
 Whatever the mode, the same rules apply:
 
 \begin{itemize}
-    \item \textbf{Never repeat a nonce under the same key.} Use a counter where you can, a random nonce only when the number of messages per key stays well inside the limits of Section~\ref{sec:ch5-gcm-rules}, and change keys before those limits.
+    \item \textbf{Never repeat a nonce under the same key.} Use a counter where you can. Use a random nonce only when the number of messages per key stays well inside the limits of Table~\ref{tab:ch5-gcm-limits}, and change keys before those limits.
     \item \textbf{Bind the context.} Put everything that gives the ciphertext its meaning, such as the record identifier, the version and the recipient, into the \gls{aad}, so that a valid ciphertext cannot be moved to another place.
     \item \textbf{Use nothing before the tag is checked.} Treat any decryption failure the same way, without saying why, and do not release partial output.
     \item \textbf{Plan for long-lived secrets.} Use 256-bit keys, and deliver them with \gls{mlkem} or a hybrid when they travel over a public-key exchange (Section~\ref{sec:ch5-pq}).
@@ -3873,7 +3905,7 @@ Existing code that already uses Java serialization, short-lived and Java only & 
     \item Ascon-AEAD128 (SP~800-232, 2025) is the \gls{nist} standard for small devices: a duplex over a 320-bit permutation, with no block cipher and no table lookups, a 128-bit key, nonce and tag. \gls{bc} has it; the \gls{jdk} does not. AES-\gls{siv} and AEGIS are in neither.
     \item Key wrapping (KW, KWP) is deterministic authenticated encryption for keys, with a fixed or length-carrying initial value as its integrity check. Use \texttt{WRAP\_MODE} and \texttt{UNWRAP\_MODE}.
     \item Authenticated encryption needs no change for a quantum computer beyond 256-bit keys; the risk is the key exchange. KEM-DEM encrypts to a public key with \gls{mlkem}, HKDF and \gls{aes}-\gls{gcm}. \gls{mlkem} never reports a decapsulation error, so the \gls{aead} tag is what detects tampering.
-    \item \gls{mlkem} is K-PKE, which hides a message as $v - s^{T} u = \mu + \text{small noise}$ over polynomials modulo 3329 (\gls{mlwe}), wrapped in a Fujisaki--Okamoto transform: the randomness comes from the message, decapsulation encrypts again and compares, and a mismatch gives the pseudorandom $J(z \,\|\, c)$ instead of an error.
+    \item \gls{mlkem} is K-PKE, which hides a message as $v - s^{T} u = \mu + \text{small noise}$ over polynomials modulo 3329 (\gls{mlwe}), wrapped in a Fujisaki--Okamoto transform. The randomness comes from the message, decapsulation encrypts again and compares, and a mismatch gives the pseudorandom $J(z \,\|\, c)$ instead of an error.
     \item \texttt{SealedObject} stores an encrypted serialized object with its algorithm and parameters. Use an \gls{aead} cipher and an \texttt{ObjectInputFilter}. For new code prefer to encode the data yourself and encrypt it with \gls{gcm}, with the type and version as \gls{aad}.
 \end{itemize}
 

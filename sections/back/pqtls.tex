@@ -19,7 +19,7 @@
 \section{A Post-Quantum TLS Hello with Spring Boot}
 \label{app:pqtls}
 
-This appendix is a tutorial. It builds two Spring Boot programs that run on the same machine, a server and a client, and makes the client send a hello to the server over mutual \gls{tls}~1.3 with post-quantum cryptography. It puts together three earlier parts of these notes: the key stores and trust stores of Section~\ref{sec:ch10-tls}, the hybrid key exchange X25519MLKEM768 of Section~\ref{sec:ch8-pq}, and the \gls{mldsa} certificates of Section~\ref{sec:ch9-pq}.
+This appendix is a tutorial. It builds two Spring Boot programs that run on the same machine, a server and a client, and makes the client send a hello to the server over mutual \gls{tls}~1.3 with post-quantum cryptography. It puts together three earlier parts of these notes. They are the key stores and trust stores of Section~\ref{sec:ch10-tls}, the hybrid key exchange X25519MLKEM768 of Section~\ref{sec:ch8-pq}, and the \gls{mldsa} certificates of Section~\ref{sec:ch9-pq}.
 
 The tutorial has two stages:
 
@@ -89,7 +89,7 @@ Both stages use the same two programs. The first stage reads its stores from the
 \subsection{The Key Stores and Trust Stores}
 \label{sec:app-tls-stores}
 
-A real server gets its certificate from a public or a company \gls{ca}. For a test on one machine, a private \gls{ca} is better than self-signed certificates: each side trusts the \gls{ca} rather than the other side's certificate, so a new certificate needs no change to any trust store, and the chains look like real ones. Listing~\ref{lst:app-tls-stores} makes all the stores with \texttt{keytool} (Section~\ref{sec:ch10-keytool}). It takes the folder and the \texttt{keytool} options of the key type as arguments, so that the same script makes the \gls{ec} stores of the first stage and the \gls{mldsa} stores of the second. The password comes from the environment variable \texttt{STORE\_PASSWORD}, so that it appears neither in the script nor in the process list.
+A real server gets its certificate from a public or a company \gls{ca}. For a test on one machine, a private \gls{ca} is better than self-signed certificates. Each side trusts the \gls{ca} rather than the other side's certificate, so a new certificate needs no change to any trust store, and the chains look like real ones. Listing~\ref{lst:app-tls-stores} makes all the stores with \texttt{keytool} (Section~\ref{sec:ch10-keytool}). It takes the folder and the \texttt{keytool} options of the key type as arguments, so that the same script makes the \gls{ec} stores of the first stage and the \gls{mldsa} stores of the second. The password comes from the environment variable \texttt{STORE\_PASSWORD}. The option \texttt{-storepass:env} gives \texttt{keytool} the name of the variable, not its value, so the password appears neither in the script nor in the process list. With \texttt{-storepass "\$STORE\_PASSWORD"} the shell would write the value into the command line, where \texttt{ps} shows it.
 
 \Needspace{8\baselineskip}
 \captionof{listing}{make-stores.sh: a private CA, a key store for each side and a shared trust store, made with keytool}
@@ -100,7 +100,7 @@ A real server gets its certificate from a public or a company \gls{ca}. For a te
 set -e
 dir=$1; shift; key=("$@")
 mkdir -p "$dir"; cd "$dir"
-kt() { keytool "$@" -storepass "$STORE_PASSWORD"; }
+kt() { keytool "$@" -storepass:env STORE_PASSWORD; }
 
 # 1. A private CA, and a trust store that holds only its certificate
 kt -genkeypair -keystore ca.p12 -alias ca "${key[@]}" -dname "CN=Hello Root CA" \
@@ -128,7 +128,7 @@ The script does the following:
     \item \textbf{The \gls{ca}.} \texttt{-ext bc:c} marks the \gls{ca}'s self-signed certificate as a \gls{ca} certificate (Basic Constraints). The \gls{ca}'s certificate goes into \texttt{trust.p12} as a trusted certificate entry, without its key.
     \item \textbf{The requests.} Each side gets a new key pair in its own key store, and \texttt{-certreq} writes a \gls{csr} for it. The private keys of the two sides never leave their files.
     \item \textbf{The certificates.} \texttt{-gencert} signs each request with the \gls{ca}'s key. The \gls{eku} limits the server's certificate to server authentication and the client's to client authentication. The server's certificate also gets a \gls{san} with the names that clients use to reach it, \texttt{localhost} and \texttt{127.0.0.1}: the client checks the name of the \gls{url} against it (Section~\ref{sec:ch9-chain}).
-    \item \textbf{The chains.} \texttt{-importcert} with the file of two certificates replaces the self-signed certificate of the key entry with the chain of the side's certificate and then the \gls{ca}'s, which is the chain that the side sends in the handshake.
+    \item \textbf{The chains.} \texttt{-importcert} reads a file of two certificates, the side's own and then the \gls{ca}'s. This chain replaces the self-signed certificate of the key entry, and the side sends it in the handshake.
 \end{itemize}
 
 Listing~\ref{lst:app-tls-stores-output} runs the script from the project's root folder for the first stage, with \gls{ec} P-256 keys. Table~\ref{tab:app-tls-files} lists the files it leaves.
@@ -242,7 +242,7 @@ dependencies {
 \subsection{The Server}
 \label{sec:app-tls-server}
 
-Spring Boot configures \gls{tls} with \emph{\gls{ssl} bundles}. A bundle has a name, and groups a key store, a trust store, the alias of the key and options such as the protocols; the properties \texttt{spring.ssl.bundle.jks.<name>.*} define a bundle from Java key store files of any type, and \texttt{spring.ssl.bundle.pem.<name>.*} from \gls{pem} files. Spring Boot loads the stores with \texttt{KeyStore.getInstance}, and gives the bundle to the embedded web server or to an \gls{http} client. Listing~\ref{lst:app-tls-server-props} shows the server's configuration.
+Spring Boot configures \gls{tls} with \emph{\gls{ssl} bundles}. A bundle has a name, and groups a key store, a trust store, the alias of the key and options such as the protocols. The properties \texttt{spring.ssl.bundle.jks.<name>.*} define a bundle from Java key store files of any type, and \texttt{spring.ssl.bundle.pem.<name>.*} from \gls{pem} files. Spring Boot loads the stores with \texttt{KeyStore.getInstance}, and gives the bundle to the embedded web server or to an \gls{http} client. Listing~\ref{lst:app-tls-server-props} shows the server's configuration.
 
 \begin{listing}[H]
 \caption{The server's configuration: server/src/main/resources/application.properties}
@@ -272,7 +272,7 @@ Each property has one job:
     \item \texttt{hello.groups} is not a Spring Boot property, but one of the program's own (Listing~\ref{lst:app-tls-server}). It limits the key exchange to X25519MLKEM768, so that a client that cannot do the hybrid is refused rather than served with a classical key exchange.
 \end{itemize}
 
-Spring Boot has no property for the named groups. Tomcat has one, the \texttt{groups} attribute of its \texttt{SSLHostConfig}, which passes the list to \gls{jsse}; when it is not set, \gls{jsse} uses the system property \texttt{jdk.tls.namedGroups}, which would change every \gls{tls} connection of the \gls{jvm}, outgoing ones included. Listing~\ref{lst:app-tls-server} sets the attribute with a \texttt{TomcatConnectorCustomizer}, a bean that Spring Boot applies to Tomcat's connector after its own \gls{ssl} settings. The controller reads three attributes that Tomcat adds to every request over \gls{tls}: the client's certificate chain, the protocol and the cipher suite. The rest of the class (the start in \texttt{main} and the second customizer) serves the second stage, and Section~\ref{sec:app-tls-mldsa} explains it.
+Spring Boot has no property for the named groups. Tomcat has one, the \texttt{groups} attribute of its \texttt{SSLHostConfig}, which passes the list to \gls{jsse}. When it is not set, \gls{jsse} uses the system property \texttt{jdk.tls.namedGroups}, which would change every \gls{tls} connection of the \gls{jvm}, outgoing ones included. Listing~\ref{lst:app-tls-server} sets the attribute with a \texttt{TomcatConnectorCustomizer}, a bean that Spring Boot applies to Tomcat's connector after its own \gls{ssl} settings. The controller reads three attributes that Tomcat adds to every request over \gls{tls}: the client's certificate chain, the protocol and the cipher suite. The rest of the class (the start in \texttt{main} and the second customizer) serves the second stage, and Section~\ref{sec:app-tls-mldsa} explains it.
 
 \Needspace{8\baselineskip}
 \captionof{listing}{HelloServer: a Spring Boot server that answers a hello over mutual TLS 1.3}

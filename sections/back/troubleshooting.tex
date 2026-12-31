@@ -2,7 +2,7 @@
 \section{Basic Troubleshooting}
 \label{app:troubleshooting}
 
-This appendix covers common problems with the Bouncy Castle providers. Cases with output were reproduced with Temurin 25 and Bouncy Castle 1.87, unless noted otherwise. Stack traces are shortened.
+This appendix covers common problems with the Bouncy Castle providers. Cases with output were reproduced with Temurin 25 and Bouncy Castle 1.87, unless noted otherwise. Stack traces are shortened. Table~\ref{tab:app-symptoms} is the place to start: it gives the likely cause of each symptom, and the sections after it explain them.
 
 \subsection{Quick Reference}
 
@@ -78,8 +78,8 @@ java.security.InvalidKeyException: Illegal key size or default parameters
 \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X}
 \hline
 \textbf{Java version} & \textbf{What to do} \\ \hline\hline
-Before Java 8 & Install the unlimited jurisdiction policy files \\ \hline
-Java 8 before update 161 & Set \texttt{crypto.policy=unlimited} in \texttt{lib/security/java.security} \\ \hline
+Java 8 before update 151 & Install the unlimited jurisdiction policy files \\ \hline
+Java 8 updates 151 and 152 & Set \texttt{crypto.policy=unlimited} in \texttt{lib/security/java.security} \\ \hline
 Java 8 update 161 and later & Already unlimited by default \\ \hline
 Java 9 and later & Already unlimited; check \texttt{conf/security/java.security} if it was changed \\ \hline
 \end{tabularx}
@@ -111,7 +111,7 @@ javax.crypto.NoSuchPaddingException: Only NoPadding can be used with AEAD modes.
 \end{minted}
 \end{listing}
 
-For an unknown name, list what the provider offers with the \texttt{InspectProvidersDemo} program from the overview.
+For an unknown name, list what the provider offers with the \texttt{InspectProvidersDemo} program of Section~\ref{sec:overview}.
 
 \subsection{The Provider Appears to Hang}
 
@@ -128,6 +128,8 @@ On Linux the \gls{jvm} is normally configured to read \texttt{/dev/random}. It h
 An entropy pool must only produce seed material for other \glspl{drbg}; using its output directly leaks the state of the seed generator.
 
 \subsubsection{Choosing a SecureRandom}
+
+The \texttt{BC} and \texttt{BCFIPS} providers offer two services, which differ in how often they take new seed material (Table~\ref{tab:app-random}).
 
 \begin{table}[H]
 \caption{SecureRandom services of BC and BCFIPS}

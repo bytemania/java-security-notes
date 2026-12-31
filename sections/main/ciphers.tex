@@ -955,7 +955,7 @@ As Listing~\ref{lst:ch2-ecb-output} shows, patterns in the plaintext survive. On
 
 \subsubsection{CBC Mode}
 
-\gls{cbc} hides patterns by mixing each plaintext block with the previous ciphertext block before encrypting it. The first block is mixed with a random \gls{iv} (Figure~\ref{fig:ch2-cbc-enc}). Decryption undoes the steps (Figure~\ref{fig:ch2-cbc-dec}).
+\gls{cbc} hides patterns by mixing each plaintext block with the previous ciphertext block before encrypting it. The first block is mixed with a random \gls{iv} (Figure~\ref{fig:ch2-cbc-enc}). Decryption undoes the steps (Figure~\ref{fig:ch2-cbc-dec}). Of the picture, only noise is left (Figure~\ref{fig:ch2-picture-cbc}).
 
 \begin{figure}[H]
 \caption{CBC encryption: each block depends on all before it}
@@ -1226,7 +1226,7 @@ Note two details. \texttt{update} returns how many bytes it wrote, which is wher
 
 \subsubsection{Cipher Text Stealing}
 
-\gls{cts} avoids padding: the ciphertext is exactly as long as the plaintext, provided there is more than one block. The short last block borrows (``steals'') the missing bytes from the previous ciphertext block. Figure~\ref{fig:ch2-cts} shows the variant called CS3, requested with \texttt{CTSPadding} or \texttt{CS3Padding}.
+\gls{cts} avoids padding: the ciphertext is exactly as long as the plaintext, provided there is more than one block. The short last block borrows (``steals'') the missing bytes from the previous ciphertext block. Figure~\ref{fig:ch2-cts} shows the variant called CS3, requested with \texttt{CTSPadding} or \texttt{CS3Padding}. Listing~\ref{lst:ch2-cts} encrypts the 25-byte message with it.
 
 \begin{figure}[htbp]
 \caption{CBC with cipher text stealing (CS3), 25-byte message}
@@ -1332,7 +1332,7 @@ In every streaming mode the block cipher is used as a generator of random-lookin
     \item \textbf{Random bytes.} Easy to generate anywhere, but random values can collide by chance. With a 12-byte nonce that is a real risk only after billions of messages under one key, so change the key before then.
 \end{itemize}
 
-An \gls{iv} is the same idea under another name, and the two words are often used for each other. The difference is the demand placed on it. In \gls{ctr} mode a repeated value is fatal, so ``nonce'' stresses uniqueness. In \gls{cbc} mode the \gls{iv} must also be unpredictable, so it should be random.
+An \gls{iv} is the same idea under another name, and the two words are often used for each other. The difference is the demand placed on it. In \gls{ctr} mode a repeated value is fatal, so ``nonce'' stresses uniqueness. In \gls{cbc} and \gls{cfb} mode the \gls{iv} must also be unpredictable (SP~800-38A), so it should be random.
 
 Because the message is combined with the key stream one byte at a time, it may have any length. The key stream is produced in 16-byte pieces, and the last piece is used only as far as it is needed (Figure~\ref{fig:ch2-partial}). The ciphertext is exactly as long as the plaintext, so there is no padding.
 
@@ -1463,7 +1463,7 @@ CTR
 
 \begin{itemize}
     \item Blocks can be encrypted or decrypted in parallel, on several cores or in hardware.
-    \item Any block can be decrypted directly. To read block 1000, compute $E_K(N \,\|\, 1000)$ and \gls{xor}. Blocks 0 to 999 are not needed. This is why \gls{ctr} suits disk encryption and seekable streams.
+    \item Any block can be decrypted directly. To read block 1000, compute $E_K(N \,\|\, 1000)$ and \gls{xor}. Blocks 0 to 999 are not needed. This is why \gls{ctr} suits large files and streams that a program reads from any position. It does not suit data that is changed in place, such as disk sectors: writing new data with the same nonce and counter uses the key stream twice. Disk encryption uses the mode XTS (SP~800-38E) instead.
     \item The key stream can be computed in advance, before the data arrives.
 \end{itemize}
 
@@ -1471,7 +1471,7 @@ CTR
 
 \subsubsection{CFB Mode}
 
-\gls{cfb} mode builds the key stream from the previous \emph{ciphertext}: encrypt the \gls{iv}, \gls{xor} the result with the first block to get $C_1$, then encrypt $C_1$ itself to get the key stream for the second block, and so on (Figure~\ref{fig:ch2-cfb}).
+\gls{cfb} mode builds the key stream from the previous \emph{ciphertext} (Figure~\ref{fig:ch2-cfb}). It encrypts the \gls{iv} and \gls{xor}s the result with the first block to get $C_1$. Then it encrypts $C_1$ itself to get the key stream for the second block, and so on.
 
 \begin{figure}[htbp]
 \caption{CFB encryption: ciphertext is fed back}
@@ -1586,7 +1586,7 @@ Every ciphertext block is already known, so all the encryptions $E_K(C_{i-1})$ c
 
 Listing~\ref{lst:ch2-trace-cfb8} shows the first three steps. In step 2 the register is the register of step 1 moved one byte to the left, with the first ciphertext byte, \texttt{b5}, appended. Only one key stream byte is used in each step (\texttt{15}, \texttt{1e} and \texttt{b7}), so 25 bytes need 25 block encryptions, where \gls{cfb} needed 2.
 
-Only one byte of the \emph{register} is new in each step, but the \emph{key stream} changes completely. The registers of steps 1 and 2 hold 15 of the same 16 byte values, each moved one place to the left, which makes them two different blocks for \gls{aes}. Its output is therefore unrelated: the key streams \texttt{1558d068...} and \texttt{1efa240c...} look completely unrelated (the one byte that happens to match, \texttt{a5} in the fifth position, is pure chance, as expected once in 256 times per position). This is the avalanche property of a block cipher, and without it anyone who knew some plaintext could predict the following key stream.
+Only one byte of the \emph{register} is new in each step, but the \emph{key stream} changes completely. The registers of steps 1 and 2 hold 15 of the same 16 byte values, each moved one place to the left, which makes them two different blocks for \gls{aes}. Its output is therefore unrelated, as the key streams \texttt{1558d068...} and \texttt{1efa240c...} show. One byte happens to match, \texttt{a5} in the fifth position. That is pure chance, which happens once in 256 times for each position. This is the avalanche property of a block cipher, and without it anyone who knew some plaintext could predict the following key stream.
 
 \begin{listing}[htbp]
 \caption{Trace of CFB8 (part of the output of StreamingByHand)}
@@ -1822,7 +1822,7 @@ CTR by hand matches the library: true
 
 \subsubsection{Tracing the Four Modes}
 
-Listing~\ref{lst:ch2-stream-hand} builds all four modes from the single-block function, prints each intermediate value, and finally compares the result with the library. The traces shown earlier in this section come from this program. Because the output matches the library, the algorithms above are the ones really running. Try changing one byte of the message, or the last byte of the nonce, and watch which values change: in \gls{ctr} only the ciphertext byte at that position moves, while in \gls{cfb} everything after it does.
+Listing~\ref{lst:ch2-stream-hand} builds all four modes from the single-block function, prints each intermediate value, and finally compares the result with the library. The traces shown earlier in this section come from this program. Because the output matches the library, the algorithms above are the ones really running. Try changing one byte of the message, and watch which values change: in \gls{ctr} only the ciphertext byte at that position does, while in \gls{cfb} the blocks after it change as well. Then change the last byte of the nonce instead, and everything changes.
 
 \captionof{listing}{CTR, CFB, OFB and CFB8 built from the block function, with a trace}
 \label{lst:ch2-stream-hand}
@@ -2141,7 +2141,7 @@ The routine has eight steps. The words $a$ and $c$ are only added to, while $b$ 
 \end{tikzpicture}
 \end{figure}
 
-To see it work, take the test values of the standard: $a = \texttt{11111111}$, $b = \texttt{01020304}$, $c = \texttt{9b8d6f43}$ and $d = \texttt{01234567}$. The first three operations give:
+To see the routine at work, take the test values of the standard: $a = \texttt{11111111}$, $b = \texttt{01020304}$, $c = \texttt{9b8d6f43}$ and $d = \texttt{01234567}$. The first three operations give:
 
 \begin{itemize}
     \item $a \mathrel{+}= b$ gives $a = \texttt{12131415}$.
@@ -2209,7 +2209,7 @@ a=ea2a92f4 b=cb1cf8ce c=4581472e d=5881c4bb
 
 \subsubsection{ChaCha20 in Java}
 
-Bouncy Castle calls this variant \texttt{ChaCha7539}, after the RFC that first specified it. Since Java~11 the \gls{jdk} offers it as \texttt{ChaCha20}, with the initial counter given in \texttt{ChaCha20ParameterSpec}. Listing~\ref{lst:ch2-chacha} uses both and obtains the same bytes (Listing~\ref{lst:ch2-chacha-output}).
+Bouncy Castle calls this variant \texttt{ChaCha7539}, after the RFC that first specified it. Since Java~11 the \gls{jdk} offers it as \texttt{ChaCha20}, with the initial counter given in \texttt{ChaCha20ParameterSpec}. Listing~\ref{lst:ch2-chacha} uses both and obtains the same bytes (Listing~\ref{lst:ch2-chacha-output}). Figure~\ref{fig:ch2-picture-chacha} shows the picture encrypted in the same way.
 
 \captionof{listing}{ChaCha20 with Bouncy Castle and with the JDK}
 \label{lst:ch2-chacha}
@@ -2363,6 +2363,8 @@ Recovered: PAY MALLORY 9 EUR
 \end{listing}
 
 \subsubsection{The Picture Program}
+
+Listing~\ref{lst:ch2-image} draws the two pictures, encrypts their pixels in every mode and writes the results as PNG files. Give it the name of an existing folder as its argument.
 
 \captionof{listing}{Creating the pictures of this chapter}
 \label{lst:ch2-image}
@@ -2708,7 +2710,7 @@ public class PaddingFailures {
         for (int trial = 0; trial < 1000; trial++) {
             // plain CBC: flip one bit anywhere in the ciphertext
             byte[] copy = plain.clone();
-            copy[random.nextInt(copy.length)] ^= 1 << random.nextInt(8);
+            copy[random.nextInt(copy.length)] ^= (byte) (1 << random.nextInt(8));
             cbc.init(Cipher.DECRYPT_MODE, Demo.KEY, iv);
             try {
                 cbc.doFinal(copy);
@@ -2719,7 +2721,7 @@ public class PaddingFailures {
 
             // encrypt-then-MAC: flip one bit anywhere in the sealed message
             copy = sealed.clone();
-            copy[random.nextInt(copy.length)] ^= 1 << random.nextInt(8);
+            copy[random.nextInt(copy.length)] ^= (byte) (1 << random.nextInt(8));
             try {
                 open(copy);
             } catch (GeneralSecurityException e) {
@@ -2796,7 +2798,7 @@ The counts depend on where the changed bit lands. Plain \gls{cbc} reports a padd
     \item Every failure is converted to one generic exception, and the details are not passed on to the caller. Log them on the server if you need them, never in the response.
 \end{itemize}
 
-Use separate keys for encryption and for the \gls{mac}. Better still, avoid the problem by using an \gls{aead} mode such as \gls{gcm}: decryption fails with one exception, \texttt{AEADBadTagException}, before any plaintext is released.
+Use separate keys for encryption and for the \gls{mac}. Better still, avoid the problem by using an \gls{aead} mode such as \gls{gcm}. If you decrypt the whole message with one call of \texttt{doFinal}, it fails with one exception, \texttt{AEADBadTagException}, and releases no plaintext. Section~\ref{sec:ch5-gcm-rules} shows what can go wrong with \texttt{update}.
 
 \subsubsection{POODLE}
 
@@ -2818,7 +2820,7 @@ Use separate keys for encryption and for the \gls{mac}. Better still, avoid the 
 \end{tikzpicture}
 \end{figure}
 
-\paragraph{The attack.} The attacker needs two capabilities: to observe and modify the encrypted traffic between a victim and a server, and to get the victim's browser to send many requests, for example by running a script from a web page they control. Each request carries the victim's secret, such as a session cookie, in a place the attacker can position by choosing the length of the request. The attacker then replaces the final ciphertext block of each request with another block that holds the secret, and passes it to the server (Figure~\ref{fig:ch2-poodle}). The server accepts the record only when the decrypted last byte happens to equal the expected length, which is roughly one time in 256. When it accepts, the attacker learns one byte of the secret. Because the attacker can repeat the request as often as needed, the whole cookie falls after a few hundred requests per byte.
+\paragraph{The attack.} The attacker needs two capabilities. The first is to observe and modify the encrypted traffic between a victim and a server. The second is to make the victim's browser send many requests, for example with a script in a web page that the attacker controls. Each request carries the victim's secret, such as a session cookie, in a place the attacker can position by choosing the length of the request. The attacker then replaces the final ciphertext block of each request with another block that holds the secret, and passes it to the server (Figure~\ref{fig:ch2-poodle}). The server accepts the record only when the decrypted last byte happens to equal the expected length, which is roughly one time in 256. When it accepts, the attacker learns one byte of the secret. Because the attacker can repeat the request as often as needed, the whole cookie falls after a few hundred requests per byte.
 
 \begin{figure}[H]
 \caption{The POODLE setting: the server's accept or reject is the oracle}
@@ -3082,7 +3084,7 @@ The naive reading ignores time. Grover's iterations must run one after the other
   \sqrt{N/S} \le D \quad\Longrightarrow\quad S \ge \frac{N}{D^2},
   \qquad \text{total work} = S \cdot D = \frac{N}{D}.
 \]
-Under a time limit, the quantum attacker saves only a factor of $D$ over the classical $N$, not a square root. \gls{nist} built this into the definition of its security categories: its 2016 call for proposals assumes a limit \emph{MAXDEPTH} between $2^{40}$ and $2^{96}$ quantum gates in sequence, and estimates the cost of a key search on \gls{aes}-128 at $2^{170}/\mathrm{MAXDEPTH}$ quantum gates, against $2^{143}$ gates for a classical search. Table~\ref{tab:ch2-pq-cost} and Figure~\ref{fig:ch2-pq-grover} give the values for all three key sizes.
+Under a time limit, the quantum attacker saves only a factor of $D$ over the classical $N$, not a square root. \gls{nist} built this into the definition of its security categories. Its 2016 call for proposals assumes a limit \emph{MAXDEPTH} between $2^{40}$ and $2^{96}$ quantum gates in sequence. It estimates the cost of a key search on \gls{aes}-128 at $2^{170}/\mathrm{MAXDEPTH}$ quantum gates, against $2^{143}$ gates for a classical search. Table~\ref{tab:ch2-pq-cost} and Figure~\ref{fig:ch2-pq-grover} give the values for all three key sizes.
 
 \begin{table}[H]
 \caption{Estimated cost of an AES key search, in gates (NIST call for proposals, 2016)}
@@ -3131,7 +3133,7 @@ AES-256 & 5 & $2^{272}$ & $2^{298}/\mathrm{MAXDEPTH}$ & $2^{258}$ & $2^{234}$ & 
 \end{tikzpicture}
 \end{figure}
 
-Even with the most generous limit, a quantum key search on \gls{aes}-128 costs about $2^{74}$ gates, and with a limit of $2^{40}$, which is about a year of sequential gates on the quantum hardware that \gls{nist} envisaged, it costs $2^{130}$. This is why \gls{aes}-128 defines category~1, and why \gls{nist} IR 8547 states that approved symmetric algorithms with keys of 128 bits or more meet category~1 or higher. Grover does not affect the block size either: the birthday limits of a 128-bit block (Section~\ref{sec:ch2-basics}) are classical and stay as they are.
+Even with the most generous limit, a quantum key search on \gls{aes}-128 costs about $2^{74}$ gates. A limit of $2^{40}$ is about a year of sequential gates on the quantum hardware that \gls{nist} envisaged, and with it the search costs $2^{130}$. This is why \gls{aes}-128 defines category~1, and why \gls{nist} IR 8547 states that approved symmetric algorithms with keys of 128 bits or more meet category~1 or higher. Grover does not affect the block size either: the birthday limits of a 128-bit block (Section~\ref{sec:ch2-basics}) are classical and stay as they are.
 
 There is one more kind of quantum attack. Some modes and \glspl{mac}, among them \gls{cbc}-\gls{mac} and \gls{gcm}'s authentication, can be broken in polynomial time by Simon's algorithm, a cousin of Shor's, if the attacker can send queries \emph{in superposition} to the device that holds the key. Real systems receive classical messages over a network, so these attacks do not apply to them. They show, however, that a quantum computer can do more than speed up a search.
 
@@ -3143,7 +3145,7 @@ The first thing to check is which key size a program actually uses. Since Java 1
 \caption{Default and explicit AES key sizes in the JDK and Bouncy Castle}
 \label{lst:ch2-pq-keysizes}
 \begin{minted}{java}
-package com.crypto.ch2;
+package com.crypto.ch3;
 
 import java.security.Security;
 import javax.crypto.KeyGenerator;
@@ -3190,7 +3192,7 @@ The rest of the practical advice follows from Table~\ref{tab:ch2-pq-cost}:
 \begin{itemize}
     \item \textbf{\gls{aes}-128 is not broken by a quantum computer.} It meets category~1, the same level as \gls{mlkem}-512.
     \item \textbf{Name the key size.} Do not rely on the default of a provider.
-    \item \textbf{Prefer 256-bit keys for data that must stay secret for decades.} \gls{aes}-256 and ChaCha20, whose key is always 256 bits, leave a wide margin against any improvement in quantum attacks, at a cost of about 40\% more rounds for \gls{aes} (14 instead of 10) and none for ChaCha20.
+    \item \textbf{Prefer 256-bit keys for data that must stay secret for decades.} \gls{aes}-256 and ChaCha20, whose key is always 256 bits, leave a wide margin against any improvement in quantum attacks. The price is 40\% more rounds for \gls{aes} (14 instead of 10), and nothing for ChaCha20.
     \item \textbf{Match the key size to the key exchange.} A symmetric key is only as safe as the way it was delivered. An \gls{aes}-256 key agreed with \gls{ecdh} falls to Shor's algorithm, and with it everything it encrypted. This is the real post-quantum risk for symmetric encryption, and \gls{mlkem} solves it (Section~\ref{sec:ch8-pq}).
 \end{itemize}
 
@@ -3208,7 +3210,7 @@ There are no post-quantum replacements for \gls{aes} or ChaCha20, and none are p
 ECB & yes & none & yes & Do not use for messages \\ \hline
 CBC & yes & random IV & yes & Compatibility; add authentication \\ \hline
 CTS & no & random IV & yes & CBC where length must not grow \\ \hline
-CFB & no & unique IV & yes & Compatibility \\ \hline
+CFB & no & random IV & yes & Compatibility \\ \hline
 OFB & no & unique IV & no & Compatibility only \\ \hline
 CTR & no & unique nonce & yes & Good building block; add authentication \\ \hline
 GCM & no & unique nonce & yes & Preferred: encrypts and authenticates \\ \hline
@@ -3244,7 +3246,7 @@ ChaCha20-Poly1305 & Encrypts and authenticates; fast without hardware support & 
     \item A block cipher is a keyed, reversible code book; \gls{aes} builds it from rounds of substitution, shifting, mixing and key addition.
     \item Always name the mode and padding. \gls{ecb} leaks patterns.
     \item \gls{cbc} chains blocks and needs padding or \gls{cts}; \gls{ctr}, \gls{cfb} and \gls{ofb} produce key streams and need none.
-    \item Never reuse a nonce with the same key.
+    \item Never reuse a nonce with the same key, and give \gls{cbc} and \gls{cfb} a new random \gls{iv} for each message.
     \item Encryption without authentication does not detect tampering.
     \item A quantum computer only weakens symmetric ciphers: Grover's search, limited by the length of a quantum computation, leaves \gls{aes}-128 at \gls{nist} category~1. Use \gls{aes}-256 or ChaCha20 for long-term secrets, set the key size explicitly, and protect the key exchange with \gls{mlkem}.
     \item A receiver that reveals whether padding was valid is a padding oracle and lets an attacker decrypt \gls{cbc} data without the key. POODLE was one, in \gls{ssl}~3.0. Authenticate first, report one generic error, or use an \gls{aead} mode.

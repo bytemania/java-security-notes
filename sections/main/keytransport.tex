@@ -28,12 +28,12 @@ Symmetric encryption needs a key on both sides. Earlier chapters covered keys th
     \item \textbf{Key encapsulation.} A \gls{kem} is a form of key transport in which the mechanism itself makes the key. It is the shape of the post-quantum algorithms, and the \texttt{KEM} class of Java~21 offers it.
 \end{itemize}
 
-Section~\ref{sec:ch7-dh} already introduced \gls{dh}, X25519, the man in the middle and the use of \gls{hkdf} on a shared secret, and Section~\ref{sec:ch5-pq-mlkem} explained how \gls{mlkem} works inside. This chapter builds on both. It shows why \gls{rsa} encryption needs careful padding, with a working padding-oracle attack against the \gls{jdk}; it explains \gls{oaep}, \gls{rsa}-\gls{kem} and the \texttt{KEM} class, checked against official test vectors; it covers the key agreement schemes of \gls{nist} SP~800-56A with static and ephemeral keys, the Unified Model, \gls{mqv} and key confirmation; and it ends with the post-quantum and hybrid methods that are replacing all of them.
+Section~\ref{sec:ch7-dh} already introduced \gls{dh}, X25519, the man in the middle and the use of \gls{hkdf} on a shared secret, and Section~\ref{sec:ch5-pq-mlkem} explained how \gls{mlkem} works inside. This chapter builds on both. It shows why \gls{rsa} encryption needs careful padding, with a working padding-oracle attack against the \gls{jdk}. It explains \gls{oaep}, \gls{rsa}-\gls{kem} and the \texttt{KEM} class, checked against official test vectors. It then covers the key agreement schemes of \gls{nist} SP~800-56A with static and ephemeral keys, the Unified Model, \gls{mqv} and key confirmation. It ends with the post-quantum and hybrid methods that are replacing all of them.
 
 \subsection{Three Ways to Share a Key}
 \label{sec:ch8-kinds}
 
-Figure~\ref{fig:ch8-kinds} compares the two classic methods. In key transport, the sender alone chooses the key, so the recipient must trust the sender to choose it well; in key agreement, both key pairs influence the result, and neither side can force a particular key. Key exchange is the general term for a protocol that uses either method, usually with authentication and other steps around it, as \gls{tls} does.
+Figure~\ref{fig:ch8-kinds} compares the two classic methods. In key transport, the sender alone chooses the key, so the recipient must trust the sender to choose it well. In key agreement, both key pairs influence the result, and neither side can force a particular key. Key exchange is the general term for a protocol that uses either method, usually with authentication and other steps around it, as \gls{tls} does.
 
 \begin{figure}[H]
 \caption{Key transport: the sender chooses the key and encrypts it to the recipient's public key (left). Key agreement: each side combines its private key with the other's public key, and both derive the same key (right)}
@@ -94,7 +94,7 @@ The difference matters in three ways:
     \item \textbf{Post-quantum algorithms.} \gls{mlkem}, like the other post-quantum candidates, is a \gls{kem}, not a key agreement. Protocols built around \gls{dh} have to be adapted to send a public key one way and a ciphertext back (Section~\ref{sec:ch8-pq}).
 \end{itemize}
 
-The security strengths are those of the signature chapter. \gls{rsa} and finite-field \gls{dh} need 3072 bits for 128-bit strength, and elliptic curves 256 bits (Table~\ref{tab:ch7-strength}); \gls{mlkem}-512, -768 and -1024 aim at the \gls{nist} categories 1, 3 and 5 (Table~\ref{tab:ch1-pq-categories}). The key that is delivered must be at least as strong: transporting an \gls{aes}-256 key with \gls{rsa}-2048 gives 112 bits, not 256. So must the \gls{kdf} and any key wrap that follows, which are symmetric and lose only to Grover's search (Section~\ref{sec:ch2-pq}).
+The security strengths are those of Section~\ref{sec:sig}. \gls{rsa} and finite-field \gls{dh} need 3072 bits for 128-bit strength, and elliptic curves 256 bits (Table~\ref{tab:ch7-strength}); \gls{mlkem}-512, -768 and -1024 aim at the \gls{nist} categories 1, 3 and 5 (Table~\ref{tab:ch1-pq-categories}). The key that is delivered must be at least as strong: transporting an \gls{aes}-256 key with \gls{rsa}-2048 gives 112 bits, not 256. So must the \gls{kdf} and any key wrap that follows, which are symmetric and lose only to Grover's search (Section~\ref{sec:ch2-pq}).
 
 \subsection{Key Transport with RSA}
 \label{sec:ch8-rsa}
@@ -179,7 +179,7 @@ In 1998 Daniel Bleichenbacher showed how to exploit such an \emph{oracle}, as th
 
 Finding the first valid $s$ is slow, because only a small fraction of random blocks have valid padding. Once a single interval is left, a good $s$ is found after a few queries, and each round halves the interval. After about as many rounds as $m$ has bits, one value is left, the padded block, and the key at its end. The attacker never sees the private key: it only needs the server to answer one yes-or-no question per query.
 
-Figure~\ref{fig:ch8-bleichenbacher-steps} shows one round in detail. On the left, the attacker does not know $m s$, but a valid answer says that $m s - r n$ falls in the window $[2B, 3B)$ for some whole number $r$, the number of times $n$ was subtracted. Dividing each window by $s$ gives a narrow slot of possible values of $m$, and only the slots inside the current interval $[a, b]$ are kept. On the right are the steps of the algorithm, in the numbering of the 1998 paper:
+Figure~\ref{fig:ch8-bleichenbacher-steps} shows one round in detail. On the left, the attacker does not know $m s$, but a valid answer says that $m s - r n$ falls in the window $[2B, 3B)$. Here $r$ is some whole number, the number of times $n$ was subtracted. Dividing each window by $s$ gives a narrow slot of possible values of $m$, and only the slots inside the current interval $[a, b]$ are kept. On the right are the steps of the algorithm, in the numbering of the 1998 paper:
 
 \begin{itemize}
     \item \textbf{Step 2a} looks for the first valid $s$, starting at $n/3B$. Any smaller $s \ge 2$ is useless: $m s$ then lies between $4B$ and $n$, so nothing is subtracted and the block starts with a byte above \texttt{02}. The search tries $s$, $s + 1$, \ldots{} until the oracle says yes, and since only a small fraction of all blocks have valid padding, this step takes most of the queries.
@@ -260,7 +260,7 @@ Figure~\ref{fig:ch8-bleichenbacher-steps} shows one round in detail. On the left
 \end{tikzpicture}
 \end{figure}
 
-Listing~\ref{lst:ch8-bleichenbacher} runs the attack against the \gls{jdk}. The \emph{server} is a \texttt{Cipher} in \texttt{RSA/ECB/PKCS1Padding} mode, and the oracle is simply whether its \texttt{doFinal} throws a \texttt{BadPaddingException}. A server that turns that exception into a different error message, a different \gls{tls} alert, or even a different response time, gives the attacker the same answer. The program wraps an \gls{aes}-128 key with a 1024-bit key, then recovers it from the ciphertext alone. The search follows the four steps of the 1998 paper: find the first $s$ (step 2a), search while several intervals are left (2b), search near the expected value when one is left (2c), and narrow the intervals after each valid answer (3).
+Listing~\ref{lst:ch8-bleichenbacher} runs the attack against the \gls{jdk}. The \emph{server} is a \texttt{Cipher} in \texttt{RSA/ECB/PKCS1Padding} mode, and the oracle is simply whether its \texttt{doFinal} throws a \texttt{BadPaddingException}. A server that turns that exception into a different error message, a different \gls{tls} alert, or even a different response time, gives the attacker the same answer. The program wraps an \gls{aes}-128 key with a 1024-bit key, then recovers it from the ciphertext alone. The search follows the steps of the 1998 paper that Figure~\ref{fig:ch8-bleichenbacher-steps} shows.
 
 \captionof{listing}{Bleichenbacher's attack against the JDK's PKCS\#1 v1.5 decryption}
 \label{lst:ch8-bleichenbacher}
@@ -464,7 +464,7 @@ The attack recovered the key after 224\,037 queries and 40 seconds (Listing~\ref
 The attack is not only of historical interest:
 
 \begin{itemize}
-    \item \textbf{1998:} the original attack against \gls{ssl}~3.0 servers, which reported padding errors with a specific alert. The fix in \gls{tls}~1.0 to~1.2 (\gls{rfc}~5246, Section~7.4.7.1) was to hide the error: on bad padding the server continues with a random premaster secret, and the handshake fails later, in the same way as for a wrong key.
+    \item \textbf{1998:} the original attack against \gls{ssl}~3.0 servers, which reported padding errors with a specific alert. The fix in \gls{tls}~1.0 to~1.2 (\gls{rfc}~5246, Section~7.4.7.1) was to hide the error. On bad padding the server continues with a random premaster secret, and the handshake fails later, in the same way as for a wrong key.
     \item \textbf{2017:} the ROBOT study found that hiding the error had failed in products from several vendors, including F5, Citrix and Cisco, and in Facebook's own servers. The oracle came back through different alerts, closed connections or timeouts.
     \item \textbf{2023:} the Marvin attack measured response times precisely and found the oracle in the timing of many libraries, Java's among them; Bouncy Castle fixed its \gls{rsa} decryption in 2024 (CVE-2024-30171). Constant-time padding checks turn out to be very hard to get right in a language with exceptions and garbage collection.
 \end{itemize}
@@ -474,7 +474,7 @@ The lesson is that v1.5 decryption cannot be made safe in practice by the code a
 \subsubsection{RSA-OAEP}
 \label{sec:ch8-oaep}
 
-\gls{oaep}, introduced by Mihir Bellare and Phillip Rogaway in 1994 and part of \gls{pkcs}~\#1 since version~2.0, replaces the fixed bytes of v1.5 with randomness spread over the whole block. It uses a hash function $H$ of $h$ bytes and \gls{mgfone}, the \emph{mask generation function} of \gls{pkcs}~\#1, which stretches a seed to any length by hashing it with a counter: $\mathrm{MGF1}(x, \ell)$ is the first $\ell$ bytes of $H(x \,\|\, 0) \,\|\, H(x \,\|\, 1) \,\|\, \ldots$, with a 4-byte counter. To encrypt a key $M$ with an optional label $L$ (Figure~\ref{fig:ch8-oaep}):
+\gls{oaep}, introduced by Mihir Bellare and Phillip Rogaway in 1994 and part of \gls{pkcs}~\#1 since version~2.0, replaces the fixed bytes of v1.5 with randomness spread over the whole block. It uses a hash function $H$ of $h$ bytes and \gls{mgfone}, the \emph{mask generation function} of \gls{pkcs}~\#1, which stretches a seed to any length by hashing it with a counter. $\mathrm{MGF1}(x, \ell)$ is the first $\ell$ bytes of $H(x \,\|\, 0) \,\|\, H(x \,\|\, 1) \,\|\, \ldots$, with a 4-byte counter. To encrypt a key $M$ with an optional label $L$ (Figure~\ref{fig:ch8-oaep}):
 
 \begin{enumerate}
     \item Build the data block $\mathit{DB} = H(L) \,\|\, \mathit{PS} \,\|\, \texttt{01} \,\|\, M$, of $k - h - 1$ bytes, where $\mathit{PS}$ is as many zero bytes as needed.
@@ -546,7 +546,7 @@ The two masking steps form a two-round Feistel network. Every bit of EM depends 
 \end{tikzpicture}
 \end{figure}
 
-\gls{oaep} has a security proof: an attacker who can break it, even with a decryption oracle for other ciphertexts, can invert \gls{rsa}. But the three checks must fail in the same way. In 2001 James Manger showed that a server which reveals whether the first byte $Y$ was zero, for example because that check returns a different error or runs faster, is again an oracle, and a stronger one than Bleichenbacher's: about a thousand queries decrypt a message under a 1024-bit key. \gls{rfc}~8017 therefore asks implementations not to let an opponent distinguish the error conditions.
+\gls{oaep} has a security proof: an attacker who can break it, even with a decryption oracle for other ciphertexts, can invert \gls{rsa}. But the three checks must fail in the same way. In 2001 James Manger showed that a server is again an oracle if it reveals whether the first byte $Y$ was zero, for example because that check returns a different error or runs faster. It is a stronger oracle than Bleichenbacher's: about a thousand queries decrypt a message under a 1024-bit key. \gls{rfc}~8017 therefore asks implementations not to let an opponent distinguish the error conditions.
 
 In Java, \gls{oaep} is selected with \texttt{RSA/ECB/OAEPPadding} and an \texttt{OAEPParameterSpec}, which names the hash, the \gls{mgf} with its own hash, and the label as a \texttt{PSource.PSpecified}. A transformation name such as \texttt{RSA/ECB/OAEPWithSHA-256AndMGF1Padding} also works, but it does not say which hash \gls{mgfone} uses, and the providers disagree. Listing~\ref{lst:ch8-oaep} wraps an \gls{aes}-256 key with an explicit specification, unwraps it again by hand with \texttt{BigInteger} and its own \gls{mgfone}, and then shows the disagreement.
 
@@ -682,7 +682,7 @@ BC unwraps JDK     : unable to unwrap
 \end{minted}
 \end{listing}
 
-The wrapped key is as long as the modulus, 384 bytes, and wrapping the same key twice gives two different ciphertexts (Listing~\ref{lst:ch8-oaep-output}). The decoding by hand recovers the key, and refuses it when the label is wrong: the label is bound into the encryption, so a key wrapped for one purpose, such as \texttt{backup key v2}, cannot be unwrapped as if it were for another. The last three lines are a real interoperability trap. With the name \texttt{OAEPWithSHA-256AndMGF1Padding}, the \gls{jdk} hashes the label with SHA-256 but keeps SHA-1 inside \gls{mgfone}, for compatibility with old versions, while \gls{bc} uses SHA-256 for both. Each provider decrypts its own ciphertexts, and fails on the other's. Always pass an \texttt{OAEPParameterSpec}, and record the choice with the wrapped key; \gls{cms} does this with the \texttt{RSAES-OAEP-params} structure.
+The wrapped key is as long as the modulus, 384 bytes, and wrapping the same key twice gives two different ciphertexts (Listing~\ref{lst:ch8-oaep-output}). The decoding by hand recovers the key, and refuses it when the label is wrong. The label is bound into the encryption, so a key wrapped for one purpose, such as \texttt{backup key v2}, cannot be unwrapped as if it were for another. The last three lines are a real interoperability trap. With the name \texttt{OAEPWithSHA-256AndMGF1Padding}, the \gls{jdk} hashes the label with SHA-256 but keeps SHA-1 inside \gls{mgfone}, for compatibility with old versions, while \gls{bc} uses SHA-256 for both. Each provider decrypts its own ciphertexts, and fails on the other's. Always pass an \texttt{OAEPParameterSpec}, and record the choice with the wrapped key; \gls{cms} does this with the \texttt{RSAES-OAEP-params} structure.
 
 \subsubsection{RSA-KEM}
 \label{sec:ch8-rsakem}
@@ -739,7 +739,7 @@ The wrapped key is as long as the modulus, 384 bytes, and wrapping the same key 
 
 The recipient computes $z = c^d \bmod n$, derives the same \gls{kek} and unwraps. There is no padding to check, and so no padding oracle: every $c$ decrypts to some $z$, and a changed $c$ only gives a wrong \gls{kek}, which the integrity check of the key wrap detects. A random $z$ over the whole range is what \gls{rsa} is best at, and \gls{rsa}-\gls{kem} has a tighter security proof than \gls{oaep}. The cost is a few more bytes: the wrapped key adds 8 bytes to the key it protects.
 
-\gls{rsa}-\gls{kem} is defined in ISO/IEC 18033-2, and \gls{rfc}~9690 (February 2025) specifies it for \gls{cms}, replacing \gls{rfc}~5990: the \gls{kdf} is KDF3 with SHA-256, which is $H(\mathit{counter} \,\|\, z \,\|\, \mathit{OtherInfo})$ with a counter that starts at 1, the one-step \gls{kdf} of Section~\ref{sec:ch4-kdf}, and the key wrap is AES-KW. \gls{nist} SP~800-56B Rev.~1 had the same scheme as KTS-KEM-KWS, but Rev.~2 (2019) removed it; what remains there for key transport is KTS-OAEP and a hybrid scheme. The \gls{jdk} has no \gls{rsa}-\gls{kem}, but it has every part: raw \gls{rsa} with \texttt{RSA/ECB/NoPadding}, SHA-256, and \texttt{AES/KW/NoPadding}. Listing~\ref{lst:ch8-rsakem} builds the scheme from these parts and checks it in both directions against \gls{bc}'s \texttt{RSA-KTS-KEM-KWS} cipher, configured with a \texttt{KTSParameterSpec}.
+\gls{rsa}-\gls{kem} is defined in ISO/IEC 18033-2, and \gls{rfc}~9690 (February 2025) specifies it for \gls{cms}, replacing \gls{rfc}~5990. The key wrap is AES-KW, and the \gls{kdf} is KDF3 with SHA-256. This is $H(\mathit{counter} \,\|\, z \,\|\, \mathit{OtherInfo})$ with a counter that starts at 1, the one-step \gls{kdf} of Section~\ref{sec:ch4-kdf}. \gls{nist} SP~800-56B Rev.~1 had the same scheme as KTS-KEM-KWS, but Rev.~2 (2019) removed it; what remains there for key transport is KTS-OAEP and a hybrid scheme. The \gls{jdk} has no \gls{rsa}-\gls{kem}, but it has every part: raw \gls{rsa} with \texttt{RSA/ECB/NoPadding}, SHA-256, and \texttt{AES/KW/NoPadding}. Listing~\ref{lst:ch8-rsakem} builds the scheme from these parts and checks it in both directions against \gls{bc}'s \texttt{RSA-KTS-KEM-KWS} cipher, configured with a \texttt{KTSParameterSpec}.
 
 \captionof{listing}{RSA-KEM key transport from JDK parts, checked against Bouncy Castle}
 \label{lst:ch8-rsakem}
@@ -1168,9 +1168,9 @@ by hand = secret  : true
 \end{minted}
 \end{listing}
 
-Every value matches Appendix~A.1.1 of \gls{rfc}~9180 (Listing~\ref{lst:ch8-dhkem-output}): the encapsulation is the ephemeral public key, and the sender and the recipient both get the published shared secret. The raw X25519 output is a different value; only after the labelled extract and expand with $\mathit{enc} \,\|\, \mathit{pk}_R$ does it become the secret of the \gls{kem}. The decapsulator needs only the private key, because an X25519 public key can be computed from it. As with the ML-DSA and SLH-DSA key generators of the signatures chapter, the way a key generator reads its random bytes is a detail of the implementation, so feed fixed values only in tests.
+Every value matches Appendix~A.1.1 of \gls{rfc}~9180 (Listing~\ref{lst:ch8-dhkem-output}): the encapsulation is the ephemeral public key, and the sender and the recipient both get the published shared secret. The raw X25519 output is a different value; only after the labelled extract and expand with $\mathit{enc} \,\|\, \mathit{pk}_R$ does it become the secret of the \gls{kem}. The decapsulator needs only the private key, because an X25519 public key can be computed from it. As with the ML-DSA and SLH-DSA key generators of Section~\ref{sec:ch7-pq}, the way a key generator reads its random bytes is a detail of the implementation, so feed fixed values only in tests.
 
-\gls{hpke} (\gls{rfc}~9180) adds a key schedule and an \gls{aead} to a \gls{kem}, to encrypt messages to a public key: it is the KEM-\gls{dem} pattern with every detail fixed, and it is used by \gls{tls} Encrypted Client Hello and Messaging Layer Security. Java~26 adds it as the \texttt{Cipher} algorithm \texttt{HPKE}, configured with an \texttt{HPKEParameterSpec} that names the \gls{kem}, \gls{kdf} and \gls{aead}; the sender reads the encapsulation from the cipher after initialising it. It supports the algorithms of \gls{rfc}~9180, so it is not yet post-quantum.
+\gls{hpke} (\gls{rfc}~9180) adds a key schedule and an \gls{aead} to a \gls{kem}, to encrypt messages to a public key. It is the KEM-\gls{dem} pattern with every detail fixed, and it is used by \gls{tls} Encrypted Client Hello and Messaging Layer Security. Java~26 adds it as the \texttt{Cipher} algorithm \texttt{HPKE}, configured with an \texttt{HPKEParameterSpec} that names the \gls{kem}, \gls{kdf} and \gls{aead}; the sender reads the encapsulation from the cipher after initialising it. It supports the algorithms of \gls{rfc}~9180, so it is not yet post-quantum.
 
 \subsection{Key Agreement Schemes}
 \label{sec:ch8-schemes}
@@ -1212,13 +1212,13 @@ A static private key is used with many public keys, some of which may come from 
 
 \subsubsection{From the Shared Secret to a Key}
 
-The shared secret $Z$ always goes through a \gls{kdf}, for the reasons of Section~\ref{sec:ch4-kdf}: it is not uniformly random, and the same $Z$ may be needed for several keys. \gls{nist} SP~800-56C Rev.~2 defines two methods. The one-step \gls{kdf} hashes $\mathit{counter} \,\|\, Z \,\|\, \mathit{FixedInfo}$, with SHA-2, SHA-3, \gls{hmac} or \gls{kmac}; the two-step method first extracts a key from $Z$ with a salt and then expands it, which is \gls{hkdf} when \gls{hmac} is used. \textit{FixedInfo} should contain at least the identities of both parties and the algorithm and length of the key, so that a key derived for one purpose cannot be mistaken for another.
+The shared secret $Z$ always goes through a \gls{kdf}, for the reasons of Section~\ref{sec:ch4-kdf}: it is not uniformly random, and the same $Z$ may be needed for several keys. \gls{nist} SP~800-56C Rev.~2 defines two methods. The one-step \gls{kdf} hashes $\mathit{counter} \,\|\, Z \,\|\, \mathit{FixedInfo}$, with SHA-2, SHA-3, \gls{hmac} or \gls{kmac}. The two-step method first extracts a key from $Z$ with a salt and then expands it, which is \gls{hkdf} when \gls{hmac} is used. \textit{FixedInfo} should contain at least the identities of both parties and the algorithm and length of the key, so that a key derived for one purpose cannot be mistaken for another.
 
 The \gls{jdk}'s \texttt{KeyAgreement} only returns $Z$: for X25519 and \gls{ecdh}, \texttt{generateSecret("AES")} throws \texttt{NoSuchAlgorithmException} with Java~25. The \gls{kdf} is then a separate step, \gls{hkdf} through the \texttt{KDF} class as in Listing~\ref{lst:ch7-x25519}. \gls{bc} combines the two steps in the algorithm name: \texttt{withSHA256KDF} is the X9.63 \gls{kdf}, \texttt{withSHA256CKDF} the one-step \gls{kdf} of SP~800-56C, and \texttt{withSHA256HKDF} \gls{hkdf}. The \textit{FixedInfo} is passed as a \texttt{UserKeyingMaterialSpec}, a name that comes from \gls{cms}, and the length of the key from the algorithm name given to \texttt{generateSecret}, such as \texttt{AES[256]}.
 
 \subsubsection{The Unified Model and MQV}
 
-The two C(2e, 2s) schemes give both properties at once. Let Alice (U) have the static pair $(a, A)$ and the ephemeral pair $(x, X)$, and Bob (V) the static pair $(b, B)$ and the ephemeral pair $(y, Y)$, with $A = aG$ and so on on an elliptic curve of order $n$ with base point $G$.
+The two C(2e, 2s) schemes give both properties at once. Let Alice (U) have the static pair $(a, A)$ and the ephemeral pair $(x, X)$, and Bob (V) the static pair $(b, B)$ and the ephemeral pair $(y, Y)$. On an elliptic curve of order $n$ with base point $G$, each public key is the private key times $G$: $A = aG$, and so on.
 
 The \textbf{Unified Model} simply performs two exchanges and concatenates the results (Figure~\ref{fig:ch8-unified}):
 \[
@@ -1291,7 +1291,7 @@ Figure~\ref{fig:ch8-mqv} spells out \gls{mqv} on both sides, one step at a time.
 \end{itemize}
 
 \begin{figure}[H]
-\caption{MQV step by step: each side combines its two private keys into an implicit signature, computes the other side's combined public key from public values, and multiplies the two; Alice's side (left) and Bob's side (right) end with the same point}
+\caption{MQV step by step. Each side combines its two private keys into an implicit signature, computes the other side's combined public key from public values, and multiplies the two. Alice's side (left) and Bob's side (right) end with the same point}
 \label{fig:ch8-mqv}
 \centering
 \begin{tikzpicture}[
@@ -1622,7 +1622,7 @@ Each side accepts the other's tag, and the two tags differ because of their labe
 \subsection{Post-Quantum Key Establishment}
 \label{sec:ch8-pq}
 
-Every method in this chapter so far rests on factoring or on a discrete logarithm: \gls{rsa} key transport, RSA-KEM, ElGamal, \gls{dh}, \gls{ecdh}, X25519 and DHKEM. Shor's algorithm breaks all of them (Section~\ref{sec:ch1-pq}). Grover's algorithm only matters for the symmetric parts, the \gls{kdf} and the key-wrapping cipher, which stay safe with 256-bit keys. Key establishment is also the most urgent part of the migration, because of \emph{harvest now, decrypt later}: an attacker who records an exchange today can recover its key once a quantum computer exists, and then read everything that the key protected. A signature only has to resist forgery while it is checked, but a key exchange has to keep its secret for as long as the data matters.
+Every method in this chapter so far rests on factoring or on a discrete logarithm: \gls{rsa} key transport, RSA-KEM, ElGamal, \gls{dh}, \gls{ecdh}, X25519 and DHKEM. Shor's algorithm breaks all of them (Section~\ref{sec:ch1-pq}). Grover's algorithm only matters for the symmetric parts, the \gls{kdf} and the key-wrapping cipher, which stay safe with 256-bit keys. Key establishment is also the most urgent part of the migration, because of \emph{harvest now, decrypt later}. An attacker who records an exchange today can recover its key once a quantum computer exists, and then read everything that the key protected. A signature only has to resist forgery while it is checked, but a key exchange has to keep its secret for as long as the data matters.
 
 The replacement is \gls{mlkem} (FIPS 203), a \gls{kem}, so it fits the \texttt{KEM} class of Section~\ref{sec:ch8-kem} unchanged. How it works inside is explained in Section~\ref{sec:ch5-pq-mlkem}, and Listing~\ref{lst:ch5-pq-seal} used it to encrypt a message. A \gls{kem} replaces the classical schemes in a different way for each of them:
 
@@ -1634,7 +1634,7 @@ The replacement is \gls{mlkem} (FIPS 203), a \gls{kem}, so it fits the \texttt{K
 
 \subsubsection{Hybrids and Their Combiners}
 
-\gls{mlkem} is new, and its implementations are newer. A hybrid runs it together with a classical algorithm, usually X25519 or \gls{ecdh}, and derives the key from both secrets, so that an attacker must break both: the classical part protects against a flaw in \gls{mlkem} or in its code, and \gls{mlkem} protects against a quantum computer. Most deployments today are hybrid, and several European agencies recommend post-quantum key establishment only in hybrid form.
+\gls{mlkem} is new, and its implementations are newer. A hybrid runs it together with a classical algorithm, usually X25519 or \gls{ecdh}, and derives the key from both secrets, so that an attacker must break both. The classical part protects against a flaw in \gls{mlkem} or in its code, and \gls{mlkem} protects against a quantum computer. Most deployments today are hybrid, and several European agencies recommend post-quantum key establishment only in hybrid form.
 
 The way the two secrets are combined, the \emph{combiner}, matters. \gls{nist} SP~800-227 (Section~4.6) approves two kinds:
 
@@ -1643,7 +1643,7 @@ The way the two secrets are combined, the \emph{combiner}, matters. \gls{nist} S
     \item The key combinations of SP~800-133 (concatenation, \gls{xor} or \gls{hmac}), but only if every part is approved, and with a \gls{kdf} afterwards.
 \end{itemize}
 
-SP~800-227 also warns that $\mathrm{KDF}(K_1, K_2)$ over the two secrets alone does \emph{not} keep the \gls{indcca} security of the stronger \gls{kem}: an attacker who can modify the ciphertext of a weak component may produce the same combined key from a different ciphertext. A combiner that also hashes the ciphertexts and public keys avoids this, and \gls{nist} encourages one of the form $H(K_1, K_2, c_1, c_2, \mathit{ek}_1, \mathit{ek}_2, \mathit{label})$ with SHA-3. The protocols below take two different routes:
+SP~800-227 also warns that $\mathrm{KDF}(K_1, K_2)$ over the two secrets alone does \emph{not} keep the \gls{indcca} security of the stronger \gls{kem}. An attacker who can modify the ciphertext of a weak component may produce the same combined key from a different ciphertext. A combiner that also hashes the ciphertexts and public keys avoids this, and \gls{nist} encourages one of the form $H(K_1, K_2, c_1, c_2, \mathit{ek}_1, \mathit{ek}_2, \mathit{label})$ with SHA-3. The protocols below take two different routes:
 
 \begin{itemize}
     \item \textbf{\gls{tls}~1.3} simply concatenates the two secrets. That is safe there because the key schedule feeds the secret into \gls{hkdf} together with the hash of the whole handshake, which contains both public keys and both ciphertexts.
@@ -1652,7 +1652,7 @@ SP~800-227 also warns that $\mathrm{KDF}(K_1, K_2)$ over the two secrets alone d
 
 \subsubsection{Hybrid Key Exchange in TLS 1.3}
 
-\gls{rfc}~10024, published in August 2026 on the Standards Track, defines three hybrid groups for \gls{tls}~1.3. Each is a new value of the \texttt{key\_share} extension, so the hybrid is negotiated like any other group. The client's share is an \gls{mlkem} encapsulation key followed by an X25519 or \gls{ecdh} public key, the server's share is the \gls{mlkem} ciphertext followed by its own classical public key, and the shared secret is the concatenation of the two secrets (Figure~\ref{fig:ch8-pq-hybrid} and Table~\ref{tab:ch8-pq-tls}). The order puts the \gls{fips}-approved component first: \gls{mlkem} before X25519, but P-256 or P-384 before \gls{mlkem}. The server must check the encapsulation key that it receives (FIPS 203 requires a modulus check), and both sides must reject a classical share of the wrong length or not on the curve.
+\gls{rfc}~10024, published in August 2026 on the Standards Track, defines three hybrid groups for \gls{tls}~1.3. Each is a new value of the \texttt{key\_share} extension, so the hybrid is negotiated like any other group. The client's share holds an \gls{mlkem} encapsulation key and an X25519 or \gls{ecdh} public key. The server's share holds the \gls{mlkem} ciphertext and its own classical public key. The shared secret is the concatenation of the two secrets (Figure~\ref{fig:ch8-pq-hybrid} and Table~\ref{tab:ch8-pq-tls}). The order puts the \gls{fips}-approved component first: \gls{mlkem} before X25519, but P-256 or P-384 before \gls{mlkem}. The server must check the encapsulation key that it receives (FIPS 203 requires a modulus check), and both sides must reject a classical share of the wrong length or not on the curve.
 
 \begin{table}[htbp]
 \caption{The hybrid groups of RFC 10024 for TLS 1.3}
@@ -1669,10 +1669,10 @@ X25519 alone, for comparison & 0x001D & 32 & 32 & 32 \\ \hline
 \end{tabular}
 \end{table}
 
-X25519MLKEM768 is already the most used key exchange on the web: the major browsers offer it by default, and Cloudflare reported in October 2025 that the majority of the human traffic to its servers used post-quantum key exchange. Java has it since \textbf{JDK~27} (September 2026, JEP~527), and Java~25 since its update 25.0.5 (October 2026), which received JEP~527 as a backport. JEP~527 adds all three groups to the \gls{jsse} provider and puts X25519MLKEM768 first in the default list; a client then sends two key shares, the hybrid and a plain X25519 share, so that it can still talk to servers that do not know the hybrid. On older Java releases, the \gls{bc} \gls{jsse} provider supports \gls{mlkem} and hybrid groups since version~1.81. The chapter on \gls{tls} shows both in use.
+X25519MLKEM768 is already in wide use on the Web: the major browsers offer it by default, and Cloudflare reported in October 2025 that the majority of the human traffic to its servers used post-quantum key exchange. Java has it since \textbf{JDK~27} (September 2026, JEP~527), and Java~25 since its update 25.0.5 (October 2026), which received JEP~527 as a backport. JEP~527 adds all three groups to the \gls{jsse} provider and puts X25519MLKEM768 first in the default list. A client then sends two key shares, the hybrid and a plain X25519 share, so that it can still talk to servers that do not know the hybrid. On older Java releases, the \gls{bc} \gls{jsse} provider supports \gls{mlkem} and hybrid groups since version~1.81. Appendix~\ref{app:pqtls} shows the hybrid in use in a server and a client.
 
 \begin{figure}[H]
-\caption{Two hybrids of ML-KEM-768 and X25519 with the same sizes on the wire: TLS 1.3 concatenates the two secrets and relies on its key schedule (left); X-Wing hashes them with the X25519 ciphertext and public key and a label into one 32-byte secret (right)}
+\caption{Two hybrids of ML-KEM-768 and X25519 with the same sizes on the wire. TLS 1.3 concatenates the two secrets and relies on its key schedule (left). X-Wing hashes them with the X25519 ciphertext and public key and a label into one 32-byte secret (right)}
 \label{fig:ch8-pq-hybrid}
 \centering
 \begin{tikzpicture}[
@@ -1721,7 +1721,7 @@ X25519MLKEM768 is already the most used key exchange on the web: the major brows
 \end{tikzpicture}
 \end{figure}
 
-Listing~\ref{lst:ch8-pq-tls} builds the two key shares of X25519MLKEM768 by hand with the \gls{jdk}'s \gls{mlkem} and X25519, the way a \gls{tls} implementation does. The only work beyond the two algorithms is the conversion between raw keys and Java key objects: the 1184-byte encapsulation key gets the 22-byte X.509 header of an ML-KEM-768 key, and the 32-byte X25519 value is read as a little-endian number.
+Listing~\ref{lst:ch8-pq-tls} builds the two key shares of X25519MLKEM768 by hand with the \gls{jdk}'s \gls{mlkem} and X25519, the way a \gls{tls} implementation does. The only work beyond the two algorithms is the conversion between raw keys and Java key objects. The 1184-byte encapsulation key gets the 22-byte X.509 header of an ML-KEM-768 key, and the 32-byte X25519 value is read as a little-endian number.
 
 \captionof{listing}{The key shares and the shared secret of X25519MLKEM768, built with the JDK}
 \label{lst:ch8-pq-tls}
@@ -1835,11 +1835,11 @@ The sizes match Table~\ref{tab:ch8-pq-tls} (Listing~\ref{lst:ch8-pq-tls-output})
 Outside \gls{tls}, a protocol that wants a hybrid needs a single \gls{kem} with its own public key, ciphertext and combiner. Two designs exist, both still Internet-Drafts in December 2026:
 
 \begin{itemize}
-    \item \textbf{X-Wing} (draft-connolly-cfrg-xwing-kem, version~11) is \gls{mlkem}-768 with X25519, and nothing else: no choice of parameters, which makes it simple to implement and to analyse. The private key is a 32-byte seed, expanded with SHAKE256 to 96 bytes for the two key pairs; the public key and the ciphertext are the two components concatenated; and the secret is $\mathrm{SHA3\text{-}256}(\mathit{ss}_M \,\|\, \mathit{ss}_X \,\|\, \mathit{ct}_X \,\|\, \mathit{pk}_X \,\|\, \mathit{label})$, where the label is the six bytes of \texttt{\textbackslash.//\^{}\textbackslash}, a drawing of the X-Wing. It is an individual submission on the Independent stream, not an \gls{ietf} standard. The research group draft draft-irtf-cfrg-concrete-hybrid-kems defines the same construction as MLKEM768-X25519, and the post-quantum \gls{hpke} draft (draft-ietf-hpke-pq) uses it.
+    \item \textbf{X-Wing} (draft-connolly-cfrg-xwing-kem, version~11) is \gls{mlkem}-768 with X25519, and nothing else: no choice of parameters, which makes it simple to implement and to analyse. The private key is a 32-byte seed, expanded with SHAKE256 to 96 bytes for the two key pairs. The public key and the ciphertext are the two components concatenated. The secret is $\mathrm{SHA3\text{-}256}(\mathit{ss}_M \,\|\, \mathit{ss}_X \,\|\, \mathit{ct}_X \,\|\, \mathit{pk}_X \,\|\, \mathit{label})$, where the label is the six bytes of \texttt{\textbackslash.//\^{}\textbackslash}, a drawing of the X-Wing. It is an individual submission on the Independent stream, not an \gls{ietf} standard. The research group draft draft-irtf-cfrg-concrete-hybrid-kems defines the same construction as MLKEM768-X25519, and the post-quantum \gls{hpke} draft (draft-ietf-hpke-pq) uses it.
     \item \textbf{Composite ML-KEM} (draft-ietf-lamps-pq-composite-kem, version~24, December 2026), a draft of the \gls{ietf} LAMPS working group for certificates and \gls{cms}, combines ML-KEM-768 or ML-KEM-1024 with X25519, X448, \gls{ecdh} on several curves or \gls{rsaoaep}. It uses the same form of combiner with SHA3-256 and a label for each combination; for ML-KEM-768 with X25519 the label is the same as X-Wing's. Each combination has its own \gls{oid}, so that it can appear in a certificate.
 \end{itemize}
 
-The \gls{jdk} has neither, but it has all the parts, so X-Wing can be built from them. The draft publishes test vectors with every intermediate value. The \gls{jdk}'s \gls{mlkem} key generator reads $d \,\|\, z$ (64 bytes) from its \texttt{SecureRandom}, and the encapsulator reads $m$ (32 bytes), so Listing~\ref{lst:ch8-pq-xwing} passes the values of the first vector through a fixed \texttt{SecureRandom}, as Listing~\ref{lst:ch8-dhkem} did for DHKEM. SHAKE256 comes from \gls{bc}'s lightweight \gls{api}, because the \gls{jdk} has no \gls{xof} in its public \gls{api}. At the end, \gls{bc}'s own \texttt{X-WING} \gls{kem} decapsulates the same ciphertext.
+The \gls{jdk} has neither, but it has all the parts, so X-Wing can be built from them. The draft publishes test vectors with every intermediate value. The \gls{jdk}'s \gls{mlkem} key generator reads $d \,\|\, z$ (64 bytes) from its \texttt{SecureRandom}, and the encapsulator reads $m$ (32 bytes). Listing~\ref{lst:ch8-pq-xwing} therefore passes the values of the first vector through a fixed \texttt{SecureRandom}, as Listing~\ref{lst:ch8-dhkem} did for DHKEM. SHAKE256 comes from \gls{bc}'s lightweight \gls{api}, because the \gls{jdk} has no \gls{xof} in its public \gls{api}. At the end, \gls{bc}'s own \texttt{X-WING} \gls{kem} decapsulates the same ciphertext.
 
 \captionof{listing}{X-Wing built from the JDK's ML-KEM, X25519 and SHA3-256, checked against the draft and Bouncy Castle}
 \label{lst:ch8-pq-xwing}
@@ -1998,7 +1998,7 @@ The public key, the ciphertext and the secret all match the draft (Listing~\ref{
 
 \subsubsection{Other Post-Quantum KEMs}
 
-\gls{mlkem} rests on lattices, and \gls{nist} wants a second family as a fallback. Three \glspl{kem} built on error-correcting codes or other lattices are available in \gls{bc} (Table~\ref{tab:ch8-pq}):
+\gls{mlkem} rests on lattices, and \gls{nist} wants a second family as a fallback. Three more \glspl{kem}, built on error-correcting codes or on another kind of lattice, are available in \gls{bc} (Table~\ref{tab:ch8-pq}):
 
 \begin{table}[htbp]
 \caption{Post-quantum and hybrid KEMs at category 3, with sizes from Bouncy Castle 1.87}
@@ -2009,7 +2009,7 @@ The public key, the ciphertext and the secret all match the draft (Listing~\ref{
 \hline
 \textbf{KEM} & \textbf{Public key (bytes)} & \textbf{Ciphertext (bytes)} & \textbf{Status (Dec 2026)} & \textbf{Java support} \\ \hline\hline
 ML-KEM-768 & 1184 & 1088 & FIPS 203 (2024) & JDK 24, BC 1.79 \\ \hline
-X25519MLKEM768 & 1216 & 1120 & RFC 10024 (2026), TLS only & JDK 27 (JSSE), BC JSSE \\ \hline
+X25519MLKEM768 & 1216 & 1120 & RFC 10024 (2026), TLS only & JDK 27 and 25.0.5 (JSSE), BC JSSE \\ \hline
 X-Wing & 1216 & 1120 & Internet-Draft (CFRG, individual) & BC (\texttt{X-WING}); JDK parts \\ \hline
 Composite ML-KEM & 1216 or more & 1120 or more & Internet-Draft (LAMPS) & BC 1.87 \\ \hline
 HQC-192 & 4522 & 8978 & Selected 2025, standard in preparation & BC (BCPQC provider) \\ \hline
@@ -2019,7 +2019,7 @@ FrodoKEM-976 & 15 632 & 15 792 & ISO, in preparation & BC (\texttt{FRODOKEM}) \\
 \end{table}
 
 \begin{itemize}
-    \item \textbf{\gls{hqc}}, based on codes, was selected by \gls{nist} in March 2025 as a backup for \gls{mlkem}. \gls{nist} planned a draft standard about a year later and a final one in 2027; until then the parameters may change, so use it only for experiments. At category~3, its public key is about four times and its ciphertext about eight times the size of \gls{mlkem}'s.
+    \item \textbf{\gls{hqc}}, based on codes, was selected by \gls{nist} in March 2025 as a backup for \gls{mlkem}. \gls{nist} planned a draft standard about a year later and a final one in 2027. No draft had appeared by December 2026, and the parameters may still change, so use it only for experiments. At category~3, its public key is about four times and its ciphertext about eight times the size of \gls{mlkem}'s.
     \item \textbf{Classic McEliece}, from 1978, has the longest history of all: its ciphertexts are tiny (156 bytes at category~3), but a public key takes half a megabyte. It suits static keys that are distributed once, not handshakes.
     \item \textbf{FrodoKEM} is a lattice scheme without the structure that makes \gls{mlkem} fast and small, so it is a conservative choice with 15-kilobyte keys and ciphertexts.
 \end{itemize}
@@ -2029,8 +2029,8 @@ Classic McEliece and FrodoKEM were not selected by \gls{nist}, but they are bein
 \subsubsection{Moving to Post-Quantum Key Establishment}
 
 \begin{itemize}
-    \item \textbf{Start with the data that must stay secret longest.} Anything sent today over \gls{rsa} or \gls{ecdh} alone can be recorded and read later. \gls{nist} IR~8547 deprecates the classical schemes at 112 bits after 2030 and disallows them after 2035.
-    \item \textbf{Use a hybrid} with X25519 or \gls{ecdh} while \gls{mlkem} is young, and \gls{mlkem}-768 or larger. In \gls{tls}, that means X25519MLKEM768: move to JDK~27, or use the \gls{bc} \gls{jsse} provider.
+    \item \textbf{Start with the data that must stay secret longest.} Anything sent today over \gls{rsa} or \gls{ecdh} alone can be recorded and read later. \gls{nist} IR~8547 deprecates the classical schemes after 2030 and disallows them after 2035.
+    \item \textbf{Use a hybrid} with X25519 or \gls{ecdh} while \gls{mlkem} is young, and \gls{mlkem}-768 or larger. In \gls{tls}, that means X25519MLKEM768: move to JDK~27 or 25.0.5, or use the \gls{bc} \gls{jsse} provider.
     \item \textbf{Use a combiner that is standardised}, and one that hashes the ciphertexts and public keys as well as the secrets when it is used outside a protocol that already does (X-Wing, composite ML-KEM). Do not invent one.
     \item \textbf{Plan for size.} Keys and ciphertexts grow from 32 bytes to more than a kilobyte. Check message limits, database columns and packet sizes.
     \item \textbf{Keep the authentication in mind.} A post-quantum key exchange protects against recording now; the signatures and certificates that authenticate it only have to resist a quantum computer once one exists, so they can move later (Section~\ref{sec:ch7-pq}).
@@ -2059,7 +2059,7 @@ ECDH P-256, ephemeral & 65 each way & 128 & JDK, BC & Approved; Shor breaks it \
 X25519 / DHKEM & 32 each way & 128 & JDK 11 / JDK 21 & Widely used; Shor breaks it \\ \hline
 Unified Model, MQV & 65 each way, plus certificates & 128 & BC & Approved; little used \\ \hline
 ML-KEM-768 & 1184 and 1088 & Category 3 & JDK 24, BC 1.79 & FIPS 203; post-quantum \\ \hline
-X25519MLKEM768 & 1216 and 1120 & Category 3 and 128 & JDK 27 (TLS), BC & RFC 10024; post-quantum and classical \\ \hline
+X25519MLKEM768 & 1216 and 1120 & Category 3 and 128 & JDK 27 and 25.0.5 (TLS), BC & RFC 10024; post-quantum and classical \\ \hline
 X-Wing & 1216 and 1120 & Category 3 and 128 & BC; JDK parts & Internet-Draft \\ \hline
 \end{tabular}
 \end{table}
@@ -2072,7 +2072,7 @@ X-Wing & 1216 and 1120 & Category 3 and 128 & BC; JDK parts & Internet-Draft \\ 
 \begin{tabular}{>{\raggedright\arraybackslash}p{4.8cm}>{\raggedright\arraybackslash}p{9.0cm}}
 \hline
 \textbf{Situation} & \textbf{Use} \\ \hline\hline
-A connection between two programs & TLS 1.3 with X25519MLKEM768 (JDK 27 or the BC JSSE provider); do not build your own handshake \\ \hline
+A connection between two programs & TLS 1.3 with X25519MLKEM768 (JDK 27, 25.0.5 or the BC JSSE provider); do not build your own handshake \\ \hline
 Encrypt data or a key to a recipient's public key & ML-KEM-768 with a KEM-DEM construction (Listing~\ref{lst:ch5-pq-seal}), in a hybrid such as X-Wing for long-lived data; HPKE (Java 26) where classical security is enough \\ \hline
 Interoperate with existing RSA key transport & RSA-OAEP with explicit \texttt{OAEPParameterSpec} (SHA-256 for both hashes); never PKCS\#1 v1.5 for new data \\ \hline
 Decrypt old PKCS\#1 v1.5 data & Only where it cannot be avoided, with one error for every failure and constant time; plan to re-encrypt \\ \hline
@@ -2193,12 +2193,12 @@ In short: use \gls{tls}~1.3 with its hybrid group for connections, and \gls{mlke
 \subsection{Summary}
 
 \begin{itemize}
-    \item There are three ways to share a key: key transport (one side chooses the key and encrypts it), key agreement (both sides contribute, as in \gls{dh}) and key encapsulation (a \gls{kem} produces a fresh secret and a ciphertext for one public key).
+    \item There are three ways to share a key. In key transport one side chooses the key and encrypts it. In key agreement both sides contribute, as in \gls{dh}. In key encapsulation a \gls{kem} produces a fresh secret and a ciphertext for one public key.
     \item Textbook \gls{rsa} is deterministic and malleable. \gls{pkcs}~\#1 v1.5 encryption adds random padding, but any way of telling whether the padding was right is an oracle: Bleichenbacher's attack recovered an \gls{aes} key from the \gls{jdk}'s own error with 224\,037 queries in 40 seconds. ROBOT and Marvin show that the oracle keeps coming back; \gls{nist} disallowed v1.5 key transport after 2023.
     \item OAEP randomises the block with a two-round Feistel network and checks it as a whole. Give its parameters explicitly with \texttt{OAEPParameterSpec}: the \gls{jdk}'s \texttt{OAEPWithSHA-256AndMGF1Padding} uses SHA-1 for \gls{mgfone}, and \gls{bc} uses SHA-256, so they do not interoperate.
     \item RSA-KEM encrypts a random number instead of the key and derives a key-wrapping key from it (\gls{rfc}~9690). A \gls{kem} is the general form: the \texttt{KEM} class (Java 21) offers DHKEM and \gls{mlkem}, and \gls{hpke} (Java 26) adds the encryption on top.
     \item SP 800-56A names key agreement schemes by their ephemeral and static keys: static keys authenticate, ephemeral keys give forward secrecy, and C(2e, 2s) gives both. Validate every public key, derive keys with a \gls{kdf} over $Z$ and \textit{FixedInfo}, and add key confirmation with a \gls{mac} over both identities and public keys.
-    \item Shor's algorithm breaks every classical method in this chapter, and harvest now, decrypt later makes key establishment the first thing to migrate. Use \gls{mlkem} in a hybrid: X25519MLKEM768 in \gls{tls}~1.3 (\gls{rfc}~10024, JDK~27), and X-Wing or composite ML-KEM (both drafts) elsewhere. Combiners must follow SP~800-227, and should hash the ciphertexts and public keys as well as the secrets.
+    \item Shor's algorithm breaks every classical method in this chapter, and harvest now, decrypt later makes key establishment the first thing to migrate. Use \gls{mlkem} in a hybrid: X25519MLKEM768 in \gls{tls}~1.3 (\gls{rfc}~10024, JDK~27 and 25.0.5), and X-Wing or composite ML-KEM (both drafts) elsewhere. Combiners must follow SP~800-227, and should hash the ciphertexts and public keys as well as the secrets.
 \end{itemize}
 
 \subsection{Further Reading}

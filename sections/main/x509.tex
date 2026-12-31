@@ -87,7 +87,7 @@ The \gls{jdk} can read, verify and validate certificates, but it has no public \
 \subsection{Distinguished Names}
 \label{sec:ch9-dn}
 
-The subject and the issuer of a certificate are X.500 names, called \glspl{dn}. A \gls{dn} was meant to be a path in a single worldwide directory, from the country down to a person, and its \gls{asn1} definition in \gls{rfc}~5280 still has that shape (Listing~\ref{lst:ch9-name-asn1}): a sequence of \glspl{rdn}, each a set of one or more pairs of an attribute type, which is an \gls{oid}, and a value.
+The subject and the issuer of a certificate are X.500 names, called \glspl{dn}. A \gls{dn} was meant to be a path in a single worldwide directory, from the country down to a person, and its \gls{asn1} definition in \gls{rfc}~5280 still has that shape (Listing~\ref{lst:ch9-name-asn1}). It is a sequence of \glspl{rdn}. Each \gls{rdn} is a set of one or more pairs of an attribute type, which is an \gls{oid}, and a value.
 
 \begin{listing}[H]
 \caption{The ASN.1 definition of a name in RFC 5280}
@@ -167,7 +167,7 @@ The order of the \glspl{rdn} is part of the name. The encoding starts at the top
 \end{tikzpicture}
 \end{figure}
 
-Comparing names is harder than it looks. \gls{rfc}~5280 (Section~7.1) compares attribute values after a preparation step from \gls{rfc}~4518 that ignores case and collapses spaces, so \texttt{Alice~~Silva} and \texttt{alice silva} are the same value, even when one is a \texttt{PrintableString} and the other a \texttt{UTF8String}. The \gls{jdk}'s \texttt{X500Principal.equals()} compares a canonical form built that way. \gls{bc}'s \texttt{X500Name.equals()} goes further: with the default \texttt{BCStyle}, it also accepts the \glspl{rdn} in the reverse order, a tolerance for certificates made with the wrong order that \gls{pkix} itself does not have. Listing~\ref{lst:ch9-dn} shows both libraries on the same name.
+Comparing names is harder than it looks. \gls{rfc}~5280 (Section~7.1) compares attribute values after a preparation step from \gls{rfc}~4518 that ignores case and collapses spaces. \texttt{Alice~~Silva} and \texttt{alice silva} are therefore the same value, even when one is a \texttt{PrintableString} and the other a \texttt{UTF8String}. The \gls{jdk}'s \texttt{X500Principal.equals()} compares a canonical form built that way. \gls{bc}'s \texttt{X500Name.equals()} goes further: with the default \texttt{BCStyle}, it also accepts the \glspl{rdn} in the reverse order, a tolerance for certificates made with the wrong order that \gls{pkix} itself does not have. Listing~\ref{lst:ch9-dn} shows both libraries on the same name.
 
 \captionof{listing}{A distinguished name in Bouncy Castle and the JDK, its string forms and its comparison}
 \label{lst:ch9-dn}
@@ -263,7 +263,7 @@ The output in Listing~\ref{lst:ch9-dn-output} shows the points of this section:
 \subsection{The Structure of a Certificate}
 \label{sec:ch9-structure}
 
-Listing~\ref{lst:ch9-cert-asn1} is the definition of a certificate in \gls{rfc}~5280, shortened. The outer \texttt{SEQUENCE} has three parts: the fields that are signed, called \texttt{TBSCertificate} for ``to be signed'', the signature algorithm, and the signature as a \texttt{BIT STRING}. The signature covers the \gls{der} encoding of the \texttt{TBSCertificate} exactly as it appears in the certificate, which is why the certificate must be in \gls{der}: any other encoding of the same values would give other bytes (Section~\ref{sec:asn1-ber}).
+Listing~\ref{lst:ch9-cert-asn1} is the definition of a certificate in \gls{rfc}~5280, shortened. The outer \texttt{SEQUENCE} has three parts: the fields that are signed, called \texttt{TBSCertificate} for ``to be signed'', the signature algorithm, and the signature as a \texttt{BIT STRING}. The signature covers the \gls{der} encoding of the \texttt{TBSCertificate} exactly as it appears in the certificate. This is why the certificate must be in \gls{der}: any other encoding of the same values would give other bytes (Section~\ref{sec:asn1-ber}).
 
 \begin{listing}[H]
 \caption{The ASN.1 definition of a certificate in RFC 5280, shortened}
@@ -1121,7 +1121,7 @@ The \gls{pkix} algorithm, the \texttt{CertPathBuilder} that finds a path in a se
 
 For \gls{tls} on the public Internet, \gls{rfc}~5280 is only the starting point. Browsers and operating systems decide which \glspl{ca} they trust, through \emph{root programs}, and the \glspl{ca} must follow the Baseline Requirements of the \gls{cabf}, a group of \glspl{ca} and browser makers. These rules change every year. Three of them shape what a certificate looks like today.
 
-\textbf{Shorter lifetimes.} A certificate that is revoked may still be accepted by clients that do not check revocation, so the \gls{cabf} limits how long a certificate can live. Ballot SC-081v3, adopted in April 2025, brings the limit down in steps (Table~\ref{tab:ch9-lifetimes}). With certificates that expire every few weeks, renewal must be automatic.
+\textbf{Shorter lifetimes.} A certificate that is revoked may still be accepted by clients that do not check revocation, so the \gls{cabf} limits how long a certificate can live. Ballot SC-081v3, adopted in April 2025, brings the limit down in steps (Table~\ref{tab:ch9-lifetimes}). From 2029, a certificate lives less than seven weeks.
 
 \begin{table}[H]
 \caption{Maximum validity of public TLS certificates under CA/Browser Forum ballot SC-081v3}
@@ -2342,7 +2342,7 @@ The server's key is stolen & A leaked key file or backup & Short lifetimes and r
 \end{itemize}
 
 \begin{figure}[H]
-\caption{Making a pin: the SHA-256 digest of the certificate's SubjectPublicKeyInfo, in Base64 (left). Checking a chain: after the PKIX checks, the client looks for a pinned key among the certificates that the server sends (right)}
+\caption{Making a pin: the SHA-256 digest of the certificate's SubjectPublicKeyInfo, in Base64 (left). Checking a chain: after the PKIX checks, the client looks for a pinned key in the path that PKIX validated (right)}
 \label{fig:ch9-pinning}
 \centering
 \begin{tikzpicture}[
@@ -2389,7 +2389,7 @@ The server's key is stolen & A leaked key file or backup & Short lifetimes and r
 \draw[ar] (a1) -- (a2);
 \draw[ar] (b1) -- (b2);
 \node[dout,font=\scriptsize,text width=2.8cm] (ok) at (1.6,-4.1) {accept};
-\node[rej,text width=2.8cm] (no) at (5.0,-4.1) {reject: no pinned key in the chain};
+\node[rej,text width=2.8cm] (no) at (5.0,-4.1) {reject: no pinned key in the path};
 \draw[ar] (a2) -- (ok);
 \draw[ar] (b2) -- (no);
 \node[dgray,font=\scriptsize,text width=6.2cm] at (3.3,-5.6)
@@ -2404,9 +2404,11 @@ Today, pinning is used mostly by mobile apps and other clients that talk to thei
 
 \subsubsection{Pinning in Java}
 
-Listing~\ref{lst:ch9-pinning} plays the attack of Figure~\ref{fig:ch9-mitm} on the loopback interface. The real server has a chain from a root through an issuing \gls{ca} to \texttt{www.example.com}. The attacker's proxy has its own root, \texttt{Inspection Proxy CA}, which issues a certificate for the same name. Three clients connect to both servers as \texttt{www.example.com}: one that trusts only the real root, one whose trust store also holds the attacker's root, and one with the same store and a pin on the key of the issuing \gls{ca}, plus a backup key.
+Listing~\ref{lst:ch9-pinning} plays the attack of Figure~\ref{fig:ch9-mitm} on the loopback interface. The real server has a chain from a root through an issuing \gls{ca} to \texttt{www.example.com}. The attacker's proxy has its own root, \texttt{Inspection Proxy CA}, which issues a certificate for the same name. Three clients connect to both servers as \texttt{www.example.com}. The first trusts only the real root. The trust store of the second also holds the attacker's root. The third has the same store as the second, and pins the key of the issuing \gls{ca} and a backup key. At the end, the attacker tries a trick on the third client: it appends the certificate of the real issuing \gls{ca} to its own chain.
 
-\texttt{PinningTrustManager} extends \texttt{X509ExtendedTrustManager} rather than \texttt{X509TrustManager}, so that it receives the socket. It passes the socket on to the default \gls{pkix} trust manager, which checks the chain and the host name, and then looks for a pinned key in the chain. The pin is checked after \gls{pkix}, never instead of it.
+\texttt{PinningTrustManager} extends \texttt{X509ExtendedTrustManager} rather than \texttt{X509TrustManager}, so that it receives the socket. It passes the socket on to the default \gls{pkix} trust manager, which checks the chain and the host name. Only then does it look for a pinned key. The pin is checked after \gls{pkix}, never instead of it.
+
+The pin must be looked up in the right place. A server may send any certificates it likes, and \gls{pkix} ignores the ones that it does not need. A client that searches the certificates \emph{as they were sent} therefore finds the pinned key in the appended certificate and accepts the attacker. OkHttp had this bug until 2016 (CVE-2016-2402). The method \texttt{validPath} avoids it: a \texttt{CertPathBuilder} builds the path from the server's certificate to a trusted root, in which every certificate has signed the one before it, and only the keys of that path count.
 
 \captionof{listing}{A man in the middle with a rogue root in the trust store, stopped by a pin on the issuing CA's key}
 \label{lst:ch9-pinning}
@@ -2424,14 +2426,24 @@ import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.security.cert.CertPathBuilder;
+import java.security.cert.CertStore;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
+import java.security.cert.CollectionCertStoreParameters;
+import java.security.cert.PKIXBuilderParameters;
+import java.security.cert.PKIXCertPathBuilderResult;
+import java.security.cert.TrustAnchor;
+import java.security.cert.X509CertSelector;
 import java.security.cert.X509Certificate;
 import java.security.spec.ECGenParameterSpec;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -2462,7 +2474,7 @@ public class CertificatePinning {
             MessageDigest.getInstance("SHA-256").digest(key.getEncoded()));
     }
 
-    /** Runs the normal PKIX checks first, then requires a pinned key in the chain. */
+    /** Runs the normal PKIX checks, then requires a pinned key in the valid path. */
     static class PinningTrustManager extends X509ExtendedTrustManager {
         final X509ExtendedTrustManager pkix;
         final Set<String> pins;
@@ -2472,17 +2484,37 @@ public class CertificatePinning {
             this.pins = pins;
         }
 
-        void checkPins(X509Certificate[] chain) throws CertificateException {
-            for (X509Certificate c : chain) {
-                try {
+        void checkPins(X509Certificate[] sent) throws CertificateException {
+            try {
+                for (Certificate c : validPath(sent)) {
                     if (pins.contains(pin(c.getPublicKey()))) {
                         return;
                     }
-                } catch (Exception e) {
-                    throw new CertificateException(e);
                 }
+            } catch (Exception e) {
+                throw new CertificateException(e);
             }
-            throw new CertificateException("no pinned public key in the chain");
+            throw new CertificateException("no pinned public key in the path");
+        }
+
+        /** The path from the server's certificate to a root, without extras. */
+        List<Certificate> validPath(X509Certificate[] sent) throws Exception {
+            Set<TrustAnchor> anchors = new HashSet<>();
+            for (X509Certificate root : pkix.getAcceptedIssuers()) {
+                anchors.add(new TrustAnchor(root, null));
+            }
+            X509CertSelector server = new X509CertSelector();
+            server.setCertificate(sent[0]);
+            PKIXBuilderParameters params = new PKIXBuilderParameters(anchors, server);
+            params.addCertStore(CertStore.getInstance("Collection",
+                new CollectionCertStoreParameters(List.of(sent))));
+            params.setRevocationEnabled(false);  // the trust manager's task
+            PKIXCertPathBuilderResult result = (PKIXCertPathBuilderResult)
+                CertPathBuilder.getInstance("PKIX").build(params);
+            List<Certificate> path =
+                new ArrayList<>(result.getCertPath().getCertificates());
+            path.add(result.getTrustAnchor().getTrustedCert());
+            return path;
         }
 
         @Override
@@ -2554,7 +2586,8 @@ public class CertificatePinning {
 
     /** A TLS server with the given key and chain; returns its port. */
     static int server(PrivateKey key, X509Certificate... chain) throws Exception {
-        KeyStore ks = KeyStore.getInstance("PKCS12");
+        // a PKCS12 store refuses the attacker's false chain; JKS does not check it
+        KeyStore ks = KeyStore.getInstance("JKS");
         ks.load(null, null);
         ks.setKeyEntry("server", key, PW, chain);
         KeyManagerFactory kmf = KeyManagerFactory.getInstance(
@@ -2634,6 +2667,8 @@ public class CertificatePinning {
         X509Certificate fake = issue("CN=www.example.com", evilKeys.getPublic(),
             "CN=Inspection Proxy CA", evilRoot.getPrivate(), false);
         int attacker = server(evilKeys.getPrivate(), fake, rogue);
+        // the real CA's certificate is public: the attacker appends it as a decoy
+        int decoy = server(evilKeys.getPrivate(), fake, rogue, ca);
 
         // pin the issuing CA's key, and a backup key kept offline for a new CA
         Set<String> pins = Set.of(pin(caKeys.getPublic()), pin(ecKeys().getPublic()));
@@ -2651,6 +2686,7 @@ public class CertificatePinning {
         System.out.println("rogue CA added, issuing CA's key pinned");
         System.out.println("  real server : " + connect(pinned, genuine));
         System.out.println("  attacker    : " + connect(pinned, attacker));
+        System.out.println("  with decoy  : " + connect(pinned, decoy));
     }
 }
 \end{minted}
@@ -2667,7 +2703,8 @@ rogue CA added to the trust store
   attacker    : accepted
 rogue CA added, issuing CA's key pinned
   real server : accepted
-  attacker    : rejected: no pinned public key in the chain
+  attacker    : rejected: no pinned public key in the path
+  with decoy  : rejected: no pinned public key in the path
 \end{minted}
 
 The output in Listing~\ref{lst:ch9-pinning-output} reads as follows:
@@ -2677,6 +2714,7 @@ The output in Listing~\ref{lst:ch9-pinning-output} reads as follows:
     \item \textbf{A clean trust store} rejects the attacker's chain with the familiar message: no trust anchor vouches for its root.
     \item \textbf{With the rogue root installed}, the attacker's chain is valid and its name matches, so the client accepts it. This is what a company proxy or malware relies on.
     \item \textbf{With the pin}, the same trust store still accepts the real server, whose chain holds the issuing \gls{ca}'s key, and rejects the attacker, whose chain does not.
+    \item \textbf{With the decoy}, the attacker sends the real issuing \gls{ca}'s certificate too, but that certificate did not sign anything in the attacker's path, so the client still rejects it. With a search over the certificates as sent, a test run of the same program accepted this chain.
 \end{itemize}
 
 \subsubsection{Other Defences}

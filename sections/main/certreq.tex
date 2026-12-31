@@ -21,7 +21,7 @@
 
 A \gls{ca} rarely makes the keys it certifies. The subject makes its own key pair, keeps the private key, and sends the public key to the \gls{ca} in a \emph{certification request}, often called a \gls{csr}. The \gls{ca} answers with a certificate, or with a refusal. This exchange is the start of a certificate's life, and the same kind of message comes back when the certificate is renewed, when the key is replaced and when the certificate is revoked. This chapter covers the messages of that life and the protocols that carry them.
 
-Two request formats exist. \gls{pkcs}~\#10 is a public key and a name, signed with the matching private key. \gls{crmf} is richer: it lets the requester propose more of the certificate, and it can prove possession of keys that cannot sign. Around them are the protocols. \gls{cmp} manages the whole life of a certificate with messages of its own; \gls{cmc} wraps requests in \gls{cms}; \gls{est} enrols devices over \gls{https}; \gls{scep} is an older protocol that many devices still speak; and \gls{acme}, covered in Section~\ref{sec:ch9-acme}, automates certificates for web servers.
+Two request formats exist. \gls{pkcs}~\#10 is a public key and a name, signed with the matching private key. \gls{crmf} is richer: it lets the requester propose more of the certificate, and it can prove possession of keys that cannot sign. Around them are the protocols. \gls{cmp} manages the whole life of a certificate with messages of its own, and \gls{cmc} wraps requests in \gls{cms}. \gls{est} enrols devices over \gls{https}, and \gls{scep} is an older protocol that many devices still speak. \gls{acme}, covered in Section~\ref{sec:ch9-acme}, automates certificates for web servers.
 
 The chapter starts with what a \gls{ca} must check before it issues a certificate. It then builds a \gls{pkcs}~\#10 request with \texttt{keytool}, reads it byte by byte with the \gls{jdk} alone, and builds one with \gls{bc}, with a \gls{ca} that applies its own policy to what was requested. \gls{crmf} follows, with its four kinds of proof of possession, and then a complete \gls{cmp} enrolment, a short look at \gls{cmc} and \gls{scep}, and an \gls{est} client talking to a small \gls{est} server. The post-quantum section shows what changes when the key to be certified is an \gls{mlkem} key, which cannot sign its own request.
 
@@ -31,7 +31,7 @@ The chapter starts with what a \gls{ca} must check before it issues a certificat
 A certificate is the \gls{ca}'s signed statement that a public key belongs to a subject (Section~\ref{sec:ch9-structure}). Before it makes that statement, the \gls{ca}, or a \gls{ra} that works for it, answers three questions (Figure~\ref{fig:ch12-roles}):
 
 \begin{itemize}
-    \item \textbf{Who is asking, and may they have this name?} The request names a subject, but anyone can write any name. The \gls{ca} authenticates the requester by other means: a password or one-time code given out of band, an existing certificate, a \gls{tls} client certificate, a person checking papers, or for web servers a proof of control of the domain (Section~\ref{sec:ch9-acme}). This is usually the hardest part, and the request formats leave it to the protocol around them.
+    \item \textbf{Who is asking, and may they have this name?} The request names a subject, but anyone can write any name. The \gls{ca} authenticates the requester by other means: a password or one-time code given out of band, an existing certificate, a \gls{tls} client certificate or a person checking papers. For web servers it asks for a proof of control of the domain (Section~\ref{sec:ch9-acme}). This is usually the hardest part, and the request formats leave it to the protocol around them.
     \item \textbf{Does the requester hold the private key?} This is \gls{pop}. Without it, someone could ask for a certificate for another person's public key under their own name. They cannot sign or decrypt with that key, but they could, for example, claim another person's signed documents as their own, because the signatures verify under a certificate that names them. \gls{rfc}~9810 requires \glspl{ca} to check \gls{pop} by some means, and \gls{nist} SP~800-57 Part~1 asks for it at key registration.
     \item \textbf{What goes into the certificate?} The requester may propose names and extensions, but the \gls{ca} decides. Its policy sets the validity, the key usage, which names it has verified and whether the certificate may sign other certificates. A \gls{ca} that copies a request into a certificate is issuing whatever the requester wanted.
 \end{itemize}
@@ -61,7 +61,7 @@ A certificate is the \gls{ca}'s signed statement that a public key belongs to a 
 \end{tikzpicture}
 \end{figure}
 
-The \gls{ra} and the \gls{ca} may be one program or two. A large \gls{pki} often has many \glspl{ra}, one per site or per kind of device, that check requests and pass the approved ones to one \gls{ca}, which keeps its key in an \gls{hsm} and never talks to end entities. The \gls{ra} then vouches for the \gls{pop} it checked, which \gls{crmf} calls \texttt{raVerified}.
+The \gls{ra} and the \gls{ca} may be one program or two. A large \gls{pki} often has many \glspl{ra}, one per site or per kind of device, that check requests and pass the approved ones to one \gls{ca}. The \gls{ca} keeps its key in an \gls{hsm} and never talks to end entities. The \gls{ra} then vouches for the \gls{pop} it checked, which \gls{crmf} calls \texttt{raVerified}.
 
 The requests come back throughout the certificate's life. \emph{Renewal} gets a new certificate for the same key, \emph{rekey} or key update gets one for a new key, often authenticated with the old certificate, and \emph{revocation} asks the \gls{ca} to end a certificate early (Section~\ref{sec:revocation}). Short lifetimes make these frequent: public \gls{tls} certificates are limited to 200 days in 2026 and will be limited to 47 days in 2029 (Table~\ref{tab:ch9-lifetimes}), so the requests must be automated. Table~\ref{tab:ch12-formats} lists the formats and protocols of this chapter.
 
@@ -152,12 +152,12 @@ The signature is made with the private key that matches \texttt{subjectPKInfo}, 
 
 Attributes carry everything else. The \texttt{extensionRequest} attribute holds X.509 extensions the subject would like in its certificate, most often the \gls{san} with the host names of a server (Section~\ref{sec:ch9-ext}). The \texttt{challengePassword} attribute is a password that some \glspl{ca} use to authenticate a later revocation request, and that \gls{scep} and \gls{est} use for their own purposes (Sections~\ref{sec:ch12-cmc} and~\ref{sec:ch12-est}). The attributes are inside the signed body, so they cannot be changed in transit, but they are not encrypted: a password in a request can be read by anyone who sees it.
 
-\gls{pkcs}~\#10 has one limit that matters more and more. The request must be signed with the key it certifies, so it works only for keys that can sign. An \gls{rsa} key meant only for encryption, an X25519 or \gls{ecdh} key, and an \gls{mlkem} key cannot make the signature. For \gls{rsa} and elliptic curve keys, the usual way out is to sign anyway: \gls{nist} SP~800-57 Part~1 Rev.~5 (Sections~5.2 and~8.1.5.1.1.2) allows the private key of a key-establishment pair to sign its own first certificate request, although it calls this not the preferred method, and a key in its \emph{pre-activation} state may be used for nothing else. The \gls{bc} \gls{fips} provider normally refuses to use one \gls{rsa} modulus both to sign and to decrypt; setting the system property \texttt{org.bouncycastle.rsa.allow\_multi\_use} to \texttt{true} lifts that block. For X25519 and \gls{mlkem} keys, signing is not possible at all, which is why \gls{crmf} (Section~\ref{sec:ch12-crmf}) and the post-quantum mechanisms of Section~\ref{sec:ch12-pq} exist.
+\gls{pkcs}~\#10 has one limit that matters more and more. The request must be signed with the key it certifies, so it works only for keys that can sign. An \gls{rsa} key meant only for encryption, an X25519 or \gls{ecdh} key, and an \gls{mlkem} key cannot make the signature. For \gls{rsa} and elliptic curve keys, the usual way out is to sign anyway. \gls{nist} SP~800-57 Part~1 Rev.~5 (Sections~5.2 and~8.1.5.1.1.2) allows the private key of a key-establishment pair to sign its own first certificate request, although it calls this not the preferred method. A key in its \emph{pre-activation} state may be used for nothing else. The \gls{bc} \gls{fips} provider normally refuses to use one \gls{rsa} modulus both to sign and to decrypt; setting the system property \texttt{org.bouncycastle.rsa.allow\_multi\_use} to \texttt{true} lifts that block. For X25519 and \gls{mlkem} keys, signing is not possible at all, which is why \gls{crmf} (Section~\ref{sec:ch12-crmf}) and the post-quantum mechanisms of Section~\ref{sec:ch12-pq} exist.
 
 \subsubsection{Requests with keytool and the JDK}
 \label{sec:ch12-keytool}
 
-The \gls{jdk} has no public \gls{api} for \gls{pkcs}~\#10. Its implementation, \texttt{sun.security.pkcs10.PKCS10}, is internal and not exported by the \texttt{java.base} module, so programs should not use it. What the \gls{jdk} offers is \texttt{keytool} (Section~\ref{sec:ch10-keytool}): \texttt{-certreq} writes a request for a key in a key store, \texttt{-printcertreq} shows one, and \texttt{-gencert} lets a key in another store act as a small \gls{ca} and sign a certificate from a request. Listing~\ref{lst:ch12-keytool} goes through a whole enrolment: a \gls{ca} key, a key for Alice, her request with a \gls{san}, the certificate, and the reply installed next to her key.
+The \gls{jdk} has no public \gls{api} for \gls{pkcs}~\#10. Its implementation, \texttt{sun.security.pkcs10.PKCS10}, is internal and not exported by the \texttt{java.base} module, so programs should not use it. What the \gls{jdk} offers is \texttt{keytool} (Section~\ref{sec:ch10-keytool}). \texttt{-certreq} writes a request for a key in a key store, and \texttt{-printcertreq} shows one. \texttt{-gencert} lets a key in another store act as a small \gls{ca} and sign a certificate from a request. Listing~\ref{lst:ch12-keytool} goes through a whole enrolment: a \gls{ca} key, a key for Alice, her request with a \gls{san}, the certificate, and the reply installed next to her key.
 
 \captionof{listing}{A PKCS \#10 request from keytool, signed by a keytool CA and installed as a reply (Java 25.0.5.1)}
 \label{lst:ch12-keytool}
@@ -382,7 +382,7 @@ The request is 300 bytes (Listing~\ref{lst:ch12-byhand-output}). \texttt{keytool
 
 \gls{bc} builds requests with \texttt{PKCS10CertificationRequestBuilder}, or \texttt{JcaPKCS10CertificationRequestBuilder} for \gls{jca} keys, in the \texttt{org.bouncycastle.pkcs} package of \texttt{bcpkix}. Attributes are added with \texttt{addAttribute}; for the extension request, an \texttt{ExtensionsGenerator} collects the extensions. The builder signs with a \texttt{ContentSigner}, as in Section~\ref{sec:ch7-bc}, and \texttt{PKCS10CertificationRequest} parses a request and checks its signature with a \texttt{ContentVerifierProvider}.
 
-Listing~\ref{lst:ch12-pkcs10} plays both parts. Alice asks for two names, one of them in a domain that is not hers, and for \texttt{basicConstraints} with \texttt{cA} set, which would let her issue certificates for anyone. She also adds a challenge password. The \gls{ca} verifies the signature, lists the attributes and then decides extension by extension: it keeps the name in its own domain, drops the other one, ignores the request to be a \gls{ca}, and sets the key usage itself. Last, one bit of the subject is flipped, to show that the signature catches it.
+Listing~\ref{lst:ch12-pkcs10} plays both parts. Alice asks for two names, one of them in a domain that is not hers, and for \texttt{basicConstraints} with \texttt{cA} set, which would let her issue certificates for anyone. She also adds a challenge password. The \gls{ca} verifies the signature, lists the attributes and then decides extension by extension. It keeps the name in its own domain, drops the other one, ignores the request to be a \gls{ca}, and sets the key usage itself. Last, one bit of the subject is flipped, to show that the signature catches it.
 
 \captionof{listing}{A PKCS \#10 request with extension requests, and a CA that applies its policy (Bouncy Castle)}
 \label{lst:ch12-pkcs10}
@@ -570,7 +570,7 @@ SubsequentMessage ::= INTEGER { encrCert (0), challengeResp (1) }
 
 \textbf{The template.} Every field of \texttt{CertTemplate} is optional. The requester fills in what it wants to propose, normally the subject, the public key and some extensions, and may even propose a validity. As with \gls{pkcs}~\#10, the \gls{ca} decides. The \texttt{certReqId} is the requester's own number for the request, so that a response, which may answer several requests at once, can be matched to it.
 
-\textbf{Controls and registration information.} The \texttt{controls} affect how the certificate is issued and are part of the request that the \gls{pop} signature covers. \gls{rfc}~4211 defines six: \texttt{regToken}, a one-time value that the \gls{ca} gave the subject out of band to authorise the request; \texttt{authenticator}, a long-lived secret for the same purpose; \texttt{pkiPublicationInfo}, whether and where to publish the certificate; \texttt{pkiArchiveOptions}, the private key itself, encrypted, for a \gls{ca} that archives decryption keys; \texttt{oldCertID}, the certificate that this request replaces; and \texttt{protocolEncrKey}, a key with which the \gls{ca} should encrypt its response. The \texttt{regInfo} field carries information that is not signed, such as details for the \gls{ra}.
+\textbf{Controls and registration information.} The \texttt{controls} affect how the certificate is issued and are part of the request that the \gls{pop} signature covers. \gls{rfc}~4211 defines six. Two authorise the request: \texttt{regToken}, a one-time value that the \gls{ca} gave the subject out of band, and \texttt{authenticator}, a long-lived secret. \texttt{pkiPublicationInfo} says whether and where to publish the certificate, and \texttt{oldCertID} names the certificate that this request replaces. \texttt{pkiArchiveOptions} holds the private key itself, encrypted, for a \gls{ca} that archives decryption keys. \texttt{protocolEncrKey} is a key with which the \gls{ca} should encrypt its response. The \texttt{regInfo} field carries information that is not signed, such as details for the \gls{ra}.
 
 \textbf{Proof of possession.} The \texttt{popo} field is where \gls{crmf} differs most from \gls{pkcs}~\#10 (Table~\ref{tab:ch12-pop}).
 
@@ -591,7 +591,7 @@ encryptedKey & any decryption key & The private key itself, encrypted to the CA,
 \end{tabular}
 \end{table}
 
-The \emph{indirect} method is the one that \gls{rfc}~9810 recommends for keys that cannot sign, because it needs no extra messages: the response carries the encrypted certificate, and the confirmation that \gls{cmp} sends anyway carries the proof (Figure~\ref{fig:ch12-pop}). The \gls{ca} must not publish the certificate until the confirmation arrives; otherwise the requester could fetch it from a directory or a Certificate Transparency log without decrypting anything. The old \texttt{thisMessage} choice, which sent the private key unprotected inside the request, is deprecated, and so is the \texttt{dhMAC} choice of \gls{rfc}~2875, which relies on SHA-1.
+The \emph{indirect} method is the one that \gls{rfc}~9810 recommends for keys that cannot sign, because it needs no extra messages. The response carries the encrypted certificate, and the confirmation that \gls{cmp} sends anyway carries the proof (Figure~\ref{fig:ch12-pop}). The \gls{ca} must not publish the certificate until the confirmation arrives; otherwise the requester could fetch it from a directory or a Certificate Transparency log without decrypting anything. The old \texttt{thisMessage} choice, which sent the private key unprotected inside the request, is deprecated, and so is the \texttt{dhMAC} choice of \gls{rfc}~2875, which relies on SHA-1.
 
 \begin{figure}[htbp]
 \caption{Proof of possession for a signing key is a signature in the request (left). For a key that can only decrypt or decapsulate, the CA sends the certificate encrypted to it, and the requester proves possession by returning the certificate's hash (right)}
@@ -643,9 +643,9 @@ The \emph{indirect} method is the one that \gls{rfc}~9810 recommends for keys th
 
 On the other side, \texttt{JcaCertificateRequestMessage} parses a request, tells which \gls{pop} it carries, and checks a signature \gls{pop} with \texttt{isValidSigningKeyPOP}, with or without the shared secret.
 
-The \gls{mac} of the PKMAC case is the \emph{password-based MAC} of \gls{rfc}~4211: a one-way function applied many times to the password and a salt gives a key, which then computes an \gls{hmac}. \gls{rfc}~9045 updated its algorithms: implementations must support SHA-256 as the one-way function and HMAC-SHA256 as the \gls{mac}, the iteration count should be as large as the server can afford, typically at least 10,000, and the secret should be used for nothing else. \gls{bc}'s \texttt{PKMACBuilder} still defaults to the algorithms of 2005: SHA-1, HMAC-SHA1, 1,000 iterations and a 20-byte salt, which we found by printing its parameters. The parameters travel with the \gls{mac}, so the receiver needs no configuration, but the sender should set them explicitly, with a \texttt{PBMParameter}.
+The \gls{mac} of the PKMAC case is the \emph{password-based MAC} of \gls{rfc}~4211: a one-way function applied many times to the password and a salt gives a key, which then computes an \gls{hmac}. \gls{rfc}~9045 updated its algorithms: implementations must support SHA-256 as the one-way function and HMAC-SHA256 as the \gls{mac}. The iteration count should be as large as the server can afford, typically at least 10,000, and the secret should be used for nothing else. \gls{bc}'s \texttt{PKMACBuilder} still defaults to the algorithms of 2005: SHA-1, HMAC-SHA1, 1,000 iterations and a 20-byte salt, as its parameters show when they are printed. The parameters travel with the \gls{mac}, so the receiver needs no configuration, but the sender should set them explicitly, with a \texttt{PBMParameter}.
 
-Listing~\ref{lst:ch12-crmf} makes four requests, one for each case: an \gls{ec} signing key with a subject and a \texttt{regToken} control; a second \gls{ec} key with no subject, authenticated by a PKMAC with the parameters of \gls{rfc}~9045; an \gls{rsa} key with \texttt{encrCert}; and an X25519 key with \texttt{encrCert} under \texttt{keyAgreement}. The \gls{ra} part parses each one and checks what can be checked at this point.
+Listing~\ref{lst:ch12-crmf} makes four requests, one for each case. The first is for an \gls{ec} signing key with a subject and a \texttt{regToken} control. The second is for another \gls{ec} key with no subject, authenticated by a PKMAC with the parameters of \gls{rfc}~9045. The last two are for an \gls{rsa} key with \texttt{encrCert}, and an X25519 key with \texttt{encrCert} under \texttt{keyAgreement}. The \gls{ra} part parses each one and checks what can be checked at this point.
 
 \captionof{listing}{CRMF requests with the four kinds of proof of possession, checked by an RA (Bouncy Castle)}
 \label{lst:ch12-crmf}
@@ -852,7 +852,7 @@ The \texttt{transactionID} is the same in all the messages of one exchange. Each
 \textbf{Protection.} \gls{cmp} does not rely on the transport for security: each message is protected on its own, so it can pass through proxies, \glspl{ra} and files without losing it. The protection covers the \gls{der} of a \texttt{ProtectedPart}, the header and the body, and is one of two kinds:
 
 \begin{itemize}
-    \item \textbf{A signature} with a key that already has a certificate: the end entity's current certificate for updates and revocation, a certificate from the manufacturer for a device's first enrolment, or the \gls{ca}'s or \gls{ra}'s own certificate in a response. The certificates needed to check it go in \texttt{extraCerts}.
+    \item \textbf{A signature} with a key that already has a certificate. For updates and revocation that is the end entity's current certificate, for a device's first enrolment a certificate from the manufacturer, and in a response the \gls{ca}'s or \gls{ra}'s own. The certificates needed to check it go in \texttt{extraCerts}.
     \item \textbf{A \gls{mac}} with a secret shared in advance, for a first enrolment when the end entity has nothing else. The \gls{ca} hands out a reference number and a secret, for example on paper or through a web portal; the end entity puts the reference in \texttt{senderKID}, so the \gls{ca} knows which secret to use. \gls{rfc}~9481 allows the old \texttt{PasswordBasedMac} of \gls{crmf} and recommends PBMAC1 instead, the \gls{mac} of \gls{pkcs}~\#5 (\gls{rfc}~8018), which derives the \gls{mac} key with \gls{pbkdf}2 (Section~\ref{sec:ch6-pbkdf2}) and then computes an \gls{hmac}. Its \gls{oid} is 1.2.840.113549.1.5.14.
 \end{itemize}
 
@@ -920,7 +920,7 @@ Others & krr (9), krp (10); ccr (13), ccp (14); genm (21), genp (22); error (23)
 
 \textbf{CMP with Bouncy Castle.} \texttt{ProtectedPKIMessageBuilder} builds a message from the header fields and a body, and \texttt{build} protects it with a \texttt{MacCalculator} or a \texttt{ContentSigner}. On the receiving side, \texttt{ProtectedPKIMessage} checks the protection. The bodies have their own builders: \texttt{CertificateReqMessagesBuilder} for a request, \texttt{CertificateRepMessageBuilder} and \texttt{CertificateResponseBuilder} for a response, and \texttt{CertificateConfirmationContentBuilder} for the confirmation. PBMAC1 is in \texttt{org.bouncycastle.pkcs.jcajce}: \texttt{JcePBMac1CalculatorBuilder} computes it and \texttt{JcePBMac1CalculatorProviderBuilder} verifies it.
 
-Listing~\ref{lst:ch12-cmp} runs a whole enrolment in memory, with every message protected by PBMAC1 with HMAC-SHA256 and 10,000 iterations. Alice sends an \texttt{ir} with a signature \gls{pop}; the \gls{ca} checks the \gls{mac} and the \gls{pop}, issues a certificate and sends it in an \texttt{ip} with its own certificate in \texttt{caPubs}; Alice checks the reply and confirms; the \gls{ca} checks the hash and sends \texttt{pkiconf}. Before the real request, an attacker sends the same request protected with a guessed secret.
+Listing~\ref{lst:ch12-cmp} runs a whole enrolment in memory, with every message protected by PBMAC1 with HMAC-SHA256 and 10,000 iterations. Alice sends an \texttt{ir} with a signature \gls{pop}. The \gls{ca} checks the \gls{mac} and the \gls{pop}, issues a certificate and sends it in an \texttt{ip} with its own certificate in \texttt{caPubs}. Alice checks the reply and confirms, and the \gls{ca} checks the hash and sends \texttt{pkiconf}. Before the real request, an attacker sends the same request protected with a guessed secret.
 
 \captionof{listing}{A CMP enrolment protected by PBMAC1: ir, ip, certConf and pkiconf (Bouncy Castle)}
 \label{lst:ch12-cmp}
@@ -1125,25 +1125,25 @@ pkiConf    251 bytes, body 19, PBMAC1 true, MAC valid true
 \end{minted}
 \end{listing}
 
-The forged request has the same size and structure as the real one, but its \gls{mac} does not verify (Listing~\ref{lst:ch12-cmp-output}), so the \gls{ca} rejects it before it looks at the body. Each message then checks out in turn: the \gls{pop} signature in the request, the transaction and the nonce in the response, the certificate under the \gls{ca} certificate from \texttt{caPubs}, and the 48-byte hash in the confirmation, SHA-384 because the certificate is signed with SHA384withECDSA. The header and the protection cost about 250 bytes in every message: \texttt{pkiconf}, whose body is empty, is 251 bytes.
+The forged request has the same size and structure as the real one, but its \gls{mac} does not verify (Listing~\ref{lst:ch12-cmp-output}), so the \gls{ca} rejects it before it looks at the body. Each message then checks out in turn: the \gls{pop} signature in the request, the transaction and the nonce in the response, the certificate under the \gls{ca} certificate from \texttt{caPubs}, and the 48-byte hash in the confirmation. The hash is SHA-384 because the certificate is signed with SHA384withECDSA. The header and the protection cost about 250 bytes in every message: \texttt{pkiconf}, whose body is empty, is 251 bytes.
 
-Two details of \gls{bc}~1.87 are worth knowing. \texttt{ProtectedPKIMessage.hasPasswordBasedMacProtection()} returns \texttt{true} only for the old \texttt{PasswordBasedMac}, not for PBMAC1, so the program checks the \gls{oid} of the protection algorithm instead. And \texttt{CertificateReqMessagesBuilder.build()} empties the builder's list of requests, so the program builds the body once and uses it for both messages.
+Two details of \gls{bc}~1.87 are worth knowing. The method \texttt{hasPasswordBasedMacProtection()} of \texttt{ProtectedPKIMessage} returns \texttt{true} only for the old \texttt{PasswordBasedMac}, not for PBMAC1, so the program checks the \gls{oid} of the protection algorithm instead. And \texttt{CertificateReqMessagesBuilder.build()} empties the builder's list of requests, so the program builds the body once and uses it for both messages.
 
 Trusting the \gls{ca} certificate from \texttt{caPubs} is safe here only because the message that carries it is protected with the secret that Alice got out of band: an attacker without the secret cannot send her a different \gls{ca}. When the protection is a signature instead, the end entity must already trust the signer by other means.
 
 \subsection{CMC and SCEP}
 \label{sec:ch12-cmc}
 
-\textbf{CMC.} \gls{cmc} carries the same requests as \gls{cmp}, \gls{pkcs}~\#10 or \gls{crmf}, but wraps them in \gls{cms} instead of messages of its own: a request is a \texttt{SignedData} whose content holds the requests and a list of controls, and the response is a \texttt{SignedData} with the certificates. Encryption, where needed, is a \gls{cms} \texttt{EnvelopedData}. It was written for products that already spoke \gls{cms}, and it is used mostly by enterprise \glspl{ca}, for example the Microsoft certificate services, and by \gls{est}'s optional \texttt{/fullcmc} operation.
+\textbf{CMC.} \gls{cmc} carries the same requests as \gls{cmp}, \gls{pkcs}~\#10 or \gls{crmf}, but wraps them in \gls{cms} instead of messages of its own. A request is a \texttt{SignedData} whose content holds the requests and a list of controls, and the response is a \texttt{SignedData} with the certificates. Encryption, where needed, is a \gls{cms} \texttt{EnvelopedData}. It was written for products that already spoke \gls{cms}, and it is used mostly by enterprise \glspl{ca}, for example the Microsoft certificate services, and by \gls{est}'s optional \texttt{/fullcmc} operation.
 
-In July 2026, \gls{rfc}~10002 (the protocol), \gls{rfc}~10003 (transport over \gls{http}, files and mail) and \gls{rfc}~10004 (compliance) replaced \gls{rfc}~5272, 5273, 5274 and their update \gls{rfc}~6402. The new versions add \texttt{AuthEnvelopedData}, so that a request or an archived private key can be encrypted with authenticated encryption such as \gls{aes}-\gls{gcm}; replace SHA-1 with HMAC-SHA256 in the proof of possession for encryption keys; and give a worked example of proof of possession for a \gls{kem} certificate (Appendix~B.3 of \gls{rfc}~10002). \gls{bc} has \gls{cmc} at the \gls{asn1} level, in \texttt{org.bouncycastle.asn1.cmc}; the \gls{jdk} has nothing.
+In July 2026, \gls{rfc}~10002 (the protocol), \gls{rfc}~10003 (transport over \gls{http}, files and mail) and \gls{rfc}~10004 (compliance) replaced \gls{rfc}~5272, 5273, 5274 and their update \gls{rfc}~6402. The new versions add \texttt{AuthEnvelopedData}, so that a request or an archived private key can be encrypted with authenticated encryption such as \gls{aes}-\gls{gcm}. They also replace SHA-1 with HMAC-SHA256 in the proof of possession for encryption keys. Appendix~B.3 of \gls{rfc}~10002 gives a worked example of proof of possession for a \gls{kem} certificate. \gls{bc} has \gls{cmc} at the \gls{asn1} level, in \texttt{org.bouncycastle.asn1.cmc}; the \gls{jdk} has nothing.
 
 \textbf{SCEP.} \gls{scep} was designed by Cisco around 2000 for routers and is still common in mobile device management, where it enrols phones and laptops, and in network equipment. It was published as \gls{rfc}~8894 only in 2020, as an informational document, not a standard. A request is a \gls{pkcs}~\#10 request, encrypted in a \gls{cms} \texttt{EnvelopedData} to the \gls{ca} and signed in a \texttt{SignedData}. Before it has a certificate, the client signs with a self-signed one. It authenticates with the \texttt{challengePassword} attribute of the request, a secret that the \gls{ca} hands out and that \gls{rfc}~8894 recommends to be single use. The messages are few: \texttt{PKCSReq} and \texttt{RenewalReq} ask for a certificate, \texttt{CertPoll} asks whether a pending request is done, \texttt{GetCert} and \texttt{GetCRL} fetch a certificate or a \gls{crl}, and \texttt{GetCACaps} asks which algorithms the server supports. \gls{rfc}~8894 brought \gls{aes} and SHA-2 to a protocol that had used \gls{des} and \gls{md5}, but the design is old. The challenge password is protected only by the encryption to the \gls{ca}, the client cannot prove possession of a key that cannot sign, and there is no post-quantum work. Use it where devices support nothing else, and prefer \gls{est} or \gls{cmp} for new systems. \gls{bc} and the \gls{jdk} do not implement \gls{scep}.
 
 \subsection{Enrolment over Secure Transport}
 \label{sec:ch12-est}
 
-\gls{est} takes the opposite approach to \gls{cmp}: it leaves security to \gls{tls} and keeps the messages simple. \gls{rfc}~7030 (2013) defines it as a few \gls{https} operations under \texttt{/.well-known/est/} (Table~\ref{tab:ch12-est-ops}), with a \gls{pkcs}~\#10 request as the body of a POST and certificates returned as a certs-only \gls{cms} \texttt{SignedData}, a \texttt{SignedData} with certificates and no signers, encoded in base64. \gls{rfc}~8951 (2020) clarified the encoding and the \gls{http} details, and \gls{rfc}~9908 (January 2026) rewrote the description of the \gls{csr} attributes. \gls{rfc}~9148 (2022) runs \gls{est} over \gls{coap} and \gls{dtls} for constrained devices.
+\gls{est} takes the opposite approach to \gls{cmp}: it leaves security to \gls{tls} and keeps the messages simple. \gls{rfc}~7030 (2013) defines it as a few \gls{https} operations under \texttt{/.well-known/est/} (Table~\ref{tab:ch12-est-ops}), with a \gls{pkcs}~\#10 request as the body of a POST. The certificates come back as a certs-only \gls{cms} \texttt{SignedData}, one with certificates and no signers, encoded in base64. \gls{rfc}~8951 (2020) clarified the encoding and the \gls{http} details, and \gls{rfc}~9908 (January 2026) rewrote the description of the \gls{csr} attributes. \gls{rfc}~9148 (2022) runs \gls{est} over \gls{coap} and \gls{dtls} for constrained devices.
 
 \begin{table}[htbp]
 \caption{The operations of EST (RFC 7030), all under the path /.well-known/est/}
@@ -1162,7 +1162,7 @@ fullcmc (POST) & optional & Takes a full CMC request, for anything the simple op
 \end{tabular}
 \end{table}
 
-\textbf{Authentication.} \gls{tls} authenticates the server: the client must check the server's certificate against an \gls{est} trust anchor, configured in advance or obtained with \texttt{cacerts} and confirmed by a person or out of band. The client authenticates with a \gls{tls} client certificate when it has one, for example one installed by the manufacturer or the certificate being renewed, or otherwise with an \gls{http} user name and password, as Basic or Digest authentication, given to it in advance. Figure~\ref{fig:ch12-est} shows both steps.
+\textbf{Authentication.} \gls{tls} authenticates the server: the client must check the server's certificate against an \gls{est} trust anchor, configured in advance or obtained with \texttt{cacerts} and confirmed by a person or out of band. The client authenticates with a \gls{tls} client certificate when it has one, for example one installed by the manufacturer or the certificate being renewed. Otherwise it uses an \gls{http} user name and password given to it in advance, as Basic or Digest authentication. Figure~\ref{fig:ch12-est} shows both steps.
 
 \begin{figure}[htbp]
 \caption{EST in two steps. The client gets the CA certificates and the CSR attributes (left), then sends a PKCS \#10 request over TLS, authenticated with a password or a client certificate (right)}
@@ -1203,13 +1203,13 @@ fullcmc (POST) & optional & Takes a full CMC request, for anything the simple op
 \end{tikzpicture}
 \end{figure}
 
-\textbf{Proof of possession and the TLS session.} The \gls{pkcs}~\#10 signature proves that the client holds the new key, and \gls{tls} proves who the client is, but nothing ties the two together: a client with valid credentials could send a request signed by another device. \gls{rfc}~7030 closes this gap by putting the \gls{tls} session's \texttt{tls-unique} value (\gls{rfc}~5929), taken from the Finished message, into the \texttt{challengePassword} attribute of the request, so that the signature covers a value of this session. A server asks for it by listing \texttt{challengePassword} in its \gls{csr} attributes. \texttt{tls-unique} does not exist in \gls{tls}~1.3, which has a keying material exporter instead. \gls{rfc}~9266 (2022) defines the \texttt{tls-exporter} channel binding for \gls{tls}~1.3, and \gls{rfc}~9148 uses it for \gls{est} over \gls{coap}, but no \gls{rfc} yet does so for \gls{est} over \gls{https}. The \gls{jdk} exports keying material since \gls{jdk}~25, with \texttt{ExtendedSSLSession.exportKeyingMaterialData}, but \gls{bc}'s \gls{est} client has no option to use it. Until a standard says how, an \gls{est} server on \gls{tls}~1.3 has to rely on the client's authentication alone, or require the full \gls{cmc} operation, which has its own way to link identity and possession.
+\textbf{Proof of possession and the TLS session.} The \gls{pkcs}~\#10 signature proves that the client holds the new key, and \gls{tls} proves who the client is, but nothing ties the two together: a client with valid credentials could send a request signed by another device. \gls{rfc}~7030 closes this gap with the \gls{tls} session's \texttt{tls-unique} value (\gls{rfc}~5929), taken from the Finished message. The client puts it into the \texttt{challengePassword} attribute of the request, so that the signature covers a value of this session. A server asks for it by listing \texttt{challengePassword} in its \gls{csr} attributes. \texttt{tls-unique} does not exist in \gls{tls}~1.3, which has a keying material exporter instead. \gls{rfc}~9266 (2022) defines the \texttt{tls-exporter} channel binding for \gls{tls}~1.3, and \gls{rfc}~9148 uses it for \gls{est} over \gls{coap}, but no \gls{rfc} yet does so for \gls{est} over \gls{https}. The \gls{jdk} exports keying material since \gls{jdk}~25, with \texttt{ExtendedSSLSession.exportKeyingMaterialData}, but \gls{bc}'s \gls{est} client has no option to use it. Until a standard says how, an \gls{est} server on \gls{tls}~1.3 has to rely on the client's authentication alone, or require the full \gls{cmc} operation, which has its own way to link identity and possession.
 
-\textbf{CSR attributes.} The \texttt{csrattrs} response is a sequence in which each element is either an \gls{oid} alone, meaning ``include this'', or an attribute with values, meaning ``use these values''. \gls{rfc}~9908 replaced the loose description of \gls{rfc}~7030, under which clients and servers read the same response differently, and its examples use the second form for the key type: Section~5.5 asks for a challenge password, an \gls{ec} key on P-384, a serial number in the subject and ECDSA with SHA-384, in 48 bytes of \gls{der}.
+\textbf{CSR attributes.} The \texttt{csrattrs} response is a sequence in which each element is either an \gls{oid} alone, meaning ``include this'', or an attribute with values, meaning ``use these values''. \gls{rfc}~9908 replaced the loose description of \gls{rfc}~7030, under which clients and servers read the same response differently. Its examples use the second form for the key type: Section~5.5 asks for a challenge password, an \gls{ec} key on P-384, a serial number in the subject and ECDSA with SHA-384, in 48 bytes of \gls{der}.
 
 \textbf{EST with Java.} The \gls{jdk} has no \gls{est} client, but an \gls{est} server needs only \gls{https}, and the \gls{jdk}'s \texttt{com.sun.net.httpserver.HttpsServer} is enough for a test. \gls{bc} has a client in \texttt{org.bouncycastle.est} (in \texttt{bcpkix}): \texttt{JsseESTServiceBuilder} makes an \texttt{ESTService} over \gls{jsse}, whose methods \texttt{getCACerts}, \texttt{getCSRAttributes}, \texttt{simpleEnroll} and \texttt{simpleEnrollPoP} map to the operations; \texttt{JcaHttpAuthBuilder} adds Basic or Digest authentication. It has no server.
 
-Listing~\ref{lst:ch12-est} runs both on one machine. The server has a \gls{tls} certificate from a P-384 \gls{ca} and three operations: \texttt{cacerts}, \texttt{csrattrs}, which returns the example of \gls{rfc}~9908 Section~5.5, and \texttt{simpleenroll}, which requires a password, verifies the request and issues a certificate. The client trusts only the \gls{ca} certificate, which it got out of band, reads the \gls{csr} attributes and follows them: a P-384 key, SHA384withECDSA and a serial number in the subject. It first sends the wrong password. The \gls{bc} client needs the \texttt{realm} of the \texttt{WWW-Authenticate} header in quotes, as the \gls{http} specification requires; without them, it fails to parse the header.
+Listing~\ref{lst:ch12-est} runs both on one machine. The server has a \gls{tls} certificate from a P-384 \gls{ca} and three operations: \texttt{cacerts}, \texttt{csrattrs}, which returns the example of \gls{rfc}~9908 Section~5.5, and \texttt{simpleenroll}, which requires a password and issues a certificate only if the request is signed with its own key and asks for the name of the device that the password belongs to. The client trusts only the \gls{ca} certificate, which it got out of band, reads the \gls{csr} attributes and follows them: a P-384 key, SHA384withECDSA and a serial number in the subject. It first sends the wrong password, and then, with the right one, a request for the name of another device. The \gls{bc} client needs the \texttt{realm} of the \texttt{WWW-Authenticate} header in quotes, as the \gls{http} specification requires; without them, it fails to parse the header.
 
 \captionof{listing}{An EST server built on the JDK's HttpsServer, and the Bouncy Castle EST client}
 \label{lst:ch12-est}
@@ -1228,6 +1228,7 @@ import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
+import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.SecureRandom;
@@ -1247,7 +1248,9 @@ import javax.net.ssl.X509TrustManager;
 import org.bouncycastle.asn1.est.AttrOrOID;
 import org.bouncycastle.asn1.est.CsrAttrs;
 import org.bouncycastle.asn1.pkcs.Attribute;
+import org.bouncycastle.asn1.x500.RDN;
 import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x500.style.BCStyle;
 import org.bouncycastle.asn1.x509.BasicConstraints;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
@@ -1366,7 +1369,9 @@ public class EstEnrol {
         server.createContext(EST + "simpleenroll", ex -> {
             String basic = "Basic " + Base64.getEncoder().encodeToString(
                 (USER + ":" + new String(PASSWORD)).getBytes(StandardCharsets.UTF_8));
-            if (!basic.equals(ex.getRequestHeaders().getFirst("Authorization"))) {
+            String sent = ex.getRequestHeaders().getFirst("Authorization");
+            if (sent == null || !MessageDigest.isEqual(basic.getBytes(
+                    StandardCharsets.UTF_8), sent.getBytes(StandardCharsets.UTF_8))) {
                 ex.getResponseHeaders()
                     .add("WWW-Authenticate", "Basic realm=\"est\"");
                 ex.sendResponseHeaders(401, -1);
@@ -1381,7 +1386,15 @@ public class EstEnrol {
                     new JcaContentVerifierProviderBuilder()
                         .build(csr.getSubjectPublicKeyInfo()));
                 System.out.println("server: " + ((HttpsExchange) ex).getSSLSession()
-                    .getProtocol() + ", user " + USER + ", CSR signature " + pop);
+                    .getProtocol() + ", " + USER + " asks for " + csr.getSubject()
+                    + ", signature " + pop);
+                RDN[] cn = csr.getSubject().getRDNs(BCStyle.CN);
+                if (!pop || cn.length != 1
+                        || !USER.equals(cn[0].getFirst().getValue().toString())) {
+                    ex.sendResponseHeaders(403, -1);     // no proof, or not its name
+                    ex.close();
+                    return;
+                }
                 X509CertificateHolder cert = issue(caName, caKeys.getPrivate(),
                     csr.getSubject(), csr.getPublicKey(), false, null);
                 reply(ex, "application/pkcs7-mime; smime-type=certs-only",
@@ -1443,6 +1456,14 @@ public class EstEnrol {
         } catch (ESTException e) {
             System.out.println("wrong password: HTTP " + e.getStatusCode());
         }
+        try {
+            est.simpleEnroll(false, new JcaPKCS10CertificationRequestBuilder(
+                new X500Name("CN=device-18"), device.getPublic())
+                .build(new JcaContentSignerBuilder(sigAlg).build(device.getPrivate())),
+                new JcaHttpAuthBuilder(USER, PASSWORD).build());
+        } catch (ESTException e) {
+            System.out.println("another name:   HTTP " + e.getStatusCode());
+        }
 
         EnrollmentResponse r = est.simpleEnroll(false, csr,
             new JcaHttpAuthBuilder(USER, PASSWORD).build());
@@ -1467,24 +1488,26 @@ csrattrs:     serialNumber
 csrattrs:     ecdsa-with-SHA384
 client CSR:   CN=device-17,SERIALNUMBER=SN-0042, SHA384withECDSA, no challengePassword
 wrong password: HTTP 401
-server: TLSv1.3, user device-17, CSR signature true
+server: TLSv1.3, device-17 asks for CN=device-18, signature true
+another name:   HTTP 403
+server: TLSv1.3, device-17 asks for CN=device-17,SERIALNUMBER=SN-0042, signature true
 enrolled:     true, CN=device-17,SERIALNUMBER=SN-0042, issued by CN=Demo EST CA
 \end{minted}
 \end{listing}
 
-The client reads the four requirements of the example and follows three (Listing~\ref{lst:ch12-est-output}). It leaves out the challenge password, which in \gls{est} means the \texttt{tls-unique} value, because the connection is \gls{tls}~1.3 and has none. The wrong password gets \gls{http} 401, the right one a certificate that verifies under the \gls{ca} the client trusts. In production, the password would be a one-time value for this device, and the server would check the requested names against the device's record before it issues anything.
+The client reads the four requirements of the example and follows three (Listing~\ref{lst:ch12-est-output}). It leaves out the challenge password, which in \gls{est} means the \texttt{tls-unique} value, because the connection is \gls{tls}~1.3 and has none. The wrong password gets \gls{http} 401. The right password with the name of another device gets \gls{http} 403, although the request is correctly signed: possession of a key does not give a right to a name. The last request gets a certificate that verifies under the \gls{ca} the client trusts. In production, the password would be a one-time value for this device, and the server would check every requested name and extension against the device's record, not only the common name.
 
 \textbf{ACME.} For public \gls{tls} certificates, \gls{acme} (\gls{rfc}~8555) has replaced manual requests. It is covered with the Web \gls{pki} in Section~\ref{sec:ch9-acme}: the client proves control of each domain with a challenge, and then sends a \gls{pkcs}~\#10 request, in base64url, in the \texttt{finalize} call of its order. The \gls{ca} takes only the public key and the names from the request; everything else follows the \gls{ca}'s profile. Renewal Information (\gls{ari}, \gls{rfc}~9773) tells the client when to renew. Inside a company, \gls{acme} also works with a private \gls{ca}, such as Smallstep's \texttt{step-ca} or HashiCorp Vault, which makes it a fourth choice next to \gls{est}, \gls{cmp} and \gls{scep} wherever the clients are servers with domain names.
 
 \subsection{Post-Quantum Certification Requests}
 \label{sec:ch12-pq}
 
-A quantum computer threatens certificate management in three places. With Shor's algorithm (Section~\ref{sec:ch1-pq}), an attacker who recovers a \gls{ca}'s \gls{rsa} or elliptic curve key no longer needs to send any request: it issues certificates itself. The same attack on a requester's key lets it sign requests in the requester's name, or protect \gls{cmp} messages with the requester's certificate, and so renew or revoke certificates that are not its own. And an attacker who records traffic today and breaks its key exchange later (harvest now, decrypt later) reads what was secret in it: the \gls{est} password in an \gls{http} header, a private key that \gls{est}'s \texttt{serverkeygen} sent to the client, or one that \gls{crmf}'s \texttt{pkiArchiveOptions} sent to the \gls{ca}. Grover's algorithm changes less: the hashes in a confirmation and the \glspl{mac} of \gls{cmp} with 256-bit keys keep a large margin, but a password-based \gls{mac} is only as strong as the password, quantum computer or not.
+A quantum computer threatens certificate management in three places. With Shor's algorithm (Section~\ref{sec:ch1-pq}), an attacker who recovers a \gls{ca}'s \gls{rsa} or elliptic curve key no longer needs to send any request: it issues certificates itself. The same attack on a requester's key lets it sign requests in the requester's name, or protect \gls{cmp} messages with the requester's certificate, and so renew or revoke certificates that are not its own. An attacker can also record traffic today, break its key exchange later (harvest now, decrypt later) and read what was secret in it. That can be the \gls{est} password in an \gls{http} header, a private key that \gls{est}'s \texttt{serverkeygen} sent to the client, or one that \gls{crmf}'s \texttt{pkiArchiveOptions} sent to the \gls{ca}. Grover's algorithm changes less: the hashes in a confirmation and the \glspl{mac} of \gls{cmp} with 256-bit keys keep a large margin, but a password-based \gls{mac} is only as strong as the password, quantum computer or not.
 
 \subsubsection{The Standards and Their Support}
 \label{sec:ch12-pq-standards}
 
-Post-quantum keys enter the request formats in two ways. A signature key, \gls{mldsa} (Section~\ref{sec:ch7-pq-mldsa}), \gls{slhdsa} or a composite (Section~\ref{sec:ch7-pq-composite}), needs nothing new: its \texttt{SubjectPublicKeyInfo} and signature identifiers, the same as in certificates (Section~\ref{sec:ch9-pq}), go into a \gls{pkcs}~\#10 or \gls{crmf} request, and the self-signature is the \gls{pop}. An \gls{mlkem} key (Section~\ref{sec:ch8-kem}) cannot sign, so it cannot use the usual \gls{pop}, and new mechanisms were written for it. Table~\ref{tab:ch12-pq-standards} lists them with their status in December 2026.
+Post-quantum keys enter the request formats in two ways. A signature key, \gls{mldsa} (Section~\ref{sec:ch7-pq-mldsa}), \gls{slhdsa} or a composite (Section~\ref{sec:ch7-pq-composite}), needs nothing new. Its \texttt{SubjectPublicKeyInfo} and signature identifiers are the same as in certificates (Section~\ref{sec:ch9-pq}). They go into a \gls{pkcs}~\#10 or \gls{crmf} request, and the self-signature is the \gls{pop}. An \gls{mlkem} key (Section~\ref{sec:ch8-kem}) cannot sign, so it cannot use the usual \gls{pop}, and new mechanisms were written for it. Table~\ref{tab:ch12-pq-standards} lists them with their status in December 2026.
 
 \begin{table}[htbp]
 \caption{Standards for post-quantum certification requests and their status in December 2026}
@@ -1648,7 +1671,7 @@ ML-DSA-65 + ECDSA P-256      2038   3379   5483  true
 \end{minted}
 \end{listing}
 
-An \gls{mldsa}-65 request is about 5.3 kilobytes, 24 times an \gls{ecdsa} one (Listing~\ref{lst:ch12-pq-sizes-output}), and the composite adds only 133 bytes to it. \gls{slhdsa} has the smallest key of all, 50 bytes with its header, but a signature of 7.9 or 17 kilobytes. None of this matters to \gls{https}, but it does to protocols with small messages, such as \gls{est} and \gls{cmp} over \gls{coap}, where a request must be split into blocks, and to devices that build requests in small buffers. A request is made once per certificate, so its size costs bandwidth only at enrolment; it is the certificate, sent in every handshake, that the sizes of Section~\ref{sec:ch9-pq} weigh on.
+An \gls{mldsa}-65 request is about 5.3 kilobytes, 24 times an \gls{ecdsa} one (Listing~\ref{lst:ch12-pq-sizes-output}), and the composite adds only 133 bytes to it. \gls{slhdsa} has the smallest key of all, 50 bytes with its header, but a signature of 7.9 or 17 kilobytes. None of this matters to \gls{https}. It does matter to protocols with small messages, such as \gls{est} and \gls{cmp} over \gls{coap}, where a request must be split into blocks, and to devices that build requests in small buffers. A request is made once per certificate, so its size costs bandwidth only at enrolment; it is the certificate, sent in every handshake, that the sizes of Section~\ref{sec:ch9-pq} weigh on.
 
 \subsubsection{Proof of Possession for ML-KEM Keys}
 \label{sec:ch12-pq-kem}
@@ -1656,7 +1679,7 @@ An \gls{mldsa}-65 request is about 5.3 kilobytes, 24 times an \gls{ecdsa} one (L
 An \gls{mlkem} key can decapsulate, and nothing else, so it can prove possession only by recovering a secret that someone encapsulated to it. Two standards offer two different answers (Figure~\ref{fig:ch12-kem-pop}):
 
 \begin{itemize}
-    \item \textbf{A statement, signed with another key (\gls{rfc}~9883).} The subject already has a signature certificate, for example for \gls{mldsa}. It makes a \gls{pkcs}~\#10 request for its \gls{mlkem} key and signs it with its \gls{mldsa} key, not with the key in the request, and adds a \texttt{privateKeyPossessionStatement} attribute that names the signature certificate by issuer and serial number and may include the certificate itself. The \gls{ca} validates the signature certificate, checks that it names the same subject, and verifies the request with its key. This is not a technical proof: the subject states that it holds the \gls{mlkem} key, and the \gls{ca} trusts the statement because it trusts the signer. \gls{rfc}~9883 therefore forbids using it for signature certificates, which can prove possession themselves, asks for a signature key at least as strong as the \gls{kem} key, and asks the \gls{ca} to revoke every \gls{kem} certificate obtained with a signature certificate that is later compromised. It needs one message and works with \gls{pkcs}~\#10, so with \gls{est} and \gls{acme} too.
+    \item \textbf{A statement, signed with another key (\gls{rfc}~9883).} The subject already has a signature certificate, for example for \gls{mldsa}. It makes a \gls{pkcs}~\#10 request for its \gls{mlkem} key and signs it with its \gls{mldsa} key, not with the key in the request. A \texttt{privateKeyPossessionStatement} attribute names the signature certificate by issuer and serial number and may include the certificate itself. The \gls{ca} validates the signature certificate, checks that it names the same subject, and verifies the request with its key. This is not a technical proof: the subject states that it holds the \gls{mlkem} key, and the \gls{ca} trusts the statement because it trusts the signer. \gls{rfc}~9883 therefore forbids using it for signature certificates, which can prove possession themselves, and asks for a signature key at least as strong as the \gls{kem} key. It also asks the \gls{ca} to revoke every \gls{kem} certificate obtained with a signature certificate that is later compromised. It needs one message and works with \gls{pkcs}~\#10, so with \gls{est} and \gls{acme} too.
     \item \textbf{An encrypted certificate (\gls{rfc}~9810).} The request is a \gls{crmf} request with \texttt{keyEncipherment} and \texttt{encrCert}, as for an \gls{rsa} encryption key in Section~\ref{sec:ch12-crmf}. The \gls{ca} issues the certificate, encrypts it in a \gls{cms} \texttt{EnvelopedData} whose \texttt{KEMRecipientInfo} encapsulates a key to the new \gls{mlkem} public key, and returns it. Only the holder of the private key can decapsulate, decrypt and return the certificate's hash in \texttt{certConf}. This is a real proof, and it needs no other key, which suits a device's first certificate, but it needs \gls{cmp} or \gls{cmc}, not \gls{pkcs}~\#10.
 \end{itemize}
 
@@ -1699,7 +1722,7 @@ An \gls{mlkem} key can decapsulate, and nothing else, so it can prove possession
 \end{tikzpicture}
 \end{figure}
 
-\gls{rfc}~9810 also lets an \gls{mlkem} key protect \gls{cmp} messages, as a signature key would. The verifier encapsulates a secret to the end entity's \gls{mlkem} certificate and sends the ciphertext in a \texttt{KemCiphertextInfo} in the header; the end entity decapsulates it, derives a \gls{mac} key with a \gls{kdf}, and protects its next message with \texttt{id-KemBasedMac} (\gls{oid} 1.2.840.113533.7.66.16). It costs one more round trip, since the \gls{ca} must send the ciphertext first.
+\gls{rfc}~9810 also lets an \gls{mlkem} key protect \gls{cmp} messages, as a signature key would. The verifier encapsulates a secret to the end entity's \gls{mlkem} certificate and sends the ciphertext in a \texttt{KemCiphertextInfo} in the header. The end entity decapsulates it, derives a \gls{mac} key with a \gls{kdf}, and protects its next message with \texttt{id-KemBasedMac} (\gls{oid} 1.2.840.113533.7.66.16). It costs one more round trip, since the \gls{ca} must send the ciphertext first.
 
 Listing~\ref{lst:ch12-pq-kem} does both mechanisms with \gls{bc}. Alice has an \gls{mldsa}-65 signature certificate from an \gls{mldsa}-65 \gls{ca}, and a new \gls{mlkem}-768 key. First, she makes an \gls{rfc}~9883 request, and the \gls{ca} checks it. Second, she sends a \gls{crmf} request with \texttt{encrCert}; the \gls{ca} returns the certificate encrypted to her \gls{mlkem} key, with \gls{aes}-256 key wrap and \gls{aes}-256-\gls{cbc}, and she decrypts it, while another \gls{mlkem} key cannot. Last, she confirms the certificate.
 
@@ -1933,9 +1956,9 @@ The output (Listing~\ref{lst:ch12-pq-kem-output}) shows how the two differ:
 \begin{itemize}
     \item \textbf{Start with the \glspl{ca} and the \glspl{ra}.} A post-quantum \gls{ca} key protects every certificate it issues; a post-quantum end-entity key protects one. Move the \gls{ca}, the \gls{ra} and the keys that sign \gls{cmp} responses first (Section~\ref{sec:ch11-pq} covers the new roots and cross-certificates).
     \item \textbf{Protect the transport with hybrid key exchange.} \gls{est} sends its passwords, and \texttt{serverkeygen} its private keys, inside \gls{tls}; use X25519MLKEM768 for those connections now (Section~\ref{sec:ch8-pq} and Appendix~\ref{app:pqtls}), so that recorded traffic stays secret. Encrypt archived private keys in \gls{crmf} and \gls{cmc} to an \gls{mlkem} or hybrid key, not to an \gls{rsa} key.
-    \item \textbf{Make shared secrets strong.} The \glspl{mac} of \gls{cmp} with PBMAC1 resist a quantum computer if the secret does: generate random secrets of 128 bits or more, use them once, and set at least 10,000 iterations with SHA-256, as Listing~\ref{lst:ch12-cmp} does.
+    \item \textbf{Make shared secrets strong.} The \glspl{mac} of \gls{cmp} with PBMAC1 resist a quantum computer if the secret does. Generate random secrets of 128 bits or more, use them once, and set at least 10,000 iterations with SHA-256, as Listing~\ref{lst:ch12-cmp} does.
     \item \textbf{Choose a \gls{pop} method for \gls{kem} keys.} Where the subject has a signature certificate, \gls{rfc}~9883 works with any protocol that carries \gls{pkcs}~\#10. Where it does not, or where a real proof is required, use \gls{cmp} with \texttt{encrCert}. Do not sign with a \gls{kem} key, which is impossible anyway, and do not skip \gls{pop} with \texttt{raVerified} unless an \gls{ra} has really checked it.
-    \item \textbf{Request signature and \gls{kem} certificates together.} A \gls{cmp} \texttt{ir} can carry several \gls{crmf} requests, so a device can ask for an \gls{mldsa} certificate and an \gls{mlkem} certificate in one exchange, and the \gls{ca} can tie them together with the related certificate extension of \gls{rfc}~9763.
+    \item \textbf{Request signature and \gls{kem} certificates together.} A \gls{cmp} \texttt{ir} can carry several \gls{crmf} requests, so a device can ask for an \gls{mldsa} certificate and an \gls{mlkem} certificate in one exchange. The \gls{ca} can tie them together with the related certificate extension of \gls{rfc}~9763.
     \item \textbf{Test the sizes and the hash.} Requests of 5 to 17 kilobytes and responses of more than 10 kilobytes reach every buffer and \gls{http} limit of a device; and set \texttt{hashAlg} in the confirmation of an \gls{mldsa} certificate, or agree on the hash with the \gls{ca}.
 \end{itemize}
 
@@ -1971,7 +1994,7 @@ ACME & Account key and domain control & No & Third-party clients & ML-DSA in JOS
 \hline
 \textbf{Situation} & \textbf{Use} \\ \hline\hline
 A one-off server certificate from a private CA & keytool -certreq, or a BC PKCS10CertificationRequestBuilder; the CA applies its own profile \\ \hline
-Public TLS certificates & ACME (Section 9), with renewal information (ARI) \\ \hline
+Public TLS certificates & ACME (Section~\ref{sec:ch9-acme}), with renewal information (ARI) \\ \hline
 Devices and enterprise networks & EST over TLS 1.3 with hybrid key exchange, a client certificate from the manufacturer or a one-time password, and simplereenroll for renewal \\ \hline
 Industrial and telecom devices, or full life-cycle management & CMP with the Lightweight Profile (RFC 9483), signature protection where a certificate exists and PBMAC1 with a random secret where not \\ \hline
 An encryption or ML-KEM key & CMP with encrCert, or an RFC 9883 statement signed with the subject's ML-DSA key \\ \hline

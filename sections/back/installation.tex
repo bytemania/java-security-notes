@@ -88,7 +88,7 @@ security.provider.14=BC
 \end{minted}
 \end{listing}
 
-Use the first free number: 14 on the \gls{jdk} used here, which already defines 13 providers. If you insert \texttt{BC} higher up, renumber the entries below it. The Bouncy Castle wiki advises against placing it at position~1, because parts of the \gls{jdk} can depend on the provider there. The entry can also go in your own override file, loaded with \texttt{-Djava.security.properties}, so that the \gls{jdk} stays untouched.
+Use the first free number: 14 on the \gls{jdk} used here, which already defines 13 providers. The \gls{jdk} for macOS has the \texttt{Apple} provider, which the others do not have, so the number differs between platforms. Java stops reading at the first missing number: with the entry at 15, \texttt{InstallCheck} (Listing~\ref{lst:app-check}) reported that \texttt{BC} was not installed. If you insert \texttt{BC} higher up, renumber the entries below it. The Bouncy Castle wiki advises against placing it at position~1, because parts of the \gls{jdk} can depend on the provider there. The entry can also go in your own override file, loaded with \texttt{-Djava.security.properties}, so that the \gls{jdk} stays untouched.
 
 \subsection{Runtime Installation}
 

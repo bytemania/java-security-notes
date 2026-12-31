@@ -58,7 +58,7 @@ With $n$ records the proof has only about $\log_2 n$ hashes, so it stays small h
 
 \subsection{Building One}
 
-Two details matter for security. First, the hash of a leaf and the hash of an inner node must not be confusable, or an attacker could pass off an inner node as a record. The standard solution, used in the tree of Certificate Transparency in \gls{rfc}~6962, is to start every leaf with the byte \texttt{0x00} and every inner node with \texttt{0x01} before hashing. This is a case of domain separation. Second, when the number of records is not a power of two, the tree is split at the largest power of two below the count, as in Figure~\ref{fig:app-merkle}: the left side holds four records and the right side one.
+Two details matter for security. First, the hash of a leaf must never look like the hash of an inner node, or an attacker could pass off an inner node as a record. The standard solution, used in the tree of Certificate Transparency in \gls{rfc}~6962, is to start every leaf with the byte \texttt{0x00} and every inner node with \texttt{0x01} before hashing. This is a case of domain separation. Second, when the number of records is not a power of two, the tree is split at the largest power of two below the count. In Figure~\ref{fig:app-merkle}, the left side holds four records and the right side one.
 
 Listing~\ref{lst:app-merkle} builds the tree of the figure, prints the root, makes the proof for \texttt{charlie} and verifies it. The proof is accepted for the genuine record, rejected when the record is changed by one character, and changing one record changes the root (Listing~\ref{lst:app-merkle-output}).
 
@@ -163,12 +163,12 @@ root after changing one item: f743ef176c0db67b61512178512f198c43d181e3eebe9e5960
 
 \subsection{Building the Tree Step by Step}
 
-The program builds the tree recursively, which is short but hard to follow. Figure~\ref{fig:app-merkle-steps} shows the same work level by level, with the first four bytes of every SHA-256 value. I calculated these values with the functions \texttt{hashLeaf} and \texttt{hashNode} of Listing~\ref{lst:app-merkle}; the root is the one in Listing~\ref{lst:app-merkle-output}.
+The program builds the tree recursively, which is short but hard to follow. Figure~\ref{fig:app-merkle-steps} shows the same work level by level, with the first four bytes of every SHA-256 value. The values were calculated with the functions \texttt{hashLeaf} and \texttt{hashNode} of Listing~\ref{lst:app-merkle}, and the root is the one in Listing~\ref{lst:app-merkle-output}.
 
 \begin{enumerate}
     \item \textbf{Hash the leaves.} Every record is hashed with the prefix \texttt{0x00}: $L_i = H(\texttt{00} \,\|\, \mathit{record}_i)$. Five records give five leaves, $L_0$ to $L_4$.
     \item \textbf{Split the list.} The five leaves are split at the largest power of two below 5, which is 4: the left part is $L_0 \ldots L_3$, the right part is $L_4$. The left part of four is split again in the middle, into $L_0, L_1$ and $L_2, L_3$.
-    \item \textbf{Hash the pairs.} Each pair is joined and hashed with the prefix \texttt{0x01}: $N_{01} = H(\texttt{01} \,\|\, L_0 \,\|\, L_1)$ and $N_{23} = H(\texttt{01} \,\|\, L_2 \,\|\, L_3)$. $L_4$ has no partner, and it is \emph{not} hashed again: it simply waits for a higher level.
+    \item \textbf{Hash the pairs.} Each pair is joined and hashed with the prefix \texttt{0x01}: $N_{01} = H(\texttt{01} \,\|\, L_0 \,\|\, L_1)$ and $N_{23} = H(\texttt{01} \,\|\, L_2 \,\|\, L_3)$. $L_4$ has no partner, and it is \emph{not} hashed again: it waits for a higher level.
     \item \textbf{Go up.} $N_{0123} = H(\texttt{01} \,\|\, N_{01} \,\|\, N_{23})$ covers the left part.
     \item \textbf{The root.} The two parts are joined: $\mathit{root} = H(\texttt{01} \,\|\, N_{0123} \,\|\, L_4)$. Every record has influenced it.
 \end{enumerate}

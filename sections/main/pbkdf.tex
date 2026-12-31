@@ -27,7 +27,7 @@ A symmetric key must be random, long and secret. Two situations make this hard i
     \item \textbf{Key splitting} does the opposite. It starts with the key and divides it into shares, so that no single holder can use it, but a chosen number of holders together can recover it.
 \end{itemize}
 
-The two meet naturally. A password protects a stored key, and a split key may be protected by the passwords of its holders. Both start from the same idea of this book: the security of a system is the security of its weakest input.
+The two meet naturally. A password protects a stored key, and a split key may be protected by the passwords of its holders. Both start from the same idea: the security of a system is the security of its weakest input.
 
 \subsection{Password-Based Key Derivation}
 \label{sec:pbkdf-derive}
@@ -257,7 +257,7 @@ other salt: f322d4c3685e88469b547a822254ddc555e49e493f23a50e47e47f5364e52efc
 \end{minted}
 \end{listing}
 
-All three give the same key. A change of one character in the password, or of one bit in the salt, gives an unrelated key. Note that \texttt{PBEKeySpec} holds the password as a \texttt{char[]}, and that it offers \texttt{clearPassword()} to overwrite it. A \texttt{String} cannot be erased, which is the reason for the \texttt{char[]}.
+All three give the same key (Listing~\ref{lst:ch6-pbkdf2-output}). A change of one character in the password, or of one bit in the salt, gives an unrelated key. Note that \texttt{PBEKeySpec} holds the password as a \texttt{char[]}, and that it offers \texttt{clearPassword()} to overwrite it. A \texttt{String} cannot be erased, which is the reason for the \texttt{char[]}.
 
 \subsubsection{How Many Iterations?}
 
@@ -336,11 +336,11 @@ Argon2id, 256 MiB, t = 2, p = 1       466 ms
 \end{minted}
 \end{listing}
 
-The PBKDF2 time grows in a straight line with the count: doubling it doubles the time. Current guidance from \gls{owasp} (Password Storage Cheat Sheet) is at least 600\,000 iterations for PBKDF2-HMAC-SHA256, where PBKDF2 is needed because of a requirement such as \gls{fips} 140; for new systems it prefers Argon2id. A common method is to choose a time budget, for example 100 to 500 ms for an interactive login, measure on the production hardware, and raise the count when the hardware gets faster. Store the count with each result, so that old values can still be checked and can be upgraded after the next successful login.
+Listing~\ref{lst:ch6-cost-output} shows that the PBKDF2 time grows in a straight line with the count: doubling it doubles the time. Only the first line does not fit, because the Java virtual machine had not yet compiled the code when it ran. Current guidance from \gls{owasp} (Password Storage Cheat Sheet) is at least 600\,000 iterations for PBKDF2-HMAC-SHA256, where PBKDF2 is needed because of a requirement such as \gls{fips} 140; for new systems it prefers Argon2id. A common method is to choose a time budget, for example 100 to 500 ms for an interactive login, measure on the production hardware, and raise the count when the hardware gets faster. Store the count with each result, so that old values can still be checked and can be upgraded after the next successful login.
 
 \subsubsection{Passwords as Bytes}
 
-A \gls{pbkdf} works on bytes, but a password is a sequence of characters, so the program must turn one into the other. Functions do this in different ways, and an inconsistent choice gives the wrong key without any error. Listing~\ref{lst:ch6-bytes} shows three converters of Bouncy Castle for the word \texttt{p\"ass}, and what happens when the same word is typed in two ways.
+A \gls{pbkdf} works on bytes, but a password is a sequence of characters, so the program must turn one into the other. Functions do this in different ways, and an inconsistent choice gives the wrong key without any error. Listing~\ref{lst:ch6-bytes} shows three converters of Bouncy Castle for the word \texttt{p\"ass}, and what happens when the same word is typed in two ways. From its output (Listing~\ref{lst:ch6-bytes-output}) four points follow, which are listed below it.
 
 \begin{listing}[htbp]
 \caption{Converting a password to bytes}
@@ -526,7 +526,7 @@ edited hdr: AEADBadTagException
 \end{minted}
 \end{listing}
 
-Some details in the listing are easy to miss:
+Listing~\ref{lst:ch6-box-output} shows the size of the result and two attempts to open it that fail. Some details in the program are easy to miss:
 \begin{itemize}
     \item The salt and the nonce are random and new for every message. Because the key depends on the salt, a fresh salt also gives a fresh key, so the same nonce is never used twice with the same key.
     \item The header, including the iteration count, is the \gls{aad}. The last line of the output shows what this buys: editing the count (for example to make the file cheap to attack) makes the tag fail.
@@ -607,11 +607,11 @@ The memory needed is about $128 \cdot N \cdot r$ bytes: 16 MiB for $N = 2^{14}$ 
 
 \begin{enumerate}
     \item PBKDF2 with HMAC-SHA-256 and a single iteration expands the password and the salt into $p$ blocks $B$ of $128 \cdot r$ bytes.
-    \item ROMix is applied to each block. It first fills a table $V$ with $N$ successive mixes of the block (using the Salsa20/8 core function), and then makes $N$ more steps, in each of which the next table entry to read depends on the data. The attacker cannot know which entry will be needed, so must either keep the whole table or recompute it, at a large cost in time.
+    \item ROMix is applied to each block. It first fills a table $V$ with $N$ successive mixes of the block, using the Salsa20/8 core function. Then it makes $N$ more steps, and in each of them the next table entry to read depends on the data. The attacker cannot know which entry will be needed, so must either keep the whole table or recompute it, at a large cost in time.
     \item PBKDF2 is run once more, with the password again as the key and the mixed blocks $B'$ as the salt, and its output is the derived key.
 \end{enumerate}
 
-The \gls{jdk} has no scrypt. Bouncy Castle offers it as \texttt{SCrypt.generate(password, salt, N, r, p, length)} in the low-level \gls{api}, and as a \texttt{SecretKeyFactory} named \texttt{SCRYPT} that takes a Bouncy Castle class, \texttt{ScryptKeySpec}, because there is no standard \texttt{KeySpec} for it. Both take the length of the result in bytes (low level) or bits (\texttt{KeySpec}). Listing~\ref{lst:ch6-memory} runs scrypt with the test vector of \gls{rfc}~7914, and then Argon2id, described next.
+The \gls{jdk} has no scrypt. Bouncy Castle offers it as \texttt{SCrypt.generate(password, salt, N, r, p, length)} in the low-level \gls{api}. It also has a \texttt{SecretKeyFactory} named \texttt{SCRYPT}, which takes a Bouncy Castle class, \texttt{ScryptKeySpec}, because there is no standard \texttt{KeySpec} for it. Both take the length of the result in bytes (low level) or bits (\texttt{KeySpec}). Listing~\ref{lst:ch6-memory} runs scrypt with the test vector of \gls{rfc}~7914, and then Argon2id, described next.
 
 \subsubsection{Argon2}
 \label{sec:ch6-argon2}
@@ -692,7 +692,7 @@ Its parameters are the memory $m$ in KiB, the number of passes $t$ over that mem
 
 The reference block is picked by two numbers $J_1$ and $J_2$, that select the lane $l$ and the position $z$. How they are found is what separates the three variants (Figure~\ref{fig:ch6-argon2-g}, right): Argon2d takes them from the first 8 bytes of the previous block, so the memory access pattern depends on the data. Argon2i produces them from a counter, so it does not. Argon2id does the second in the first two slices of the first pass and the first in all the rest. In later passes, the new block is also XORed with the old block in that place, so that memory that was filled before is not forgotten.
 
-\paragraph{The compression function $G$.} Each new block is made by a function $G$ that works on two 1\,024-byte blocks (Figure~\ref{fig:ch6-argon2-g}, left). The two inputs are XORed into $R$. $R$ is viewed as a matrix of 16-byte words and mixed with a permutation $P$, based on the round function of BLAKE2b with added multiplications, first applied to every row and then to every column, giving $Z$. The result is $R \oplus Z$.
+\paragraph{The compression function $G$.} Each new block is made by a function $G$ that works on two 1\,024-byte blocks (Figure~\ref{fig:ch6-argon2-g}, left). The two inputs are XORed into $R$. $R$ is viewed as a matrix of 16-byte words and mixed with a permutation $P$, first every row and then every column, which gives $Z$. $P$ is based on the round function of BLAKE2b, with added multiplications. The result is $R \oplus Z$.
 
 \begin{figure}[htbp]
 \caption{Left: the compression function $G$. Right: which memory access is used in each part of the computation}
@@ -810,14 +810,14 @@ argon2 RFC 9106 : true
 \end{minted}
 \end{listing}
 
-Both functions agree with the test vectors of their \glspl{rfc}, so the calls are set up right. The memory lines show why these functions are expensive for an attacker: with $N = 2^{17}$ and $r = 8$, scrypt needs 128 MiB for \emph{every guess that runs at the same time}. The timings in Listing~\ref{lst:ch6-cost-output} show the same shape: Argon2id at 256 MiB takes about twenty times as long as at 19 MiB, and needs about thirteen times the memory. A server must also remember that these settings apply to every login in parallel: 100 simultaneous logins with 128 MiB each need 12.5 GiB.
+Both functions agree with the test vectors of their \glspl{rfc} (Listing~\ref{lst:ch6-memory-output}), so the calls are set up right. The memory lines show why these functions are expensive for an attacker: with $N = 2^{17}$ and $r = 8$, scrypt needs 128 MiB for \emph{every guess that runs at the same time}. The timings in Listing~\ref{lst:ch6-cost-output} show the same shape: Argon2id at 256 MiB takes about twenty times as long as at 19 MiB, and needs about thirteen times the memory. A server must also remember that these settings apply to every login in parallel: 100 simultaneous logins with 128 MiB each need 12.5 GiB.
 
 \subsubsection{bcrypt and Storing Passwords for Login}
 \label{sec:ch6-store}
 
-Everything so far derives \emph{keys}. A different but related job is to check a password at login without keeping it. Here the program stores only a slow, salted hash and compares. The functions of this chapter work for it too, but one derived value should serve one purpose: a hash that is stored for login checks must not also be the key that encrypts data, or the stored value would reveal the key. Use separate salts, or derive both values from the output with \gls{hkdf}.
+Everything so far derives \emph{keys}. A different but related job is to check a password at login without keeping it. Here the program stores only a slow, salted hash and compares. The functions of this chapter work for it too, but one derived value should serve one purpose. A hash that is stored for login checks must not also be the key that encrypts data, or the stored value would reveal the key. Use separate salts, or derive both values from the output with \gls{hkdf}.
 
-\emph{bcrypt}, from 1999 and based on the Blowfish cipher, is the best-known function made for this task. It has a cost parameter (the work doubles with each increase by one), a built-in 128-bit salt, and a single output string that holds the cost, the salt and the hash, for example \texttt{\$2y\$12\$...}. It uses little memory, which makes it weaker against \glspl{gpu} than Argon2, and it reads at most the first 72 bytes of the password. For new systems \gls{owasp} lists it only as a legacy option, with a cost of at least 10.
+\emph{bcrypt}, from 1999 and based on the Blowfish cipher, is the best-known function made for this task. It has a cost parameter (the work doubles with each increase by one) and a built-in 128-bit salt. A single output string holds the cost, the salt and the hash, for example \texttt{\$2y\$12\$...}. It uses little memory, which makes it weaker against \glspl{gpu} than Argon2, and it reads at most the first 72 bytes of the password. For new systems \gls{owasp} lists it only as a legacy option, with a cost of at least 10.
 
 Listing~\ref{lst:ch6-store} shows both approaches: Argon2id with a string that has the format \texttt{name\$m\$t\$p\$salt\$hash}, and bcrypt from Bouncy Castle.
 
@@ -899,7 +899,7 @@ bcrypt : $2y$12$... (60 chars), check true
 \end{minted}
 \end{listing}
 
-The salt in the output differs on every run, which is why the same password gives a different stored string each time. The check recomputes the hash from the stored parameters and compares it with \texttt{MessageDigest.isEqual}, which takes the same time whatever the position of the first different byte. Storing the parameters with the hash lets the system raise them later: after a successful login with old parameters, compute a new hash with the current ones.
+The salt in the output (Listing~\ref{lst:ch6-store-output}) differs on every run, which is why the same password gives a different stored string each time. The check recomputes the hash from the stored parameters and compares it with \texttt{MessageDigest.isEqual}, which takes the same time whatever the position of the first different byte. Storing the parameters with the hash lets the system raise them later: after a successful login with old parameters, compute a new hash with the current ones.
 
 \subsubsection{Other PBKDFs}
 
@@ -934,7 +934,7 @@ The last row is a reminder of the border between two kinds of functions. \gls{hk
     \item \textbf{\gls{fips} 140 is required, or only the \gls{jdk} may be used:} PBKDF2-HMAC-SHA-256 or SHA-512 with a high count, measured on the target.
     \item \textbf{Existing data in a format that fixes the function:} use that function, but raise its cost if the format stores it.
     \item \textbf{Data that must stay secret for decades:} the same functions, with a 256-bit derived key; a quantum computer adds little to password guessing (Section~\ref{sec:ch6-pq}).
-    \item \textbf{Whatever you choose:} a random salt of at least 16 bytes, a stored cost, a password that is read as UTF-8 after normalisation, and a derivation that is not asked for more output than the hash size.
+    \item \textbf{Whatever you choose:} use a random salt of at least 16 bytes and store the cost. Read the password as UTF-8 after normalisation, and do not ask the derivation for more output than the hash size.
 \end{itemize}
 
 
@@ -943,7 +943,7 @@ The last row is a reminder of the border between two kinds of functions. \gls{hk
 
 Some keys are too valuable for one person to hold, and too valuable to lose. The root key of a certificate authority, the master key of a key store, and the recovery key of an encrypted backup are examples. If one person holds the key, that person is a single point of failure for theft, loss and abuse. If copies are given to several people, each of them alone can still use it.
 
-\emph{Key splitting}, or secret sharing, solves this. The key is divided into $n$ \emph{shares} that are given to different holders. The shares have two properties: no single share (and in a good scheme no group that is too small) reveals anything about the key, and a chosen number $t$ of shares together recover it. $t$ is the \emph{threshold}.
+\emph{Key splitting}, or secret sharing, solves this. The key is divided into $n$ \emph{shares} that are given to different holders. The shares have two properties. No single share, and in a good scheme no group that is too small, reveals anything about the key. And a chosen number $t$ of shares together recover it. This $t$ is the \emph{threshold}.
 
 \subsubsection{The Simplest Split: XOR}
 
@@ -1034,7 +1034,7 @@ all 3 shares : true
 \end{minted}
 \end{listing}
 
-This is perfectly secret, but it has no tolerance: the loss of one share loses the key. A threshold scheme tolerates losses.
+Two shares are not enough (Listing~\ref{lst:ch6-xor-output}). This is perfectly secret, but it has no tolerance: the loss of one share loses the key. A threshold scheme tolerates losses.
 
 \subsubsection{Why a Threshold?}
 
@@ -1305,7 +1305,7 @@ guess is possible : true
 \end{minted}
 \end{listing}
 
-The output shows that any three of the five shares give back the key, and that two do not. The last line is the argument for the secrecy in code: for a random guess of the secret, the program computes what a third share would have to be to make the guess correct, and finds one. An attacker with two shares cannot tell this fake pair from the real one. Share values change on every run, because the coefficients come from \texttt{SecureRandom}. A share is $(x, y)$, and the holder must keep the number $x$ together with $y$.
+The output (Listing~\ref{lst:ch6-shamir-output}) shows that any three of the five shares give back the key, and that two do not. The last line is the argument for the secrecy in code. For a random guess of the secret, the program computes what a third share would have to be to make the guess correct, and finds one. An attacker with two shares cannot tell this fake pair from the real one. Share values change on every run, because the coefficients come from \texttt{SecureRandom}. A share is $(x, y)$, and the holder must keep the number $x$ together with $y$.
 
 \subsubsection{Shamir in Bouncy Castle}
 
@@ -1392,7 +1392,7 @@ damaged      : check value matches = false
 \end{minted}
 \end{listing}
 
-Any three shares give the key, and two do not. The last line shows why the check value matters. One bit was flipped in share 4, and the recovery still returned 32 bytes without an error. Only the comparison with the stored hash shows that they are the wrong key.
+Any three shares give the key, and two do not (Listing~\ref{lst:ch6-bcshamir-output}). The last line shows why the check value matters. One bit was flipped in share 4, and the recovery still returned 32 bytes without an error. Only the comparison with the stored hash shows that they are the wrong key.
 
 \subsubsection{Practical Points}
 
@@ -1401,7 +1401,7 @@ Any three shares give the key, and two do not. The last line shows why the check
     \item \textbf{Random coefficients.} The coefficients must come from a secure generator. If they can be predicted, the shares reveal more than they should.
     \item \textbf{Shares have no integrity.} A wrong or damaged share gives a wrong secret with no error: the interpolation always produces a number. Keep a check value of the key, for example a SHA-256 hash of it or a ciphertext that only the right key decrypts, so that a recovery can be verified. \emph{Verifiable} secret sharing schemes, such as Feldman's (Section~\ref{sec:ch6-feldman}), let the holders check their shares, at the price of extra values and public-key arithmetic.
     \item \textbf{The dealer is trusted.} Someone computes the shares and sees the whole secret while doing it. Do the split on a trusted machine, wipe the secret afterwards, and hand out shares through different channels. The recovered key is again a single point of failure while it is in memory: combine it where it is used, and do not keep it.
-    \item \textbf{Protect each share.} A share is as sensitive as a part of the key. A good way is to wrap each share with a key derived from the holder's own password with a \gls{pbkdf}, or to store it in a token, so that the two techniques of this chapter work together.
+    \item \textbf{Protect each share.} A share is as sensitive as a part of the key. A good way is to store it in a token, or to wrap each share with a key derived from the holder's own password with a \gls{pbkdf}. Then the two techniques of this chapter work together.
     \item \textbf{Do not write your own for production.} Listing~\ref{lst:ch6-shamir} is for learning. \texttt{BigInteger} does not run in constant time, and shares are copied around in memory. Use a reviewed library, such as the Bouncy Castle classes of Listing~\ref{lst:ch6-bcshamir}, or a protocol that keeps the key split even while it is used.
 \end{itemize}
 
@@ -1415,7 +1415,7 @@ Shamir's scheme trusts everyone. A dishonest or faulty dealer can hand out share
 \paragraph{The scheme.} Choose a group in which discrete logarithms are hard: a prime $p$, a prime $q$ that divides $p - 1$, and a number $g$ of order $q$, so that $g^q \equiv 1 \pmod p$. Then:
 
 \begin{enumerate}
-    \item \textbf{Share.} The dealer picks $f(x) = a_0 + a_1 x + \cdots + a_{t-1} x^{t-1}$ with the secret $S = a_0$, and computes the shares $s_i = f(i)$, exactly as in Shamir's scheme but \emph{modulo $q$}. Each share goes to its holder over a private channel.
+    \item \textbf{Share.} The dealer picks $f(x) = a_0 + a_1 x + \cdots + a_{t-1} x^{t-1}$ with the secret $S = a_0$. The shares are $s_i = f(i)$, exactly as in Shamir's scheme but \emph{modulo $q$}. Each share goes to its holder over a private channel.
     \item \textbf{Commit.} The dealer publishes the commitments $C_j = g^{a_j} \bmod p$ for $j = 0, \ldots, t-1$. Every holder must see the same list, so it is sent over a broadcast channel or signed.
     \item \textbf{Verify.} Holder $i$ checks
     \[
@@ -1502,7 +1502,7 @@ using $100^2 = 10000 \equiv 9$ and $72^4 \equiv 34^2 \equiv 23$. The two sides a
 
 \begin{itemize}
     \item Anyone can test a guess $S'$ by comparing $g^{S'}$ with $C_0$. A secret with little entropy, such as a PIN or a password, is found by trying every value. Only share keys made of uniformly random bytes, with 128 bits or more.
-    \item The secret is protected by the discrete logarithm problem alone, and the commitments stay public forever. Whoever can compute discrete logarithms, for example with Shor's algorithm, recovers $S$ from $C_0$ without a single share (Section~\ref{sec:ch6-pq}).
+    \item The secret is protected by the discrete logarithm problem alone, and the commitments stay public for ever. Whoever can compute discrete logarithms, for example with Shor's algorithm, recovers $S$ from $C_0$ without a single share (Section~\ref{sec:ch6-pq}).
 \end{itemize}
 
 \paragraph{Pedersen's scheme.} Torben Pedersen removed this weakness in 1991 with a second number $h$ in the same group, chosen so that nobody knows $\log_g h$, and a second random polynomial $f'$. The commitments become $C_j = g^{a_j} h^{b_j}$, holder $i$ receives $f(i)$ and $f'(i)$, and checks $g^{f(i)} h^{f'(i)} \equiv \prod_j C_j^{\,i^j}$. The random $b_0$ masks the secret completely, so the commitments reveal nothing even to an unlimited attacker. In exchange, the binding now rests on the discrete logarithm: a dealer who knew $\log_g h$ could open a commitment to two values. Table~\ref{tab:ch6-vss} compares the three schemes.
@@ -1521,9 +1521,9 @@ Pedersen & $C_j = g^{a_j} h^{b_j}$ & Against any attacker & Yes, binding while d
 \end{tabular}
 \end{table}
 
-\paragraph{Where it is used.} Feldman's commitments do more than check shares. $C_0 = g^{S}$ is the public key that belongs to the shared private key $S$, and the public key of holder $i$, $g^{s_i} = \prod_j C_j^{\,i^j}$, can be computed by anyone from the commitments. This makes them the basis of threshold signatures, in which any $t$ holders sign together and nobody ever holds $S$. The threshold Schnorr signature FROST (\gls{rfc}~9591, Informational, June 2024) uses exactly this check, \texttt{vss\_verify}, for a trusted dealer, and requires every participant to abort if their copies of the commitments differ. In \emph{distributed key generation}, every participant acts as the dealer of its own Feldman sharing and the results are added, so that no dealer, and no single machine, ever sees the key.
+\paragraph{Where it is used.} Feldman's commitments do more than check shares. $C_0 = g^{S}$ is the public key that belongs to the shared private key $S$. The public key of holder $i$, $g^{s_i} = \prod_j C_j^{\,i^j}$, can be computed by anyone from the commitments. This makes them the basis of threshold signatures, in which any $t$ holders sign together and nobody ever holds $S$. The threshold Schnorr signature FROST (\gls{rfc}~9591, Informational, June 2024) uses exactly this check, \texttt{vss\_verify}, for a trusted dealer, and requires every participant to abort if their copies of the commitments differ. In \emph{distributed key generation}, every participant acts as the dealer of its own Feldman sharing and the results are added, so that no dealer, and no single machine, ever sees the key.
 
-\paragraph{Feldman in Java.} The \gls{jdk} has no class for verifiable sharing, but \texttt{BigInteger} is enough. Listing~\ref{lst:ch6-feldman} runs the scheme in the 2048-bit group of \gls{rfc}~3526 that the \gls{jdk} uses for \gls{dh}, with $p = 2q + 1$, $q$ prime and $g = 2$. It shares a random 256-bit key 3-of-5, checks every share, lets holder 4 receive a wrong share, recovers the key from three checked shares, and finally shares a 4-digit PIN to show that $C_0$ betrays a secret with little entropy.
+\paragraph{Feldman in Java.} The \gls{jdk} has no class for verifiable sharing, but \texttt{BigInteger} is enough. Listing~\ref{lst:ch6-feldman} runs the scheme in the 2048-bit group of \gls{rfc}~3526 that the \gls{jdk} uses for \gls{dh}, with $p = 2q + 1$, $q$ prime and $g = 2$. It shares a random 256-bit key 3-of-5, checks every share, lets holder 4 receive a wrong share, and recovers the key from three checked shares. Finally it shares a 4-digit PIN to show that $C_0$ betrays a secret with little entropy.
 
 \needspace{6\baselineskip}
 \captionof{listing}{Feldman's verifiable secret sharing in the JDK's 2048-bit DH group}
@@ -1750,7 +1750,7 @@ Guessing a password from $N$ candidates is a search, and Grover's algorithm need
     \item \textbf{Memory becomes qubits.} A quantum circuit must hold the memory of a memory-hard function as qubits. One guess of Argon2id with 64~MiB needs $2^{29}$ bits, about 537 million qubits, more than any planned machine by orders of magnitude.
 \end{itemize}
 
-Weak passwords fall today, to ordinary hardware, long before a quantum computer matters. The defences of this chapter stay the same: passwords with enough entropy (Table~\ref{tab:ch6-entropy}), a salt, and a slow, memory-hard function. The one change is the key size. A \gls{pbkdf} cannot make a key stronger than its password, but the key length should not be the limit: derive 256-bit keys for data that must stay secret for decades, as recommended for ciphers in Section~\ref{sec:ch2-pq}.
+Weak passwords fall today, to ordinary hardware, long before a quantum computer matters. The defences of this chapter stay the same: passwords with enough entropy (Table~\ref{tab:ch6-entropy}), a salt, and a slow, memory-hard function. The one change is the key size. A \gls{pbkdf} cannot make a key stronger than its password, but the key length should not be the limit. For data that must stay secret for decades, derive 256-bit keys, as recommended for ciphers in Section~\ref{sec:ch2-pq}.
 
 \subsubsection{Secret Sharing with a Quantum Computer}
 
@@ -1937,7 +1937,7 @@ Feldman verifiable sharing & The secret follows from the public commitment $C_0$
     \item scrypt and Argon2id add memory cost and are much harder to attack with \glspl{gpu}. Argon2id is the first choice for new systems. Both come from Bouncy Castle, not the \gls{jdk}, and both agree with the test vectors of their \glspl{rfc}.
     \item Convert the password to bytes in one clear way (UTF-8 after normalisation), keep the \texttt{char[]} short-lived, and authenticate the header that holds the salt and the cost.
     \item Password hashes for login and encryption keys must not be the same value. Compare hashes in constant time and keep the parameters so that they can be raised later.
-    \item Key splitting divides a key into shares. XOR sharing needs all shares. Shamir's scheme works with any $t$ of $n$ shares: the key is the value at zero of a random polynomial of degree $t - 1$ over a prime field, recovered by Lagrange interpolation, and fewer than $t$ shares reveal nothing. So up to $n - t$ shares can be lost and up to $t - 1$ stolen, and no single holder can use the key alone.
+    \item Key splitting divides a key into shares. XOR sharing needs all shares. Shamir's scheme works with any $t$ of $n$ shares. The key is the value at zero of a random polynomial of degree $t - 1$ over a prime field, recovered by Lagrange interpolation. Fewer than $t$ shares reveal nothing. So up to $n - t$ shares can be lost and up to $t - 1$ stolen, and no single holder can use the key alone.
     \item Shares carry no check of their own, the dealer is trusted, and a recovered key is again a single point of failure. Add a check value and protect each share.
     \item Feldman's \gls{vss} publishes $C_j = g^{a_j}$, so that every holder can check a share with $g^{s_i} = \prod_j C_j^{\,i^j}$ and a wrong share is identified at recovery. The commitments bind the dealer to one polynomial but reveal $g^{S}$: share only random keys, and use Pedersen's commitments where the secret must stay hidden for good. On an elliptic curve the shares are 32 bytes; $C_0$ is the public key used by threshold signatures such as FROST.
     \item A quantum computer adds little to password guessing, because each guess runs a slow, memory-hard function; derive 256-bit keys. XOR and Shamir sharing are secure against any attacker, but Feldman's verifiable sharing is not: its public commitments reveal the secret to anyone who can compute discrete logarithms.
@@ -1949,7 +1949,7 @@ Documentation, specifications and articles:
 \begin{itemize}
     \item \href{https://www.rfc-editor.org/rfc/rfc8018}{RFC 8018: PKCS\#5: Password-Based Cryptography Specification, version 2.1} (PBKDF2)
     \item \href{https://www.rfc-editor.org/rfc/rfc7914}{RFC 7914: The scrypt Password-Based Key Derivation Function}, with test vectors
-    \item \href{https://www.rfc-editor.org/rfc/rfc9106}{RFC 9106: Argon2, the Memory-Hard Function for Password Hashing and Other Applications}, with the recommended parameters and test vectors
+    \item \href{https://www.rfc-editor.org/rfc/rfc9106}{RFC 9106: Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications}, with the recommended parameters and test vectors
     \item \href{https://www.password-hashing.net/argon2-specs.pdf}{The Argon2 specification} and \href{https://www.password-hashing.net/}{the Password Hashing Competition}
     \item \href{https://www.tarsnap.com/scrypt/scrypt.pdf}{Colin Percival: Stronger Key Derivation via Sequential Memory-Hard Functions} (the scrypt paper)
     \item \href{https://csrc.nist.gov/pubs/sp/800/132/final}{NIST SP 800-132: Recommendation for Password-Based Key Derivation} (also available as a \href{https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-132.pdf}{PDF})

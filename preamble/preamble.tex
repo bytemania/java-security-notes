@@ -77,11 +77,12 @@
 \let\l@listing\l@figure
 \makeatother
 
+% Leave extra space at the bottom of a page instead of stretching the space
+% between lines, paragraphs and headings (twoside sets \flushbottom)
+\raggedbottom
+
 \setlength{\parskip}{8pt}
 \setlength{\parindent}{0pt}
-% The float package sets \parskip to 0 in the List of Listings; space its
-% entries like the table of contents and the lists of figures and tables
-\AtBeginDocument{\addtocontents{lol}{\protect\setlength{\protect\parskip}{8pt}}}
 % Let lines stretch rather than run into the margin (long acronym expansions)
 \setlength{\emergencystretch}{4em}
 
@@ -111,6 +112,13 @@
 \newcommand{\ecnbrace}[3]{\draw[decorate,decoration={brace,mirror,amplitude=3pt}] (0.35+1.1*#1,-5.65) -- (0.35+1.1*#2+1.1,-5.65) node[midway,below=5pt,font=\scriptsize,align=center] {#3};}
 
 \usepackage{needspace}
+% \captionof sets \parskip to 0 for the rest of the document when it is used outside a
+% float, so the space between paragraphs disappeared after every long listing.
+\newlength{\savedparskip}
+\newcommand{\spacedcaptionof}[2]{\setlength{\savedparskip}{\parskip}%
+  \plaincaptionof{#1}{#2}\setlength{\parskip}{\savedparskip}}
+% The caption package defines \captionof only at the start of the document.
+\AtBeginDocument{\let\plaincaptionof\captionof \let\captionof\spacedcaptionof}
 % Maths environments and symbols (pmatrix, rotation arrows)
 \usepackage{amsmath,amssymb}
 
@@ -125,6 +133,8 @@
 \newcommand{\emptydoublepage}{%
   \clearpage
   \ifodd\value{page}\else\null\thispagestyle{empty}\clearpage\fi}
+% Every page that is left empty shows nothing, not even a header
+\let\cleardoublepage\emptydoublepage
 \newcommand{\partseparator}[2]{%
   \emptydoublepage
   \thispagestyle{empty}
@@ -179,7 +189,9 @@
 \newcommand{\mainmatter}{%
   \cleardoublepage
   \pagenumbering{arabic}%
-  \pagestyle{main}}
+  \pagestyle{main}%
+  % every chapter, the introduction and the conclusion start on a right page
+  \pretocmd{\section}{\cleardoublepage}{}{}}
 \newcommand{\backmatter}{%
   \cleardoublepage
   \pagestyle{main}%
@@ -190,4 +202,8 @@
 \makeatletter
 \renewcommand{\@pnumwidth}{2.6em}
 \renewcommand{\@tocrmarg}{3.4em}
+% Numbers with two digits (10, 10.10, 10.10.1) need more room than LaTeX gives them
+\patchcmd{\l@section}{1.5em}{2em}{}{\GenericError{}{Contents: no patch for sections}{}{}}
+\renewcommand{\l@subsection}{\@dottedtocline{2}{2em}{3em}}
+\renewcommand{\l@subsubsection}{\@dottedtocline{3}{5em}{3.9em}}
 \makeatother

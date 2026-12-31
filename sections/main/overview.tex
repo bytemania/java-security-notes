@@ -3,6 +3,8 @@
 \label{sec:overview}
 
 
+This chapter explains what happens between \texttt{getInstance("AES")} and the code that encrypts your data. It covers how Java finds an implementation and how Bouncy Castle fits in, in its general and in its \gls{fips} form, and where random numbers come from. The second half gives the background on quantum computers once, for all later chapters, with a plan for the move to post-quantum algorithms.
+
 \subsection{The Java Provider Architecture}
 \label{sec:ch1-jca}
 
@@ -62,14 +64,14 @@ Developers can select providers in three ways:
 \begin{enumerate}
     \item \textbf{Implicit (\gls{jvm} Precedence):} \texttt{Cipher.getInstance("Blowfish/CBC/PKCS5Padding")} queries installed providers in priority order.
     \item \textbf{Explicit by Name:} \texttt{Cipher.getInstance("Blowfish/CBC/PKCS5Padding", "BC")} targets a specific registered provider (e.g., Bouncy Castle).
-    \item \textbf{Explicit by Instance (Java 1.5+):} Passing a \texttt{Provider} object directly avoids global \gls{jvm} registration.
+    \item \textbf{Explicit by Instance:} Passing a \texttt{Provider} object directly avoids global \gls{jvm} registration.
 \end{enumerate}
 
 \subsubsection{Provider Precedence and \texttt{java.security}}
 When no provider is explicitly named, the \gls{jca} consults the priority table defined in the \gls{jvm}'s \texttt{java.security} configuration file (\texttt{security.provider.1}, \texttt{security.provider.2}, etc.):
 \begin{itemize}
-    \item \textbf{Java 1.8 and earlier:} \texttt{\$JAVA\_HOME/jre/lib/security/java.security}
-    \item \textbf{Java 1.9 and later:} \texttt{\$JAVA\_HOME/conf/security/java.security}
+    \item \textbf{Java 8 and earlier:} \texttt{\$JAVA\_HOME/jre/lib/security/java.security}
+    \item \textbf{Java 9 and later:} \texttt{\$JAVA\_HOME/conf/security/java.security}
 \end{itemize}
 
 Calling \texttt{Security.addProvider(...)} at runtime appends the provider to the \textbf{end} of the precedence list. Consequently, requesting a standard algorithm without specifying a provider name will resolve to the highest-priority built-in provider (such as \texttt{SUN}) rather than Bouncy Castle.
@@ -203,12 +205,12 @@ An administrator can set it to \texttt{false} to stop users from changing the se
 
 \subsubsection{Provider Signing and Jurisdiction Policy Files}
 \begin{itemize}
-    \item \textbf{JCE Provider Signing:} Commercial \glspl{jvm} (such as Oracle and IBM, unlike standard OpenJDK builds) require any provider offering encryption, key agreement, or key wrapping (\texttt{CipherSpi}, \texttt{KeyAgreementSpi}, \texttt{MacSpi}) to be signed with a specialized \textbf{JCE signing certificate}. Message digests and digital signatures do not require \gls{jce} signing. Official Bouncy Castle \glspl{jar} are signed with an Oracle-issued \gls{jce} certificate.
-    \item \textbf{Jurisdiction Policy Files:} Legacy \glspl{jvm} restricted maximum cryptographic key sizes unless Unlimited Strength Jurisdiction Policy Files were installed. Since Java 1.8u161 and Java 1.9+, the \texttt{crypto.policy} property in \texttt{java.security} defaults to \texttt{"unlimited"}.
+    \item \textbf{JCE Provider Signing:} Some commercial \glspl{jvm}, such as Oracle's and IBM's, accept a provider for ciphers, key agreement or \glspl{mac} (\texttt{CipherSpi}, \texttt{KeyAgreementSpi}, \texttt{MacSpi}) only if it is signed with a special \textbf{JCE signing certificate}. Standard OpenJDK builds do not check this. Message digests and digital signatures do not require \gls{jce} signing. Official Bouncy Castle \glspl{jar} are signed with an Oracle-issued \gls{jce} certificate.
+    \item \textbf{Jurisdiction Policy Files:} Legacy \glspl{jvm} restricted maximum cryptographic key sizes unless Unlimited Strength Jurisdiction Policy Files were installed. Since Java 8u161 and Java 9, the \texttt{crypto.policy} property in \texttt{java.security} defaults to \texttt{"unlimited"}.
 \end{itemize}
 
 \subsubsection{Standard Providers and Inspecting Capabilities}
-The default \gls{jdk} provider suite expanded from 5 providers in Java 1.4 to 12 in Java 1.9+ (adding Elliptic Curve, \gls{xml} signatures, \gls{ldap}, two \gls{sasl} providers, \gls{pcsc} for smart cards, and \gls{pkcs11} for \glspl{hsm}). Because every \texttt{java.security.Provider} extends \texttt{java.util.Properties}, applications can programmatically inspect installed providers, supported \texttt{Service.Algorithm} mappings, and \texttt{Alg.Alias.*} entries.
+Java 1.4 came with 5 providers, and Java 25 comes with 12, and with one more for the system on macOS and Windows. The newer ones cover elliptic curves, \gls{xml} signatures, \gls{ldap}, \gls{sasl}, \gls{pcsc} for smart cards, and \gls{pkcs11} for \glspl{hsm}. Because every \texttt{java.security.Provider} extends \texttt{java.util.Properties}, applications can programmatically inspect installed providers, supported \texttt{Service.Algorithm} mappings, and \texttt{Alg.Alias.*} entries.
 
 Listing~\ref{lst:ch1-inspect} lists the capabilities of every installed provider: each service type with its algorithms and aliases. The full output has 790 lines on Java 25 for macOS with the default configuration, so Listing~\ref{lst:ch1-inspect-output} shows only an excerpt. To include Bouncy Castle, run it with \texttt{examples/custom.security}.
 
@@ -326,6 +328,8 @@ public class CustomProviderDemo {
 
     // 2. The provider: maps (service type, algorithm) to the implementing class
     public static final class StudyProvider extends Provider {
+        private static final long serialVersionUID = 1L;
+
         public StudyProvider() {
             super("Study", "1.0", "Study provider with a toy XOR digest");
             putService(new Service(this, "MessageDigest", "XOR",
@@ -424,15 +428,16 @@ The supporting \glspl{api} implement higher-level protocols—such as \gls{cms},
     \item \textbf{\texttt{.bc} packages:} Operators backed directly by the Bouncy Castle lightweight \gls{api}.
 \end{itemize}
 
-In the general Bouncy Castle distribution, the supporting \glspl{api} are packaged across four \glspl{jar}:
+In the general Bouncy Castle distribution, the supporting \glspl{api} are spread over these \glspl{jar}:
 \begin{enumerate}
+    \item \textbf{\texttt{bcutil}:} \gls{asn1} classes that the others share. They do not run without it.
     \item \textbf{\texttt{bcpkix}:} X.509 certificates, \gls{cms}, \gls{pkcs}~\#10/\#12, \gls{ocsp}, \gls{tsp}, \gls{cmp}, and \gls{est}.
     \item \textbf{\texttt{bcpg}:} OpenPGP message and key ring processing.
-    \item \textbf{\texttt{bcmail}:} JavaMail-based \gls{smime} processing (built atop \texttt{bcpkix}).
+    \item \textbf{\texttt{bcmail}} and \textbf{\texttt{bcjmail}:} \gls{smime} processing on top of \texttt{bcpkix}, the first for JavaMail (\texttt{javax.mail}) and the second for Jakarta Mail.
     \item \textbf{\texttt{bctls}:} Low-level (D)\gls{tls} \glspl{api} and the \texttt{BCJSSE} provider.
 \end{enumerate}
 
-Listing~\ref{lst:ch1-operators} computes the same digest through both kinds of operator.
+Listing~\ref{lst:ch1-operators} computes the same digest through both kinds of operator, and Listing~\ref{lst:ch1-operators-output} shows that they agree.
 
 \captionof{listing}{Provider-Agnostic Operator Pattern (\texttt{.jcajce} vs. \texttt{.bc})}
 \label{lst:ch1-operators}
@@ -476,6 +481,15 @@ public class SupportingApiOperatorDemo {
     }
 }
 \end{minted}
+
+\begin{listing}[H]
+\caption{Output of SupportingApiOperatorDemo}
+\label{lst:ch1-operators-output}
+\begin{minted}[linenos=false,fontsize=\footnotesize]{text}
+JCA Operator SHA-256 : d57fa17b1508c9b27f805e881e6bcd05fb5eb42d32235447434b1fe1289c5a96
+Core Operator SHA-256: d57fa17b1508c9b27f805e881e6bcd05fb5eb42d32235447434b1fe1289c5a96
+\end{minted}
+\end{listing}
 
 \subsection{The Bouncy Castle FIPS Distribution}
 \label{sec:ch1-fips}
@@ -547,7 +561,7 @@ The higher-level supporting \glspl{api} (\gls{pkix}, \gls{smime}, OpenPGP, and \
 \begin{itemize}
     \item \textbf{JCA/JCE Operators Only:} Supporting \glspl{api} in the \gls{fips} distribution rely exclusively on \gls{jca}/\gls{jce} provider operators (\texttt{.jcajce} packages). There are no \texttt{.bc} lightweight operator implementations.
     \item \textbf{Approved-Mode Filtering:} When \texttt{BCFIPS} is configured in \textbf{approved-only mode}, algorithms supported by the high-level protocol \glspl{api} that are not \gls{fips}-approved will be unavailable at runtime.
-    \item \textbf{Artifact Naming Conventions:} Each \gls{fips} provider variant has its own corresponding set of four supporting \glspl{jar}, listed in Table~\ref{tab:ch1-fips-jars}:
+    \item \textbf{Artifact Naming Conventions:} Each \gls{fips} provider variant has its own set of supporting \glspl{jar}, listed in Table~\ref{tab:ch1-fips-jars}, besides a utility \gls{jar} such as \texttt{bcutil-fips}:
 \end{itemize}
 
 \begin{table}[H]
@@ -565,7 +579,7 @@ The higher-level supporting \glspl{api} (\gls{pkix}, \gls{smime}, OpenPGP, and \
 \end{table}
 
 \subsubsection{Practical Pattern: Supporting Both FIPS and Non-FIPS Environments}
-When an application is deployed in both \gls{fips} and non-\gls{fips} environments, avoid hardcoding \texttt{"BC"} or \texttt{"BCFIPS"} throughout your business logic. Instead, centralize provider initialization at application startup and pass the resolved \texttt{Provider} instance (or provider name) into \gls{jca}/\gls{jce} calls and \texttt{.jcajce} operator builders, as in Listing~\ref{lst:ch1-dual-env}.
+When an application is deployed in both \gls{fips} and non-\gls{fips} environments, avoid hardcoding \texttt{"BC"} or \texttt{"BCFIPS"} throughout your business logic. Instead, centralize provider initialization at application startup and pass the resolved \texttt{Provider} instance (or provider name) into \gls{jca}/\gls{jce} calls and \texttt{.jcajce} operator builders, as in Listing~\ref{lst:ch1-dual-env}. Only the branch for the general distribution was run for these notes. Test the \gls{fips} branch with the modules and the security policy that you deploy.
 
 \captionof{listing}{Environment-Agnostic Provider Initialization for FIPS and Non-FIPS Deployments}
 \label{lst:ch1-dual-env}
@@ -786,7 +800,7 @@ Every public-key algorithm in common use today, \gls{rsa}, \gls{dh} and the elli
 Two quantum algorithms matter for cryptography:
 
 \begin{itemize}
-    \item \textbf{Shor's algorithm} (1994) finds the period of a function in polynomial time. Factoring and discrete logarithms, in finite fields and on elliptic curves, both reduce to finding a period. A quantum computer that can run it at the right size is called a \gls{crqc}: a machine with enough reliable, error-corrected qubits to run Shor's algorithm against the key sizes in real use, such as \gls{rsa}-2048 or the P-256 curve, within days rather than years. No such machine exists yet; the term separates it from today's small, noisy quantum computers, which cannot threaten any real key. It would recover an \gls{rsa} private key from the public key, and a \gls{dh} or \gls{ec} private key from the public point. Larger keys do not help: the cost grows only polynomially with the key size. Section~\ref{sec:ch1-shor} explains how it works.
+    \item \textbf{Shor's algorithm} (1994) finds the period of a function in polynomial time. Factoring and discrete logarithms, in finite fields and on elliptic curves, both reduce to finding a period. A quantum computer that can run it at the right size is called a \gls{crqc}. It has enough reliable, error-corrected qubits to attack the key sizes in real use, such as \gls{rsa}-2048 or the P-256 curve, within days rather than years. No such machine exists yet; the term separates it from today's small, noisy quantum computers, which cannot threaten any real key. It would recover an \gls{rsa} private key from the public key, and a \gls{dh} or \gls{ec} private key from the public point. Larger keys do not help: the cost grows only polynomially with the key size. Section~\ref{sec:ch1-shor} explains how it works.
     \item \textbf{Grover's algorithm} (1996) searches an unstructured space of $N$ candidates in about $\sqrt{N}$ steps instead of $N$. Against an $n$-bit key, or a preimage of an $n$-bit hash, that is about $2^{n/2}$ quantum steps. This is a real speed-up, but a much weaker one than it looks. The steps run one after the other, and splitting the search across $M$ machines makes it only $\sqrt{M}$ times faster, not $M$ times. \gls{nist} assumes a limit on the length of a quantum computation (the \emph{MAXDEPTH} of its call for proposals, between $2^{40}$ and $2^{96}$ gates), and under that limit a key search on \gls{aes}-128 is still out of reach. Section~\ref{sec:ch1-grover} explains how it works.
 \end{itemize}
 
@@ -812,7 +826,7 @@ No quantum computer of that size exists yet, and estimates of when one will exis
 
 \begin{itemize}
     \item \textbf{Harvest now, decrypt later.} An attacker can record encrypted traffic today and keep it until a \gls{crqc} is available. Data that must stay secret for many years is already at risk, if its key was agreed with \gls{rsa} or \gls{dh}. This is why key establishment is migrated first.
-    \item \textbf{Migration takes years.} Protocols, file formats, hardware and certificate chains all have to change. Michele Mosca put the question as an inequality: if $x$ is how long the data must stay secret, $y$ how long the migration takes, and $z$ how long until a \gls{crqc} exists, then the data is at risk whenever $x + y > z$.
+    \item \textbf{Migration takes years.} Protocols, file formats, hardware and certificate chains all have to change. Michele Mosca put the question as an inequality. Let $x$ be how long the data must stay secret, $y$ how long the migration takes, and $z$ how long until a \gls{crqc} exists. The data is at risk whenever $x + y > z$.
 \end{itemize}
 
 Signatures are less urgent in one way: a forged signature needs the quantum computer at the time of the forgery, so a signature that is checked today cannot be attacked later. They are more urgent in another way: roots of trust, such as \gls{ca} certificates and the keys that sign firmware, live for decades, and they must be replaced before a \gls{crqc} exists.
@@ -1053,7 +1067,7 @@ For $N = 15$, $Q/r = 64$ is a whole number, so the four outcomes 0, 64, 128 and 
 
 \paragraph{What it costs.} The quantum circuit grows polynomially with the size of $N$: for an $n$-bit modulus, about $2n$ to $3n$ logical qubits and on the order of $n^3$ gates, most of them in the modular exponentiation. Doubling the key from 2048 to 4096 bits therefore makes the attack roughly eight times longer, not $2^{2048}$ times harder, which is why larger \gls{rsa} keys are no defence. The difficulty is in the hardware: a \emph{logical} qubit, protected against errors, is built from many noisy \emph{physical} qubits, and the whole computation must run for hours or days without failing. Craig Gidney's 2025 estimate for \gls{rsa}-2048 is under a million noisy qubits for under a week. Today's machines are far smaller. The demonstrations that ``factored'' 15 or 21 used circuits simplified with knowledge of the answer, and such shortcuts can make any number look easy to factor, as Smolin, Smith and Vargo showed in 2013.
 
-\paragraph{Discrete logarithms and elliptic curves.} The same idea breaks \gls{dh}, \gls{dsa} and every elliptic-curve algorithm. To find $x$ with $h = g^x$, the circuit evaluates $f(a, b) = g^a h^{-b}$, which repeats along the direction $(x, 1)$; a two-dimensional Fourier transform finds that direction, and so $x$. On an elliptic curve, $g^a h^{-b}$ becomes the point $aG - bH$. Elliptic curves fall sooner than \gls{rsa} at the same classical strength, because their numbers are much shorter: Roetteler, Naehrig, Svore and Lauter estimated in 2017 that a discrete logarithm on P-256 needs at most 2330 logical qubits, against $2n + 2 = 6146$ for factoring \gls{rsa}-3072, the modulus of the same classical strength, with the circuits of that time.
+\paragraph{Discrete logarithms and elliptic curves.} The same idea breaks \gls{dh}, \gls{dsa} and every elliptic-curve algorithm. To find $x$ with $h = g^x$, the circuit evaluates $f(a, b) = g^a h^{-b}$, which repeats along the direction $(x, 1)$; a two-dimensional Fourier transform finds that direction, and so $x$. On an elliptic curve, $g^a h^{-b}$ becomes the point $aG - bH$. Elliptic curves fall sooner than \gls{rsa} at the same classical strength, because their numbers are much shorter. Roetteler, Naehrig, Svore and Lauter estimated in 2017 that a discrete logarithm on P-256 needs at most 2330 logical qubits. With the circuits of that time, factoring \gls{rsa}-3072, which has the same classical strength, needed $2n + 2 = 6146$.
 
 \subsubsection{How Grover's Algorithm Works}
 \label{sec:ch1-grover}
@@ -1365,9 +1379,9 @@ Two practices make the transition safer:
 
 A migration is mostly bookkeeping. The new algorithms are in the \gls{jdk} and in \gls{bc}; what takes time is finding every place that uses an old one, deciding which to change first, and finding out what breaks. Table~\ref{tab:ch1-migration}, at the end of this section, gives an order of work, and the chapters of these notes cover each step.
 
-\textbf{Ranking.} Once the inventory exists, the next step is to put it in order, because not everything has the same deadline. An attacker can record encrypted traffic today and decrypt it when a quantum computer exists, so \emph{confidentiality for data that must stay secret for many years} comes first, and with it key exchange and anything that wraps keys with a public key. A signature cannot be forged retroactively: it only matters that it cannot be forged \emph{when it is verified}. Short-lived signatures, such as a \gls{tls} handshake, can wait until the verifiers support the new algorithms, but keys that sign things that must stay valid for decades (firmware, contracts, roots of trust, timestamps) need to move earlier, before the old signature algorithm is disallowed. Lastly, rank the effort: systems that others cannot update, such as devices in the field, need the longest warning.
+\textbf{Ranking.} Once the inventory exists, the next step is to put it in order, because not everything has the same deadline. An attacker can record encrypted traffic today and decrypt it when a quantum computer exists, so \emph{confidentiality for data that must stay secret for many years} comes first, and with it key exchange and anything that wraps keys with a public key. A signature cannot be forged retroactively: it only matters that it cannot be forged \emph{when it is verified}. Short-lived signatures, such as a \gls{tls} handshake, can wait until the verifiers support the new algorithms. Keys that sign things that must stay valid for decades (firmware, contracts, roots of trust, timestamps) need to move earlier, before the old signature algorithm is disallowed. Lastly, rank the effort: systems that others cannot update, such as devices in the field, need the longest warning.
 
-\textbf{Finding what is in use.} Source code names many algorithms as strings, and a search for \texttt{getInstance} finds some of them, but not those in libraries, in configuration or chosen at run time. The \gls{jdk} can report what a running program really asks for. The Flight Recorder (\gls{jfr}) event \texttt{jdk.SecurityProviderService} is written every time a program requests a service from a provider, with the type, the algorithm and the provider, and \texttt{jdk.X509Certificate} and \texttt{jdk.TLSHandshake} record the certificates and cipher suites that a program meets. These events are off in the default profile, so a recording has to switch them on, in the program as in Listing~\ref{lst:ch1-inventory} or on the command line with a settings file. A list of such algorithms, together with the key stores and the \gls{tls} settings, is a first \emph{cryptographic bill of materials} (\gls{cbom}), an inventory of the cryptography in a system, in the way that a software bill of materials lists its libraries.
+\textbf{Finding what is in use.} Source code names many algorithms as strings, and a search for \texttt{getInstance} finds some of them, but not those in libraries, in configuration or chosen at run time. The \gls{jdk} can report what a running program really asks for. The Flight Recorder (\gls{jfr}) event \texttt{jdk.SecurityProviderService} is written every time a program requests a service from a provider, with the type, the algorithm and the provider. Two more events, \texttt{jdk.X509Certificate} and \texttt{jdk.TLSHandshake}, record the certificates and cipher suites that a program meets. These events are off in the default profile, so a recording has to switch them on, in the program as in Listing~\ref{lst:ch1-inventory} or on the command line with a settings file. A list of such algorithms, together with the key stores and the \gls{tls} settings, is a first \emph{cryptographic bill of materials} (\gls{cbom}). It is an inventory of the cryptography in a system, as a software bill of materials is one of its libraries.
 
 Listing~\ref{lst:ch1-inventory} turns the recording on, runs a little cryptography (an \gls{rsa} and an \gls{ecdsa} signature, \gls{mlkem} and \gls{mldsa} keys, SHA-256 and \gls{aes}-\gls{gcm}) and prints each service once, marked when Shor's algorithm would break it.
 
@@ -1398,7 +1412,8 @@ public class CryptoInventory {
 
     // algorithm names that Shor's algorithm breaks
     static final Set<String> SHOR = Set.of("RSA", "EC", "DSA", "DiffieHellman",
-        "DH", "ECDH", "XDH", "EdDSA", "Ed25519", "Ed448", "X25519", "X448");
+        "DH", "ECDH", "XDH", "DHKEM", "EdDSA", "Ed25519", "Ed448", "X25519",
+        "X448");
 
     static void workload() throws Exception {
         KeyPair rsa = KeyPairGenerator.getInstance("RSA").generateKeyPair();
@@ -1440,8 +1455,9 @@ public class CryptoInventory {
             "quantum-vulnerable");
         found.forEach((k, v) -> {
             String alg = k.substring(k.indexOf(' ') + 1);
-            boolean shor = SHOR.contains(alg) || alg.endsWith("withRSA")
-                || alg.endsWith("withECDSA") || alg.endsWith("withDSA");
+            // also RSA/ECB/OAEP..., RSASSA-PSS, SHA256withRSAandMGF1, ...
+            boolean shor = SHOR.contains(alg) || alg.startsWith("RSA")
+                || alg.matches(".*with(RSA|ECDSA|DSA).*");
             System.out.printf("%-30s %-10s %s%n", k, v, shor ? "yes (Shor)" : "");
         });
         Files.delete(file);
@@ -1471,7 +1487,7 @@ Signature SHA256withRSA        SunRsaSign yes (Shor)
 \end{minted}
 \end{listing}
 
-The output (Listing~\ref{lst:ch1-inventory-output}) lists everything the program asked for, and also what the \gls{jdk} asked for on its behalf: the \gls{mldsa} key brings the SHA3 digests that the algorithm uses internally, and the signatures bring the random number generator. The five marked lines, the \gls{rsa} and \gls{ec} keys, the \gls{ec} parameters and the two signatures, are the ones to replace; the \gls{aes} and SHA-256 lines only need a second look at the key and output sizes (Sections~\ref{sec:ch2-pq} and~\ref{sec:ch4-pq}). A real inventory also needs the data that the events cannot see: which keys protect which data, how long that data must last, and who else has copies of it.
+The output (Listing~\ref{lst:ch1-inventory-output}) lists everything the program asked for, and also what the \gls{jdk} asked for on its behalf: the \gls{mldsa} key brings the SHA3 digests that the algorithm uses internally, and the signatures bring the random number generator. The five marked lines, the \gls{rsa} and \gls{ec} keys, the \gls{ec} parameters and the two signatures, are the ones to replace; the \gls{aes} and SHA-256 lines only need a second look at the key and output sizes (Sections~\ref{sec:ch2-pq} and~\ref{sec:ch4-pq}). An unmarked line means only that the program does not know the name as a vulnerable one, so read those lines too. National algorithms such as SM2 would need their own entries. A real inventory also needs the data that the events cannot see: which keys protect which data, how long that data must last, and who else has copies of it.
 
 \begin{table}[H]
 \caption{An order of work for the move to post-quantum cryptography, with the sections of these notes that cover each step}
@@ -1619,6 +1635,17 @@ Each chapter ends its main text with a post-quantum section for its own topic, b
 \end{itemize}
 
 Section~\ref{sec:ch5-pq-mlkem} explains how \gls{mlkem} works, and Section~\ref{sec:ch1-plan} gives an order for the move.
+
+\subsection{Choosing a Provider}
+\label{sec:ch1-choosing}
+
+\begin{itemize}
+    \item \textbf{Start with the \gls{jdk}.} Its providers are always there, use the hardware, and get their security fixes with Java. They cover \gls{aes}, SHA-2 and SHA-3, \gls{rsa}, the common curves, and \gls{mlkem} and \gls{mldsa} from Java~24 on.
+    \item \textbf{Add Bouncy Castle for what the \gls{jdk} does not have:} Argon2, more modes and curves, certificates, requests and \gls{cms} as objects, \gls{slhdsa}, and the hybrids. Name it (\texttt{"BC"}) in the calls that need it, and leave it at the end of the list.
+    \item \textbf{Use the \gls{jca} names} rather than the lightweight \gls{api}, unless you need something that the provider does not offer. A program that asks for a name can change its provider, for example to an \gls{hsm}.
+    \item \textbf{Use the \gls{fips} distribution} only when a rule or a contract asks for a validated module, and then read its security policy first.
+    \item \textbf{Print the provider in your tests} (\texttt{getProvider().getName()}). A changed order in \texttt{java.security} is otherwise invisible.
+\end{itemize}
 
 \subsection{Summary}
 

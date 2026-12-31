@@ -28,7 +28,7 @@ A \gls{mac} proves that a message was not changed, but only to people who hold t
     \item \textbf{Non-repudiation:} because only the signer holds the private key, the signer cannot later claim that someone else, for example the verifier, made the signature. A \gls{mac} cannot give this.
 \end{itemize}
 
-What a signature does not prove is \emph{who} holds the private key. That link between a public key and a name is the job of certificates, which come in a later chapter. This chapter covers the signature algorithms themselves: how key pairs are made and stored, how the Java \texttt{Signature} class is used, and how \gls{dsa}, \gls{ecdsa}, \gls{eddsa}, \gls{rsa} and the new post-quantum algorithms work inside. Before the signature algorithms, it explains \gls{dh} key agreement, the first public-key method, which introduces the mathematics they build on and the attack they are needed to stop.
+What a signature does not prove is \emph{who} holds the private key. That link between a public key and a name is the job of certificates (Section~\ref{sec:x509}). This chapter covers the signature algorithms themselves: how key pairs are made and stored, how the Java \texttt{Signature} class is used, and how \gls{dsa}, \gls{ecdsa}, \gls{eddsa}, \gls{rsa} and the new post-quantum algorithms work inside. Before the signature algorithms, it explains \gls{dh} key agreement, the first public-key method, which introduces the mathematics they build on and the attack they are needed to stop.
 
 \begin{figure}[H]
 \caption{Signing and verifying: the signer uses the private key on a digest of the data, the verifier uses the public key on the same digest}
@@ -154,7 +154,7 @@ ML-DSA-65 public X.509  1974 bytes, private PKCS#8    54 bytes, same: true
 \end{minted}
 \end{listing}
 
-The sizes in the output show how different the algorithms are. An \gls{rsa} public key holds the 3072-bit modulus; an \gls{ec} public key is one point of the curve; an Ed25519 public key is 32 bytes with a 12-byte header. An \gls{rsa} private key is large because the \gls{pkcs}~\#8 encoding also stores the primes and other values that speed up signing. The ML-DSA-65 private key of the \gls{jdk} is short because it is stored as the 32-byte seed from which the whole key is computed again, while its public key is almost 2 KB.
+The sizes in Listing~\ref{lst:ch7-keypairs-output} show how different the algorithms are. An \gls{rsa} public key holds the 3072-bit modulus; an \gls{ec} public key is one point of the curve; an Ed25519 public key is 32 bytes with a 12-byte header. An \gls{rsa} private key is large because the \gls{pkcs}~\#8 encoding also stores the primes and other values that speed up signing. The ML-DSA-65 private key of the \gls{jdk} is short because it is stored as the 32-byte seed from which the whole key is computed again, while its public key is almost 2 KB.
 
 A private key should rarely be stored as plain \gls{pkcs}~\#8 bytes. Keep it in a key store or a \gls{hsm}, or encrypt it with a key from a password as in Section~\ref{sec:pbkdf}. The public key, on the other hand, can be published freely.
 
@@ -260,12 +260,12 @@ signed again     : same bytes = false
 \end{minted}
 \end{listing}
 
-A changed amount or a different key makes \texttt{verify} return \texttt{false}. It does not throw an exception, so the result must always be checked. \texttt{verify} throws a \texttt{SignatureException} only when the signature cannot even be parsed. The last line shows that \gls{ecdsa} gives a different signature every time, because it uses a random number for each signature. Both signatures are valid.
+A changed amount or a different key makes \texttt{verify} return \texttt{false} (Listing~\ref{lst:ch7-signverify-output}). It does not throw an exception, so the result must always be checked. \texttt{verify} throws a \texttt{SignatureException} only when the signature cannot even be parsed. The last line shows that \gls{ecdsa} gives a different signature every time, because it uses a random number for each signature. Both signatures are valid.
 
 \subsection{Security Strengths}
 \label{sec:ch7-strength}
 
-A signature is only as strong as its weakest part: the digest and the public-key algorithm. A forger who finds two messages with the same digest can get one signed and attach the signature to the other, so what counts for the digest is its \emph{collision} resistance, half of its length in bits (Table~\ref{tab:ch4-strength}). For the public-key part, the strength depends on the size of the key. Table~\ref{tab:ch7-strength} gives the sizes that \gls{nist} SP 800-57 Part~1 considers equivalent.
+A signature is only as strong as its weakest part: the digest and the public-key algorithm. A forger who finds two messages with the same digest can get one signed and attach the signature to the other. What counts for the digest is therefore its \emph{collision} resistance, half of its length in bits (Table~\ref{tab:ch4-strength}). For the public-key part, the strength depends on the size of the key. Table~\ref{tab:ch7-strength} gives the sizes that \gls{nist} SP 800-57 Part~1 considers equivalent.
 
 \begin{table}[htbp]
 \caption{Security strength in bits and the key sizes and digests that reach it, following NIST SP 800-57 Part 1}
@@ -285,7 +285,7 @@ A signature is only as strong as its weakest part: the digest and the public-key
 Some points follow from the table:
 
 \begin{itemize}
-    \item 80-bit strength is no longer allowed for new signatures. \gls{rsa}-1024 and SHA-1 in signatures are broken in practice: SHA-1 collisions have been found (Section~\ref{sec:digests}).
+    \item 80-bit strength is no longer allowed for new signatures. SHA-1 is broken in practice for signatures, because collisions have been found (Section~\ref{sec:digests}), and \gls{rsa}-1024 is too weak against an attacker with large resources.
     \item \gls{rsa}-2048 gives only 112 bits, and \gls{nist} plans to retire this level after 2030. Choose \gls{rsa}-3072 or larger for keys that must last.
     \item The curve sizes grow slowly and the \gls{rsa} sizes fast. A 256-bit curve gives the strength of 3072-bit \gls{rsa}, with keys and signatures about six times smaller.
     \item Match the digest to the key. SHA-256 with P-256, SHA-384 with P-384 and SHA-512 with P-521. A larger digest does not hurt, but a smaller one lowers the strength of the whole signature.
@@ -347,7 +347,7 @@ The numbers must be chosen with care. The usual choice is a \emph{safe prime} $p
 
 \subsubsection{Diffie--Hellman in Java}
 
-The \gls{jdk} does key agreement with the \texttt{KeyAgreement} class. Each side calls \texttt{init} with its own private key, \texttt{doPhase} with the other side's public key, and \texttt{generateSecret} to get $Z$. Listing~\ref{lst:ch7-dh} runs an exchange in the default 2048-bit group and computes $Z$ again by hand with \texttt{BigInteger.modPow}. It also rebuilds the prime of the group from its formula in \gls{rfc}~3526, $p = 2^{2048} - 2^{1984} - 1 + 2^{64} \cdot (\lfloor 2^{1918}\pi \rfloor + 124476)$, computing $\pi$ to 1918 bits with Machin's formula, and compares it with the prime that the \gls{jdk} uses.
+The \gls{jdk} does key agreement with the \texttt{KeyAgreement} class. Each side calls \texttt{init} with its own private key, \texttt{doPhase} with the other side's public key, and \texttt{generateSecret} to get $Z$. Listing~\ref{lst:ch7-dh} runs an exchange in the default 2048-bit group and computes $Z$ again by hand with \texttt{BigInteger.modPow}. It also rebuilds the prime of the group from its formula in \gls{rfc}~3526, $p = 2^{2048} - 2^{1984} - 1 + 2^{64} \cdot (\lfloor 2^{1918}\pi \rfloor + 124476)$, and compares it with the prime that the \gls{jdk} uses. For this it computes $\pi$ to 1918 bits with Machin's formula.
 
 \captionof{listing}{Finite-field Diffie-Hellman with the JDK, checked by hand}
 \label{lst:ch7-dh}
@@ -465,13 +465,13 @@ p is RFC 3526 #14 : true
 \end{minted}
 \end{listing}
 
-Listing~\ref{lst:ch7-dh-output} shows what the \gls{jdk} does by default. The 2048-bit group is group~14 of \gls{rfc}~3526, with $g = 2$ and a safe prime, and the private number has only 224 bits: twice the 112-bit strength of the group is enough, and a short exponent makes the operation faster. The secret is as long as $p$, 256 bytes, and the value computed by hand is the same.
+Listing~\ref{lst:ch7-dh-output} shows what the \gls{jdk} does by default. The 2048-bit group is group~14 of \gls{rfc}~3526, with $g = 2$ and a safe prime. The private number has only 224 bits: twice the 112-bit strength of the group is enough, and a short exponent makes the operation faster. The secret is as long as $p$, 256 bytes, and the value computed by hand is the same.
 
-Finite-field \gls{dh} is now mostly legacy. A 2048-bit group gives only 112 bits of strength, and 128 bits needs 3072 bits (Table~\ref{tab:ch7-strength}). Small or widely shared groups are dangerous too: the Logjam attack of 2015 forced servers down to 512-bit export groups, and showed that one large precomputation for a common 1024-bit prime would let an attacker read a large part of the traffic that used it.
+Finite-field \gls{dh} is now mostly legacy. A 2048-bit group gives only 112 bits of strength, and 128 bits needs 3072 bits (Table~\ref{tab:ch7-strength}). Small or widely shared groups are dangerous too. The Logjam attack of 2015 forced servers down to 512-bit export groups. It also showed that one large precomputation for a common 1024-bit prime would let an attacker read a large part of the traffic that used it.
 
 \subsubsection{Elliptic Curves and X25519}
 
-On an elliptic curve the same exchange uses points instead of numbers modulo $p$: $A = aG$ and $B = bG$, where $G$ is the base point, and the shared point is $abG$, of which the $x$ coordinate is the secret. This is \gls{ecdh}, and Section~\ref{sec:ch7-ecdsa} shows how points are added. A 256-bit curve gives 128 bits of strength with 32-byte private keys and 65-byte public points.
+On an elliptic curve the same exchange uses points instead of numbers modulo $p$: $A = aG$ and $B = bG$, where $G$ is the base point. The shared point is $abG$, and its $x$ coordinate is the secret. This is \gls{ecdh}, and Section~\ref{sec:ch7-ecdsa} shows how points are added. A 256-bit curve gives 128 bits of strength with 32-byte private keys and 65-byte public points.
 
 X25519, defined in \gls{rfc}~7748 and in the \gls{jdk} since Java 11, is \gls{ecdh} on Curve25519, the Montgomery form of the curve that Ed25519 uses (Section~\ref{sec:ch7-eddsa}). It uses only the $x$ coordinate, written $u$, so a public key is 32 bytes, and it is designed so that every 32-byte string is a valid public key. That removes the check that a received point lies on the curve, which is a classic mistake with other curves. What remains are a few points of \emph{small order}, which give an all-zero secret; the \gls{jdk} rejects them. X25519 is the most used key agreement in \gls{tls}~1.3 and \gls{ssh}, and X448 is its 224-bit counterpart.
 
@@ -566,7 +566,7 @@ small-order key     : rejected (Point has small order)
 \end{minted}
 \end{listing}
 
-Two more practical points:
+Both sides derive the same key, and the point of small order is rejected (Listing~\ref{lst:ch7-x25519-output}). Two more practical points:
 
 \begin{itemize}
     \item \textbf{Ephemeral keys give forward secrecy.} When both sides make a new key pair for every session and delete the private keys afterwards, a key stolen later cannot decrypt the sessions recorded earlier. \gls{tls}~1.3 allows only such ephemeral exchanges.
@@ -715,13 +715,13 @@ with Alice's signature on her share
 \end{minted}
 \end{listing}
 
-This is how real protocols work. In \gls{tls}~1.3, both sides send ephemeral X25519 or hybrid key shares, and the server signs a hash of the whole handshake, which includes both shares, with the private key of its certificate. The ephemeral key agreement gives the secret and forward secrecy; the signature proves who is on the other side. The certificate, which tells Bob that a public key really belongs to Alice, is the subject of a later chapter. The rest of this chapter is about the signatures.
+Without signatures, Mallory shares one secret with Alice and another with Bob. With Alice's signature on her share, Bob rejects the replaced one (Listing~\ref{lst:ch7-mitm-output}). This is how real protocols work. In \gls{tls}~1.3, both sides send ephemeral X25519 or hybrid key shares, and the server signs a hash of the whole handshake, which includes both shares, with the private key of its certificate. The ephemeral key agreement gives the secret and forward secrecy; the signature proves who is on the other side. The certificate, which tells Bob that a public key really belongs to Alice, is the subject of Section~\ref{sec:x509}. The rest of this chapter is about the signatures.
 
 
 \subsection{The Digital Signature Algorithm}
 \label{sec:ch7-dsa}
 
-\gls{dsa} was published by \gls{nist} in 1994 in \gls{fips}~186. It is built on the same hard problem as Diffie--Hellman (Section~\ref{sec:ch7-dh}): given $g$, $p$ and $y = g^x \bmod p$, finding $x$ (the \emph{discrete logarithm}) is not feasible for large $p$. \gls{dsa} is no longer approved for making new signatures (\gls{fips}~186-5 keeps it only to verify old ones), but it is worth learning, because \gls{ecdsa} is the same algorithm on an elliptic curve, and its weak point, the random number $k$, is the weak point of \gls{ecdsa} as well.
+\gls{dsa} was published by \gls{nist} in 1994 in \gls{fips}~186. It is built on the same hard problem as Diffie--Hellman (Section~\ref{sec:ch7-dh}): given $g$, $p$ and $y = g^x \bmod p$, finding $x$ (the \emph{discrete logarithm}) is not feasible for large $p$. \gls{dsa} is no longer approved for making new signatures (\gls{fips}~186-5 keeps it only to verify old ones), but it is still worth learning. \gls{ecdsa} is the same algorithm on an elliptic curve, and the weak point of \gls{dsa}, the random number $k$, is the weak point of \gls{ecdsa} as well.
 
 \subsubsection{Parameters and Keys}
 
@@ -897,7 +897,7 @@ x recovered    : true
 \end{minted}
 \end{listing}
 
-The \gls{jdk} chose $q$ of 224 bits for a 2048-bit key, so only the leftmost 224 bits of the SHA-256 digest are used. The signature made by the \gls{jdk} passes the hand-written check, and fails for another message.
+The \gls{jdk} chose $q$ of 224 bits for a 2048-bit key, so only the leftmost 224 bits of the SHA-256 digest are used (Listing~\ref{lst:ch7-dsa-output}). The signature made by the \gls{jdk} passes the hand-written check, and fails for another message.
 
 \subsubsection{The Nonce Must Never Repeat}
 \label{sec:ch7-nonce}
@@ -1095,7 +1095,7 @@ original      : true
 \end{minted}
 \end{listing}
 
-The 1000 \gls{der} signatures have four different lengths, while the P1363 signature always has 64 bytes. The last line shows that \gls{ecdsa} signatures are \emph{malleable}: if $(r, s)$ is valid, then so is $(r, n - s)$, because $-kG$ has the same $x$ coordinate as $kG$. Anyone can make this second signature from the first, without the private key. It does not forge a new message, but it breaks systems that use the bytes of a signature as an identifier. Bitcoin had to require the ``low'' $s$ (the smaller of $s$ and $n - s$) for this reason. If you need a unique signature, check for it, or use \gls{eddsa}.
+The 1000 \gls{der} signatures have four different lengths, while the P1363 signature always has 64 bytes (Listing~\ref{lst:ch7-ecdsa-output}). The last line shows that \gls{ecdsa} signatures are \emph{malleable}: if $(r, s)$ is valid, then so is $(r, n - s)$, because $-kG$ has the same $x$ coordinate as $kG$. Anyone can make this second signature from the first, without the private key. It does not forge a new message, but it breaks systems that use the bytes of a signature as an identifier. Bitcoin had to require the ``low'' $s$ (the smaller of $s$ and $n - s$) for this reason. If you need a unique signature, check for it, or use \gls{eddsa}.
 
 \subsection{EdDSA}
 \label{sec:ch7-eddsa}
@@ -1222,9 +1222,9 @@ Over the real numbers the equation of Ed25519 itself would be almost two straigh
 x_3 = \frac{x_1 y_2 + y_1 x_2}{1 + d\,x_1 x_2 y_1 y_2}, \qquad
 y_3 = \frac{y_1 y_2 - a\,x_1 x_2}{1 - d\,x_1 x_2 y_1 y_2},
 \]
-with $a = 1$ for the plain form and $a = -1$ for Ed25519. When $d$ is not a square modulo $p$, as for Ed25519, the denominators are never zero, so the same formula adds any two points, a point to itself and a point to $O$: the formula is \emph{complete}. The curves of \gls{ecdsa} need separate cases for $P + P$ and $P + (-P)$, and such branches are where timing leaks and bugs hide.
+with $a = 1$ for the plain form and $a = -1$ for Ed25519. When $d$ is not a square modulo $p$, as for Ed25519, the denominators are never zero. The same formula then adds any two points, a point to itself and a point to $O$: the formula is \emph{complete}. The curves of \gls{ecdsa} need separate cases for $P + P$ and $P + (-P)$, and such branches are where timing leaks and bugs hide.
 
-The right panel is the real equation of Ed25519, with the small prime 73 in place of $2^{255} - 19$ (there $d = 34$, also not a square). Over a finite field the curve is no longer a line but a set of points: 72 of them, symmetric under $x \to -x$ and $y \to -y$ (the coordinates are drawn from $-36$ to $36$, with $-1$ standing for 72, so that the symmetry shows). Since $72 = 8 \times 9$, the group has the same structure as Ed25519 in miniature. Eight points of small order (blue) form the cofactor part, and $B = (6, 12)$ generates a subgroup of 9 points (red). Ed25519 has $8\ell$ points, and its base point $B$ generates the subgroup of prime order $\ell \approx 2^{252}$. Its cofactor 8 is the reason for the clamping of the scalar (Figure~\ref{fig:ch7-eddsa-detail}) and for the rejection of small-order keys in X25519 (Listing~\ref{lst:ch7-x25519}). The points of the subgroup also show why the discrete logarithm is hard: the multiples of $B$ jump around the plane with no visible order.
+The right panel is the real equation of Ed25519, with the small prime 73 in place of $2^{255} - 19$ (there $d = 34$, also not a square). Over a finite field the curve is no longer a line but a set of points: 72 of them, symmetric under $x \to -x$ and $y \to -y$. To show the symmetry, the coordinates are drawn from $-36$ to $36$, with $-1$ standing for 72. Since $72 = 8 \times 9$, the group has the same structure as Ed25519 in miniature. Eight points of small order (blue) form the cofactor part, and $B = (6, 12)$ generates a subgroup of 9 points (red). Ed25519 has $8\ell$ points, and its base point $B$ generates the subgroup of prime order $\ell \approx 2^{252}$. Its cofactor 8 is the reason for the clamping of the scalar (Figure~\ref{fig:ch7-eddsa-detail}) and for the rejection of small-order keys in X25519 (Listing~\ref{lst:ch7-x25519}). The points of the subgroup also show why the discrete logarithm is hard: the multiples of $B$ jump around the plane with no visible order.
 
 
 Figure~\ref{fig:ch7-eddsa} shows how Ed25519 signs. The 32-byte seed is hashed with SHA-512. The first half gives the secret scalar $a$ and the public key $A = aB$, where $B$ is the base point. The second half, the \emph{prefix}, is used only to make the nonce.
@@ -1393,7 +1393,7 @@ same twice: true
 \end{minted}
 \end{listing}
 
-The \gls{jdk} gives the exact signature of the \gls{rfc}, and signing twice gives the same bytes. That is the deterministic nonce at work: Listing~\ref{lst:ch7-signverify} showed that \gls{ecdsa} gives a different signature each time.
+The \gls{jdk} gives the exact signature of the \gls{rfc}, and signing twice gives the same bytes (Listing~\ref{lst:ch7-ed25519-output}). That is the deterministic nonce at work: Listing~\ref{lst:ch7-signverify} showed that \gls{ecdsa} gives a different signature each time.
 
 \subsection{RSA Signatures}
 \label{sec:ch7-rsa}
@@ -1615,7 +1615,7 @@ hash matches : true
 \end{minted}
 \end{listing}
 
-The \texttt{DigestInfo} prefix in the output is the one in Table~\ref{tab:ch7-digestinfo}, and the 32 bytes after it are the SHA-256 hash of the message.
+The \texttt{DigestInfo} prefix in Listing~\ref{lst:ch7-pkcs1-output} is the one in Table~\ref{tab:ch7-digestinfo}, and the 32 bytes after it are the SHA-256 hash of the message.
 
 \paragraph{The RSA step with the Chinese remainder theorem.} A \gls{jdk} private key is an \texttt{RSAPrivateCrtKey}. Besides $n$ and $d$, it holds the primes $p$ and $q$, the exponents $d_P = d \bmod (p - 1)$ and $d_Q = d \bmod (q - 1)$, and $q_{\mathrm{inv}} = q^{-1} \bmod p$. With them, $s = m^d \bmod n$ is computed with the \gls{crt}, as \gls{rfc}~8017 describes:
 \[
@@ -1623,7 +1623,7 @@ s_p = m^{d_P} \bmod p, \qquad s_q = m^{d_Q} \bmod q, \qquad h = q_{\mathrm{inv}}
 \]
 The last two steps are Garner's formula. The result is right modulo $q$, because $q\,h$ vanishes, and modulo $p$, because $q \, q_{\mathrm{inv}} \equiv 1$ leaves $s_q + (s_p - s_q) = s_p$. A number below $n$ with these two remainders is unique, so it is $m^d \bmod n$. Each power uses a modulus and an exponent of half the size, which makes it about eight times cheaper, so the two together are about four times faster than one full exponentiation.
 
-A small example uses the textbook key $p = 61$, $q = 53$, $n = 3233$, $e = 17$, $d = 2753$, so $d_P = 53$, $d_Q = 49$ and $q_{\mathrm{inv}} = 38$, because $53 \cdot 38 = 2014 = 33 \cdot 61 + 1$. For $m = 65$:
+A small example uses the textbook key $p = 61$, $q = 53$, $n = 3233$, $e = 17$, $d = 2753$. This gives $d_P = 53$, $d_Q = 49$ and $q_{\mathrm{inv}} = 38$, because $53 \cdot 38 = 2014 = 33 \cdot 61 + 1$. For $m = 65$:
 \begin{gather*}
 s_p = 65^{53} \bmod 61 = 39, \qquad s_q = 65^{49} \bmod 53 = 5, \\
 h = 38 \cdot (39 - 5) \bmod 61 = 1292 \bmod 61 = 11,
@@ -1777,7 +1777,7 @@ gcd(s'^e - m, n) = q    : true
 \end{minted}
 \end{listing}
 
-The signature by hand equals the one from the \gls{jdk}, which shows that its blinding leaves the result unchanged. The faulty signature fails verification, as it should, but it has already given away $q$, and with it $p = n / q$ and the private key.
+The signature by hand equals the one from the \gls{jdk} (Listing~\ref{lst:ch7-pkcs1-hand-output}), which shows that its blinding leaves the result unchanged. The faulty signature fails verification, as it should, but it has already given away $q$, and with it $p = n / q$ and the private key.
 
 \begin{figure}[H]
 \caption{Bleichenbacher's forgery with $e = 3$ and a 3072-bit key. Top: the block a strict verifier expects. Bottom: the forger puts the same DigestInfo and hash near the top of a number, fills the rest with garbage, and takes a cube root; a verifier that skips the FF bytes and never reads the end accepts it}
@@ -1936,7 +1936,7 @@ JDK verifier accepts        : false
 \end{minted}
 \end{listing}
 
-The forger never touches the private key: one cube root on public numbers is enough. Two rules prevent it, and both are already the defaults in the \gls{jdk}: verify by building the expected block and comparing all $k$ bytes, as \gls{rfc}~8017 says, and use the public exponent 65537.
+The forger never touches the private key: one cube root on public numbers is enough (Listing~\ref{lst:ch7-pkcs1-forgery-output}). Two rules prevent it, and both are already the defaults in the \gls{jdk}: verify by building the expected block and comparing all $k$ bytes, as \gls{rfc}~8017 says, and use the public exponent 65537.
 
 \paragraph{PKCS 1 v1.5 encryption.} The same standard has an encryption padding, block type 02: $\texttt{00 02} \,\|\, \text{at least 8 random non-zero bytes} \,\|\, \texttt{00} \,\|\, \text{message}$. Its weakness is different. A server that reveals whether a decrypted block starts with \texttt{00 02}, by an error message or by its timing, is a padding oracle. Bleichenbacher's attack of 1998 uses about a million such queries to decrypt a message, and the ROBOT study of 2017 found the oracle still present in the \gls{tls} servers of several vendors. Section~\ref{sec:ch8-bleichenbacher} covers this attack, and Section~\ref{sec:ch8-oaep} its replacement, \gls{oaep}. The signature encoding of this section does not have this weakness.
 
@@ -2091,7 +2091,7 @@ by hand, changed : false
 \end{minted}
 \end{listing}
 
-The hand-written check accepts both random signatures and rejects a changed message, so it follows the same steps as the \gls{jdk}. Note how \gls{rsa} is the opposite of \gls{ecdsa} in speed: signing with the private exponent is slow, but verifying with $e = 65537$ is very fast (Listing~\ref{lst:ch7-speed-output}).
+The hand-written check accepts both random signatures and rejects a changed message (Listing~\ref{lst:ch7-pss-output}), so it follows the same steps as the \gls{jdk}. Note how \gls{rsa} is the opposite of \gls{ecdsa} in speed: signing with the private exponent is slow, but verifying with $e = 65537$ is very fast (Listing~\ref{lst:ch7-speed-output}).
 
 
 \subsection{National Standards: SM2, GOST and DSTU 4145}
@@ -2112,7 +2112,7 @@ DSTU 4145 & Ukraine & \gls{ec} over binary fields $\mathrm{GF}(2^m)$ & Curves ar
 \end{tabular}
 \end{table}
 
-Listing~\ref{lst:ch7-national} signs and verifies with each of them through the usual \texttt{Signature} class. Only the names change.
+Listing~\ref{lst:ch7-national} signs and verifies with each of them through the usual \texttt{Signature} class. Only the names change, and the lengths of the signatures (Listing~\ref{lst:ch7-national-output}).
 
 \captionof{listing}{SM2, GOST and DSTU 4145 signatures with Bouncy Castle}
 \label{lst:ch7-national}
@@ -2261,7 +2261,7 @@ ECDDSA verified: true
 \end{minted}
 \end{listing}
 
-The \gls{oid} 1.2.840.10045.4.3.2 is \texttt{ecdsa-with-SHA256}. The deterministic signatures are the same twice, and the ordinary \gls{ecdsa} verifier accepts them, because a deterministic $k$ is just one particular choice of $k$; nothing in the signature shows how it was chosen. For the same reason \texttt{JcaContentSignerBuilder} has no separate name for it: a signer can switch to \gls{rfc}~6979 without any change on the verifying side.
+In Listing~\ref{lst:ch7-bc-output}, the \gls{oid} 1.2.840.10045.4.3.2 is \texttt{ecdsa-with-SHA256}. The deterministic signatures are the same twice, and the ordinary \gls{ecdsa} verifier accepts them, because a deterministic $k$ is just one particular choice of $k$; nothing in the signature shows how it was chosen. For the same reason \texttt{JcaContentSignerBuilder} has no separate name for it: a signer can switch to \gls{rfc}~6979 without any change on the verifying side.
 
 \subsection{Post-Quantum Signatures}
 \label{sec:ch7-pq}
@@ -2279,7 +2279,7 @@ Signatures face a different threat from encrypted data. A recorded ciphertext ca
 \subsubsection{The Five Post-Quantum Signatures}
 \label{sec:ch7-pq-fips}
 
-Five signature algorithms are standardised, or about to be, to replace those that Shor's algorithm breaks. They come from two families (Table~\ref{tab:ch7-pq-five}). Two rest on lattices: the private key is a set of small polynomials, and recovering it from the public key means finding short vectors in a lattice of high dimension, a problem for which no efficient quantum algorithm is known. The other three rest on a hash function alone and descend from the Lamport scheme of Section~\ref{sec:ch4-pq}. The sections after this one explain each algorithm in turn, with a diagram and a program that checks it against an official test vector or a computation by hand.
+Five signature algorithms are standardised, or about to be, to replace those that Shor's algorithm breaks. They come from two families (Table~\ref{tab:ch7-pq-five}). Two rest on lattices: the private key is a set of small polynomials, and recovering it from the public key means finding short vectors in a lattice of high dimension. No efficient quantum algorithm is known for that problem. The other three rest on a hash function alone and descend from the Lamport scheme of Section~\ref{sec:ch4-pq}. The sections after this one explain each algorithm in turn, with a diagram and a program that checks it against an official test vector or a computation by hand.
 
 \begin{table}[H]
 \caption{The five post-quantum signature algorithms}
@@ -2361,7 +2361,7 @@ SLH-DSA-SHA2-128F  BC   public    50, signature 17088 bytes, valid true, sign 30
 \end{minted}
 \end{listing}
 
-The public keys in the output are the X.509 encodings, which add a header of about 20 bytes to the raw keys of \gls{fips}~204 (1312, 1952 and 2592 bytes). The signature sizes are those of the standards. The time is for a single signature, measured once, so it is only a rough guide. The two \gls{slhdsa} sets show its trade-off: the \texttt{S} (small) set has a 7856-byte signature and took most of a second to sign, while the \texttt{F} (fast) set signs quickly but needs 17\,088 bytes. Both have a public key of only 32 bytes plus the header.
+The public keys in Listing~\ref{lst:ch7-pq-output} are the X.509 encodings, which add a header of about 20 bytes to the raw keys of \gls{fips}~204 (1312, 1952 and 2592 bytes). The signature sizes are those of the standards. The time is for a single signature, measured once, so it is only a rough guide. The two \gls{slhdsa} sets show its trade-off: the \texttt{S} (small) set has a 7856-byte signature and took most of a second to sign, while the \texttt{F} (fast) set signs quickly but needs 17\,088 bytes. Both have a public key of only 32 bytes plus the header.
 
 Compared with Ed25519, the 64-byte signature becomes 3309 bytes with ML-DSA-65. That matters in certificates, in \gls{tls} handshakes and on small devices, and it is the main reason for the interest in \gls{fndsa} (Section~\ref{sec:ch7-pq-fndsa}).
 
@@ -2384,7 +2384,7 @@ Compared with Ed25519, the 64-byte signature becomes 3309 bytes with ML-DSA-65. 
     \item The signer computes $t = A s_1 + s_2$ and splits each coefficient into a high part and its 13 low bits, $t = t_1 \cdot 2^{13} + t_0$. The public key is $(\rho, t_1)$. The low bits $t_0$ go into the private key, with $s_1$, $s_2$, $K$ and $tr$, a hash of the public key. Leaving $t_0$ out makes the public key about half as large.
 \end{enumerate}
 
-\paragraph{Signing.} \gls{mldsa} follows the \emph{Fiat--Shamir with aborts} pattern. It starts from an identification protocol, in which a prover commits to a random value, receives a random challenge and answers it, and replaces the challenge with a hash of the commitment, so that no verifier has to take part:
+\paragraph{Signing.} \gls{mldsa} follows the \emph{Fiat--Shamir with aborts} pattern. It starts from an identification protocol, in which a prover commits to a random value, receives a random challenge and answers it. It then replaces the challenge with a hash of the commitment, so that no verifier has to take part:
 
 \begin{enumerate}
     \item Hash the message: $\mu = H(tr \,\|\, M')$, where $M'$ is the message $M$ preceded by a zero byte, the length of an optional context string and the context itself, of up to 255 bytes (Section~\ref{sec:ch7-pq-composite} uses one).
@@ -2455,7 +2455,7 @@ Both $c\, s_2$ and $c\, t_0$ are small, so this is $w = A y$ plus a small error.
 \end{tikzpicture}
 \end{figure}
 
-Two ideas make this work, and Figures~\ref{fig:ch7-pq-mldsa-reject} and~\ref{fig:ch7-pq-mldsa-hint} show each of them for a single coefficient. The first is the rejection of $z$. The mask $y$ is uniform between $-\gamma_1$ and $\gamma_1$, and $z = y + c\, s_1$ shifts it by at most $\beta$. If the coefficient of $c\, s_1$ is $+\beta$, the values of $z$ run up to $\gamma_1 + \beta$; if it is $-\beta$, they run down to $-\gamma_1 - \beta$. A $z$ beyond $\gamma_1 - \beta$ is only possible with a positive shift, so every published value near the edge tells an observer the sign of a coefficient of $c\, s_1$, and with $c$ known from the signature, enough of them give $s_1$. Cutting both ends leaves the part that both shifts share, where every value of $z$ is equally likely, whatever $s_1$ is.
+Two ideas make this work, and Figures~\ref{fig:ch7-pq-mldsa-reject} and~\ref{fig:ch7-pq-mldsa-hint} show each of them for a single coefficient. The first is the rejection of $z$. The mask $y$ is uniform between $-\gamma_1$ and $\gamma_1$, and $z = y + c\, s_1$ shifts it by at most $\beta$. If the coefficient of $c\, s_1$ is $+\beta$, the values of $z$ run up to $\gamma_1 + \beta$; if it is $-\beta$, they run down to $-\gamma_1 - \beta$. A $z$ beyond $\gamma_1 - \beta$ is only possible with a positive shift, so every published value near the edge tells an observer the sign of a coefficient of $c\, s_1$. Since $c$ is known from the signature, enough of these signs give $s_1$. Cutting both ends leaves the part that both shifts share, where every value of $z$ is equally likely, whatever $s_1$ is.
 
 \begin{figure}[H]
 \caption{Why ML-DSA rejects: without the check, a coefficient of $z = y + c\,s_1$ near the edge shows the sign of $c\,s_1$ (left); keeping only $|z| < \gamma_1 - \beta$ leaves the same uniform range whatever $s_1$ is (right)}
@@ -2499,7 +2499,7 @@ Two ideas make this work, and Figures~\ref{fig:ch7-pq-mldsa-reject} and~\ref{fig
 \end{tikzpicture}
 \end{figure}
 
-The second idea is the rounding. $\mathrm{HighBits}$ says in which block of width $2\gamma_2$ a coefficient lies. For \gls{mldsa}-65, $2\gamma_2 = 523\,776$, so the range from 0 to $q - 1$ holds 16 blocks and $w_1$ needs 4 bits per coefficient; \gls{mldsa}-44 has 44 blocks and 6 bits. The verifier does not see $w$ but $w - c\, s_2 + c\, t_0$, and a value close to the edge of a block moves into the next one with the smallest error, so its $w_1$, and therefore the hash, would differ. The signer prevents this in two steps:
+The second idea is the rounding. $\mathrm{HighBits}$ says in which block of width $2\gamma_2$ a coefficient lies. For \gls{mldsa}-65, $2\gamma_2 = 523\,776$, so the range from 0 to $q - 1$ holds 16 blocks and $w_1$ needs 4 bits per coefficient; \gls{mldsa}-44 has 44 blocks and 6 bits. The verifier does not see $w$ but $w - c\, s_2 + c\, t_0$. A value close to the edge of a block moves into the next one with the smallest error, so its $w_1$, and therefore the hash, would differ. The signer prevents this in two steps:
 
 \begin{itemize}
     \item It rejects the attempt if the low bits of $w - c\, s_2$ lie within $\beta$ of an edge. Since every coefficient of $c\, s_2$ is at most $\beta$, $w$ and $w - c\, s_2$ are then always in the same block, and the verifier never needs $s_2$.
@@ -2507,7 +2507,7 @@ The second idea is the rounding. $\mathrm{HighBits}$ says in which block of widt
 \end{itemize}
 
 \begin{figure}[H]
-\caption{Why ML-DSA needs the rejection on the low bits and the hint: the verifier sees $w$ moved by the small error $-c\,s_2 + c\,t_0$, which can cross into the next block of high bits (left); the signer keeps $w - c\,s_2$ away from the block edges, and the hint corrects the step that $c\,t_0$ may cause (right)}
+\caption{Why ML-DSA needs the rejection on the low bits and the hint. The verifier sees $w$ moved by the small error $-c\,s_2 + c\,t_0$, which can cross into the next block of high bits (left). The signer keeps $w - c\,s_2$ away from the block edges, and the hint corrects the step that $c\,t_0$ may cause (right)}
 \label{fig:ch7-pq-mldsa-hint}
 \centering
 \begin{tikzpicture}[
@@ -2675,7 +2675,7 @@ Signing and verification work as follows (Figure~\ref{fig:ch7-pq-fndsa}):
 \end{enumerate}
 
 \begin{figure}[htbp]
-\caption{FN-DSA (Falcon): the signer hashes the message to a point $c$ and uses the secret short basis to find a short $(s_1, s_2)$ with $s_1 + s_2 h = c$ (left); the verifier needs only $h$ to recompute $s_1$ and check the length (right)}
+\caption{FN-DSA (Falcon). The signer hashes the message to a point $c$ and uses the secret short basis to find a short $(s_1, s_2)$ with $s_1 + s_2 h = c$ (left). The verifier needs only $h$ to recompute $s_1$ and check the length (right)}
 \label{fig:ch7-pq-fndsa}
 \centering
 \begin{tikzpicture}[
@@ -2725,7 +2725,7 @@ The hard part is step~2: the short vector must be found without revealing the ba
 Figure~\ref{fig:ch7-pq-fndsa-leak} shows the difference in two dimensions. Each point is the difference between a hashed point and the lattice vector that the signer chose for it, which is exactly what a signature $(s_1, s_2)$ is. With rounding, that difference is always $u\, b_1 + v\, b_2$, where $b_1$ and $b_2$ are the secret basis vectors and $u$ and $v$ lie between $-\tfrac12$ and $\tfrac12$. The points therefore fill the parallelogram spanned by the secret basis, and its edges can be measured from enough signatures. With Gaussian sampling the points form a round cloud whose width does not depend on the basis, so any short basis of the same lattice gives the same picture. The points in the figure come from a small random script, not from Falcon, which works in 1024 dimensions.
 
 \begin{figure}[htbp]
-\caption{Why Falcon samples from a Gaussian, shown in two dimensions: with the deterministic rounding of NTRUSign, the differences between the hashed points and their signatures fill a parallelogram whose edges are the secret basis (left); with Gaussian sampling they form a round cloud, the same for every basis (right)}
+\caption{Why Falcon samples from a Gaussian, shown in two dimensions. With the deterministic rounding of NTRUSign, the differences between the hashed points and their signatures fill a parallelogram whose edges are the secret basis (left). With Gaussian sampling they form a round cloud, the same for every basis (right)}
 \label{fig:ch7-pq-fndsa-leak}
 \centering
 \begin{tikzpicture}[every node/.append style={font=\scriptsize}]
@@ -2752,7 +2752,7 @@ Figure~\ref{fig:ch7-pq-fndsa-leak} shows the difference in two dimensions. Each 
 \end{tikzpicture}
 \end{figure}
 
-Only $s_2$ is sent. Its coefficients follow a Gaussian distribution with a standard deviation of about 165 for $n = 512$, so the encoding stores the sign, the seven low bits and the remaining high bits in unary, as a few zeros and a one. A typical coefficient thus takes about nine bits, and the length of a signature varies. \gls{fndsa}-512 has a public key of 897 bytes (a header byte and 512 coefficients of 14 bits), signatures of at most 666 bytes, the bound $\beta^2 = 34\,034\,726$ and category~1. \gls{fndsa}-1024 has a public key of 1793 bytes, signatures of at most 1280 bytes, $\beta^2 = 70\,265\,242$ and category~5.
+Only $s_2$ is sent. Its coefficients follow a Gaussian distribution with a standard deviation of about 165 for $n = 512$. The encoding therefore stores the sign, the seven low bits and the remaining high bits in unary, as a few zeros and a one. A typical coefficient thus takes about nine bits, and the length of a signature varies. \gls{fndsa}-512 has a public key of 897 bytes (a header byte and 512 coefficients of 14 bits), signatures of at most 666 bytes, the bound $\beta^2 = 34\,034\,726$ and category~1. \gls{fndsa}-1024 has a public key of 1793 bytes, signatures of at most 1280 bytes, $\beta^2 = 70\,265\,242$ and category~5.
 
 The price is floating point. Fast Fourier sampling needs double-precision arithmetic, which is hard to make constant-time and is missing or emulated on many small devices, and published side-channel attacks have recovered Falcon keys from the power use or electromagnetic emissions of signing. Key generation is complex too. Verification has none of these problems. That is why \gls{mldsa} is the default, and \gls{fndsa} is meant for places where size matters most, such as certificate chains and \gls{tls} handshakes.
 
@@ -2891,7 +2891,7 @@ Same signature, other message: norm^2 6249361823
 \end{minted}
 \end{listing}
 
-All 1000 signatures pass both checks (Listing~\ref{lst:ch7-pq-falcon-output}), and their lengths, 647 to 663 bytes, stay below the limit of 666. The squared norm of a valid signature is about $2n\sigma^2 \approx 2.8 \times 10^7$ on average, a little under the bound. For another message, $s_1 = c' - s_2 h$ is a random-looking polynomial with coefficients spread over $(-q/2, q/2]$, and its squared norm is about $n q^2 / 12 \approx 6.4 \times 10^9$, almost 200 times the bound. A real verifier must also reject encodings that are not canonical, such as a header for another $n$, a negative zero, a coefficient above 2047 or padding bits that are not zero; the listing leaves these checks out.
+All 1000 signatures pass both checks (Listing~\ref{lst:ch7-pq-falcon-output}), and their lengths, 649 to 661 bytes in this run, stay below the limit of 666. The squared norm of a valid signature is about $2n\sigma^2 \approx 2.8 \times 10^7$ on average, a little under the bound. For another message, $s_1 = c' - s_2 h$ is a random-looking polynomial with coefficients spread over $(-q/2, q/2]$, and its squared norm is about $n q^2 / 12 \approx 6.4 \times 10^9$, almost 200 times the bound. A real verifier must also reject encodings that are not canonical, such as a header for another $n$, a negative zero, a coefficient above 2047 or padding bits that are not zero; the listing leaves these checks out.
 
 \subsubsection{How LMS and HSS Work}
 \label{sec:ch7-pq-stateful}
@@ -2901,17 +2901,17 @@ The Lamport scheme of Section~\ref{sec:ch4-pq} signs with a hash function alone,
 \paragraph{One-time keys.} \gls{lmots}, the one-time part, uses SHA-256 with $n = 32$ bytes and a Winternitz parameter $w$ of 1, 2, 4 or 8 bits. Its private key is $p$ random 32-byte values $x_i$, in practice derived from a seed. Hashing each of them $2^w - 1$ times gives the end of its \emph{chain}, and the hash of all $p$ chain ends is the one-time public key $K$. To sign a message $M$, the signer:
 
 \begin{enumerate}
-    \item chooses a random 32-byte value $C$ and computes $Q = H(I \,\|\, q \,\|\, \texttt{D\_MESG} \,\|\, C \,\|\, M)$, where $I$ is a 16-byte identifier of the key pair, $q$ the number of the one-time key and \texttt{D\_MESG} a constant that marks a message hash;
+    \item chooses a random 32-byte value $C$ and computes $Q = H(I \,\|\, q \,\|\, \texttt{D\_MESG} \,\|\, C \,\|\, M)$. Here $I$ is a 16-byte identifier of the key pair, $q$ the number of the one-time key and \texttt{D\_MESG} a constant that marks a message hash;
     \item appends a 16-bit checksum, $\sum_i (2^w - 1 - a_i)$ over the $w$-bit digits $a_i$ of $Q$, and splits the result into $p$ digits;
     \item for each digit $a_i$, publishes chain $i$ after $a_i$ hash steps (Figure~\ref{fig:ch7-pq-wots}).
 \end{enumerate}
 
-The verifier finishes each chain with $2^w - 1 - a_i$ more steps, hashes the ends together, and gets a candidate for $K$. Anyone can move \emph{forward} along a chain, so without the checksum an attacker could raise a digit and sign a different message. But raising any digit of $Q$ lowers the checksum, and lowering a digit means going backwards along a chain, which means inverting the hash (Figure~\ref{fig:ch7-pq-wots-checksum}). Every hash in a chain also includes $I$, $q$, the chain number $i$ and the step $j$, so no two hash calls in the whole system compute the same function, and an attacker cannot attack many of them at once.
+The verifier finishes each chain with $2^w - 1 - a_i$ more steps, hashes the ends together, and gets a candidate for $K$. Anyone can move \emph{forward} along a chain, so without the checksum an attacker could raise a digit and sign a different message. But raising any digit of $Q$ lowers the checksum, and lowering a digit means going backwards along a chain, which means inverting the hash (Figure~\ref{fig:ch7-pq-wots-checksum}). Every hash in a chain also includes $I$, $q$, the chain number $i$ and the step $j$. No two hash calls in the whole system therefore compute the same function, and an attacker cannot attack many of them at once.
 
 The parameter $w$ trades size for time. With $w = 1$, a one-time signature has $p = 265$ chains of one step each; with $w = 8$ it has only 34 chains, but each is 255 steps long. The common choice $w = 4$ gives 67 chains of 15 steps and a one-time signature of $4 + 32 + 67 \times 32 = 2180$ bytes.
 
 \begin{figure}[htbp]
-\caption{One Winternitz chain of LM-OTS with $w = 4$: the signer hashes the secret $x_i$ as many times as the digit $a_i$ to be signed (left), and the verifier finishes the chain to the public end, step 15 (right)}
+\caption{One Winternitz chain of LM-OTS with $w = 4$. The signer hashes the secret $x_i$ as many times as the digit $a_i$ to be signed (left), and the verifier finishes the chain to the public end, step 15 (right)}
 \label{fig:ch7-pq-wots}
 \centering
 \begin{tikzpicture}[
@@ -2968,7 +2968,7 @@ The parameter $w$ trades size for time. With $w = 1$, a one-time signature has $
 \end{figure}
 
 \begin{figure}[htbp]
-\caption{Why LM-OTS has a checksum, with $w = 4$: anyone can hash forward, so a signature of digit 5 gives one of digit 8 (left); raising a message digit lowers the checksum digit, which would mean going back along its chain (right)}
+\caption{Why LM-OTS has a checksum, with $w = 4$. Anyone can hash forward, so a signature of digit 5 gives one of digit 8 (left). Raising a message digit lowers the checksum digit, which would mean going back along its chain (right)}
 \label{fig:ch7-pq-wots-checksum}
 \centering
 \begin{tikzpicture}[
@@ -3115,9 +3115,9 @@ Figure~\ref{fig:ch7-pq-merkle} shows a tree of height 3 that has already used tw
 \end{tikzpicture}
 \end{figure}
 
-The catch is in the name: the signer keeps \emph{state}, the index of the next unused leaf. Two signatures with the same one-time key reveal enough of its secrets to forge, as the Lamport forgery of Section~\ref{sec:ch4-pq} showed. Anything that copies the private key, such as a backup that is restored, a virtual machine snapshot, or two servers sharing one key, can make a leaf be used twice. For that reason \gls{nist} SP~800-208 approves \gls{lms} and \gls{xmss} only for signing inside a hardware cryptographic module validated at \gls{fips}~140 level 3 or higher, which must not export the private key and must store the next index before it releases a signature. \gls{rfc}~10033 (Informational) describes how to manage the state and backups.
+The catch is in the name: the signer keeps \emph{state}, the index of the next unused leaf. Two signatures with the same one-time key reveal enough of its secrets to forge, as the Lamport forgery of Section~\ref{sec:ch4-pq} showed. Anything that copies the private key, such as a backup that is restored, a virtual machine snapshot, or two servers sharing one key, can make a leaf be used twice. For that reason \gls{nist} SP~800-208 approves \gls{lms} and \gls{xmss} only for signing inside a hardware cryptographic module validated at \gls{fips}~140 level 3 or higher. The module must not export the private key, and it must store the next index before it releases a signature. \gls{rfc}~10033 (Informational) describes how to manage the state and backups.
 
-In return, these schemes are small and fast, and they rest only on the hash function. They suit signatures that are made rarely, by one signer, and checked by many, above all firmware and software updates. The \gls{jdk} has verified \gls{hss}/\gls{lms} signatures since Java 21, with a \texttt{KeyFactory} and a \texttt{Signature} called \texttt{HSS/LMS} in the SUN provider; it cannot make keys or sign, and it knows only the parameter sets of \gls{rfc}~8554, not the shorter ones of \gls{rfc}~9858. \gls{bc} has \gls{lms}, \gls{hss}, \gls{xmss} and \gls{xmss}\textsuperscript{MT} in both the BC and the BCPQC providers, with key generation and signing. Listing~\ref{lst:ch7-pq-lms} makes an \gls{lms} key with a tree of height 5, so 32 one-time keys, signs with \gls{bc}, verifies with the \gls{jdk}, and then shows the two ways the state can go wrong.
+In return, these schemes are small and fast, and they rest only on the hash function. They suit signatures that are made rarely, by one signer, and checked by many, above all firmware and software updates. The \gls{jdk} has verified \gls{hss}/\gls{lms} signatures since Java 21, with a \texttt{KeyFactory} and a \texttt{Signature} called \texttt{HSS/LMS} in the SUN provider. It cannot make keys or sign, and it knows only the parameter sets of \gls{rfc}~8554, not the shorter ones of \gls{rfc}~9858. \gls{bc} has \gls{lms}, \gls{hss}, \gls{xmss} and \gls{xmss}\textsuperscript{MT} in both the BC and the BCPQC providers, with key generation and signing. Listing~\ref{lst:ch7-pq-lms} makes an \gls{lms} key with a tree of height 5, so 32 one-time keys, signs with \gls{bc}, verifies with the \gls{jdk}, and then shows the two ways the state can go wrong.
 
 \needspace{6\baselineskip}
 \captionof{listing}{LMS signatures from Bouncy Castle, verified by the JDK}
@@ -3215,7 +3215,7 @@ Signatures made: 32, then InvalidKeyException: private key exhausted
 \end{minted}
 \end{listing}
 
-Listing~\ref{lst:ch7-pq-lms-output} shows the output with Java 25.0.5.1 and Bouncy Castle 1.87. The sizes follow from \gls{rfc}~8554. The raw public key is 60 bytes: the number of \gls{hss} levels, the two parameter types, a 16-byte identifier and the 32-byte root; the X.509 header brings it to 80. The one-time signature is $4 + 32 + 67 \times 32 = 2180$ bytes, the \gls{lms} signature adds the index, a type and five path hashes, $4 + 2180 + 4 + 5 \times 32 = 2348$ bytes, and the \gls{hss} signature that the \gls{jdk} expects adds 4 bytes for the number of signed lower trees. \gls{bc} counts the leaves in the private key object: after the first signature 31 are left. The copy saved before that signature still holds index 0, so it signs a second message with leaf 0, the very mistake SP~800-208 guards against. After 32 signatures the key refuses to sign.
+Listing~\ref{lst:ch7-pq-lms-output} shows the output with Java 25.0.5.1 and Bouncy Castle 1.87. The sizes follow from \gls{rfc}~8554. The raw public key is 60 bytes: the number of \gls{hss} levels, the two parameter types, a 16-byte identifier and the 32-byte root; the X.509 header brings it to 80. The one-time signature is $4 + 32 + 67 \times 32 = 2180$ bytes. The \gls{lms} signature adds the index, a type and five path hashes: $4 + 2180 + 4 + 5 \times 32 = 2348$ bytes. The \gls{hss} signature that the \gls{jdk} expects adds 4 bytes for the number of signed lower trees. \gls{bc} counts the leaves in the private key object: after the first signature 31 are left. The copy saved before that signature still holds index 0, so it signs a second message with leaf 0, the very mistake SP~800-208 guards against. After 32 signatures the key refuses to sign.
 
 Verification needs nothing but SHA-256. Listing~\ref{lst:ch7-pq-lms-hand} implements it from \gls{rfc}~8554: \texttt{verifyLms} recomputes the one-time key from the chains and climbs to the root, and \texttt{verifyHss} walks down the levels, each verifying the public key of the next. The program signs with \gls{bc}, first with one level and then with two, and compares its result with the \gls{jdk}.
 
@@ -3380,7 +3380,7 @@ public class LmsByHand {
 \end{minted}
 \end{listing}
 
-The verifier by hand and the \gls{jdk} agree (Listing~\ref{lst:ch7-pq-lms-hand-output}). The two-level signature is $4 + 2348 + 56 + 2348 = 4756$ bytes: the number of signed keys, the signature of the top tree, the public key of the lower tree it signs, and the signature of the message. In a separate run, the same \texttt{verifyHss} and the \gls{jdk} both accepted Test Case~1 of Appendix~F of \gls{rfc}~8554, a key with two levels and $w = 8$, and both rejected it after one bit of the message was changed.
+The verifier by hand and the \gls{jdk} agree (Listing~\ref{lst:ch7-pq-lms-hand-output}). The two-level signature is $4 + 2348 + 56 + 2348 = 4756$ bytes: the number of signed keys, the signature of the top tree, the public key of the lower tree it signs, and the signature of the message. In a separate run, the same \texttt{verifyHss} and the \gls{jdk} both accepted Test Case~1 of Appendix~F of \gls{rfc}~8554, a key with two levels and $w = 8$. Both rejected it after one bit of the message was changed.
 
 
 \subsubsection{How XMSS Works}
@@ -3396,7 +3396,7 @@ The verifier by hand and the \gls{jdk} agree (Listing~\ref{lst:ch7-pq-lms-hand-o
 \end{itemize}
 
 \begin{figure}[htbp]
-\caption{XMSS: each WOTS+ chain step masks its input and uses a key, both derived from the public seed and the address of the step (left); XMSS\textsuperscript{MT} with $d = 2$ layers, where a leaf of the top tree signs the root of a tree below (right)}
+\caption{XMSS. Each WOTS+ chain step masks its input and uses a key, both derived from the public seed and the address of the step (left). In XMSS\textsuperscript{MT} with $d = 2$ layers, a leaf of the top tree signs the root of a tree below (right)}
 \label{fig:ch7-pq-xmss}
 \centering
 \begin{tikzpicture}[
@@ -3541,7 +3541,7 @@ The key now starts at 102 with 922 left
 \end{minted}
 \end{listing}
 
-Key generation must compute every leaf of the tree, so its time grows with $2^h$: 1.8 seconds for 1024 leaves and almost two minutes for 65\,536 (Listing~\ref{lst:ch7-pq-xmss-output}). The multi-tree keys allow a million signatures each, but compute only one tree per layer at the start: two trees of $2^{10}$ leaves take as long as the small \gls{xmss} key, and four trees of $2^5$ leaves take 54 milliseconds. In return, the signature grows with every layer, to 4963 bytes with two and 9251 with four. The index is the first field of the signature, and the second signature uses index 1. The shard takes the next 100 indices, so it starts at 2 and the original key moves on to 102, with $1024 - 102 = 922$ left.
+Key generation must compute every leaf of the tree, so its time grows with $2^h$: 1.8 seconds for 1024 leaves and almost two minutes for 65\,536 (Listing~\ref{lst:ch7-pq-xmss-output}). The multi-tree keys allow a million signatures each, but compute only one tree per layer at the start. Two trees of $2^{10}$ leaves take as long as the small \gls{xmss} key, and four trees of $2^5$ leaves take 54 milliseconds. In return, the signature grows with every layer, to 4963 bytes with two and 9251 with four. The index is the first field of the signature, and the second signature uses index 1. The shard takes the next 100 indices, so it starts at 2 and the original key moves on to 102, with $1024 - 102 = 922$ left.
 
 \subsubsection{How SLH-DSA Works}
 \label{sec:ch7-pq-slhdsa}
@@ -3633,10 +3633,10 @@ which for SLH-DSA-SHA2-128s gives $16 \cdot (1 + 14 \cdot 13 + 63 + 7 \cdot 35) 
 \end{tikzpicture}
 \end{figure}
 
-A \gls{fors} key, unlike a one-time key, can sign a few times (Figure~\ref{fig:ch7-pq-fors}). Each signature reveals one of the $2^a$ secret leaves in each of the $k$ trees. To sign a new digest without the secret, a forger needs a revealed leaf at the chosen position in every tree; anywhere else, it would have to find a preimage of the hash of a leaf. After two signatures with the same key of SLH-DSA-SHA2-128s ($a = 12$, $k = 14$), at most two of 4096 leaves are known in each tree, so a random digest can be forged with a probability of at most $(2/4096)^{14} = 2^{-154}$. The forger can only try one digest after another, by choosing a new $R$ or a new message, so the margin shrinks slowly with each further use.
+A \gls{fors} key, unlike a one-time key, can sign a few times (Figure~\ref{fig:ch7-pq-fors}). Each signature reveals one of the $2^a$ secret leaves in each of the $k$ trees. To sign a new digest without the secret, a forger needs a revealed leaf at the chosen position in every tree; anywhere else, it would have to find a preimage of the hash of a leaf. After two signatures with the same key of SLH-DSA-SHA2-128s ($a = 12$, $k = 14$), at most two of 4096 leaves are known in each tree. A random digest can then be forged with a probability of at most $(2/4096)^{14} = 2^{-154}$. The forger can only try one digest after another, by choosing a new $R$ or a new message, so the margin shrinks slowly with each further use.
 
 \begin{figure}[H]
-\caption{Why FORS survives a few uses, with $k = 3$ trees of height $a = 3$: a signature reveals one secret leaf per tree, chosen by the digest (left); after two signatures, a forger can sign a new digest only if every one of its leaves has already been revealed (right)}
+\caption{Why FORS survives a few uses, with $k = 3$ trees of height $a = 3$. A signature reveals one secret leaf per tree, chosen by the digest (left). After two signatures, a forger can sign a new digest only if every one of its leaves has already been revealed (right)}
 \label{fig:ch7-pq-fors}
 \centering
 \begin{tikzpicture}[
@@ -3778,7 +3778,7 @@ The public key is PK.seed followed by the computed PK.root, and the root matches
 \subsubsection{Hybrid and Composite Signatures}
 \label{sec:ch7-pq-composite}
 
-During the transition, many systems sign with a classical and a post-quantum algorithm together, so that a forger must break both: the classical algorithm protects against a flaw in the new one, and the post-quantum one against a quantum computer. There are two ways to do it:
+During the transition, many systems sign with a classical and a post-quantum algorithm together, so that a forger must break both. The classical algorithm protects against a flaw in the new one, and the post-quantum one against a quantum computer. There are two ways to do it:
 
 \begin{itemize}
     \item \textbf{Two separate signatures}, for example two certificates or two signature fields, each checked on its own. This needs no new algorithm, but the protocol must carry both, and a verifier that accepts either one alone can be attacked by removing the other (a \emph{stripping} attack).
@@ -3792,7 +3792,7 @@ Composite \gls{mldsa} is standardised in \gls{rfc}~10073 (Proposed Standard, Nov
 where the prefix is the \gls{ascii} string \texttt{CompositeAlgorithmSignatures2025}, the label names the combination (for example \texttt{COMPSIG-MLDSA65-Ed25519-SHA512}), \textit{ctx} is an optional application context of up to 255 bytes, and PH is the pre-hash, SHA-512 here. The \gls{mldsa} part also gets the label as its own \gls{fips}~204 context string. The prefix and the label bind each part to the composite: an \gls{mldsa} signature taken out of a composite does not verify as a plain \gls{mldsa} signature of $M$, which stops the stripping attack (Figure~\ref{fig:ch7-pq-strip}). The public key and the signature are simple concatenations, the \gls{mldsa} part first.
 
 \begin{figure}[H]
-\caption{Why composite signatures bind their parts: with two separate signatures, an attacker who can forge one deletes the other (left); a composite signature is one value over $M'$, and each part verifies only as part of the whole (right)}
+\caption{Why composite signatures bind their parts. With two separate signatures, an attacker who can forge one deletes the other (left). A composite signature is one value over $M'$, and each part verifies only as part of the whole (right)}
 \label{fig:ch7-pq-strip}
 \centering
 \begin{tikzpicture}[
@@ -4077,7 +4077,7 @@ Whatever the algorithm, the same rules apply:
 \begin{itemize}
     \item \textbf{Check the result of \texttt{verify}.} It returns \texttt{false}; it does not throw.
     \item \textbf{Sign exactly what you mean.} Sign a canonical encoding (Section~\ref{sec:asn1-summary}) that includes everything that matters, such as the purpose, the date and the recipient. A valid signature on data that can be read two ways is worth little.
-    \item \textbf{Know your key.} A signature only proves the private key matching \emph{this} public key. Where the public key comes from, and whom it belongs to, is the real question, answered by certificates.
+    \item \textbf{Know your key.} A signature only proves the private key matching \emph{this} public key. Where the public key comes from, and whom it belongs to, is the real question, answered by certificates (Section~\ref{sec:x509}).
     \item \textbf{Protect the private key and the random generator.} A leaked key, or a nonce that repeats, gives the attacker everything.
 \end{itemize}
 

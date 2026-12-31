@@ -2,6 +2,8 @@
 \section{ASN.1}
 \label{sec:asn1}
 
+Every key, signature and certificate in this volume is, in the end, a sequence of bytes, and \gls{asn1} says what those bytes mean. This chapter shows how the notation describes data, how the encoding rules turn a value into bytes, and how to read and write both with Bouncy Castle. It ends with the encodings of post-quantum keys. You do not need to write \gls{asn1} modules yourself to use the later chapters, but you will read many of them there.
+
 \subsection{What is ASN.1?}
 \acrfull{asn1}\glsunset{asn1} is an \gls{iso}/\gls{itu}-T joint standard 
 (X.680–X.699 series) established in the 1980s that defines a formal, 
@@ -25,7 +27,7 @@ systems:
     \item \textbf{Transportation \& Embedded Systems:} \gls{v2x} communications and \glspl{atn}.
 \end{itemize}
 
-\subsection{Why that is important for Cryptography}
+\subsection{Why It Matters for Cryptography}
 In cryptographic protocols, data structures must possess an unambiguous, 
 deterministic binary representation. When a digital signature or \gls{mac} 
  is calculated over a data structure, both the 
@@ -34,17 +36,16 @@ signer and the verifier must evaluate \emph{exact byte-for-byte matches}.
 Without a formal data notation and canonical encoding rules (such as \gls{der}), 
 minor differences in field ordering, whitespace, default field inclusion, 
 or integer padding would alter the calculated cryptographic hash, 
-resulting in signature verification failures. \gls{asn1} provides the 
-structural rigor required to guaranty bit-exact serializations across 
-disparate computer architectures.
+resulting in signature verification failures. \gls{asn1} with \gls{der} 
+gives one value exactly one sequence of bytes, on every computer.
 
 \subsection{Define Data}
 
 \subsubsection{Basic Syntax}
-\gls{asn1} syntax uses structural assignments (`::=`), type definitions, and specific capitalization rules:
+\gls{asn1} syntax uses assignments (\texttt{::=}), type definitions, and rules about capital letters:
 \begin{itemize}
     \item \textbf{Type Names:} Must begin with an uppercase letter (e.g., 
-    \texttt{UserProfile}, \texttt{CertificateSerialNumber}).
+    \texttt{UserProfile}, \texttt{Certificate}).
     \item \textbf{Identifier/Field Names:} Must begin with a lowercase letter (e.g., 
     \texttt{userName}, \texttt{dateOfBirth}).
     \item \textbf{Assignments:} The operator \texttt{::=} binds a type or value to an 
@@ -54,7 +55,7 @@ disparate computer architectures.
 \subsubsection{Basic Organization}
 
 \gls{asn1} specifications are organized into self-contained modules.
-A module defines a scope for types and values, governed by an optional \gls{oid}:
+A module defines a scope for types and values, and may have an \gls{oid} of its own (Listing~\ref{lst:asn1-module}):
 
 \begin{listing}[htbp]
 \caption{ASN.1 Module Organization}
@@ -115,7 +116,7 @@ This promotes modularity and prevents redundant schema definitions.
 
 When importing entities, the destination module must specify both 
 the names of the required types/values and the exact module 
-name (and optional Object Identifier) from which they originate:
+name (and optional Object Identifier) from which they originate, as in Listing~\ref{lst:asn1-imports}:
 
 \begin{listing}[H]
 \caption{ASN.1 IMPORTS Clause Example}
@@ -139,7 +140,7 @@ or Object Identifiers defined within the current module are made
 visible and available for other modules to import.
 
 \begin{itemize}
-    \item \textbf{Explicit Export List:} Defines a specific, comma-separated list of exported identifiers:
+    \item \textbf{Explicit Export List:} Names what is exported, separated by commas (Listing~\ref{lst:asn1-exports-explicit}):
 \begin{listing}[H]
 \caption{Explicit EXPORTS Clause Example}
 \label{lst:asn1-exports-explicit}
@@ -155,7 +156,7 @@ EXPORTS UserProfile, UserProfileMetadata, id-userProfile-OID;
     \item \textbf{Export Nothing:} If the header specifies 
     \texttt{EXPORTS ;} (an empty export statement), the module 
     prevents any of its internal definitions from being imported by 
-    external modules:
+    external modules (Listing~\ref{lst:asn1-exports-none}):
 \begin{listing}[H]
 \caption{Export Nothing Statement Example}
 \label{lst:asn1-exports-none}
@@ -175,9 +176,9 @@ EXPORTS ; -- Prevents external modules from importing any definitions
     value (distinct from an absent field).
     \item \texttt{OBJECT IDENTIFIER}: Hierarchical path 
     notation for registered entities.
-    \item \texttt{Date}, \texttt{Time-of-Day}, 
-    \texttt{Date-Time}: Modern \gls{iso} 8601-compliant primitive 
-    types (X.680 Annex F).
+    \item \texttt{DATE}, \texttt{TIME-OF-DAY}, 
+    \texttt{DATE-TIME}: Newer types that follow \gls{iso} 8601. 
+    Cryptographic formats do not use them; they use the next two.
     \item \texttt{UTCTime}: Two-digit year timestamp 
     (\texttt{YYMMDDhhmmssZ}).
     \item \texttt{GeneralizedTime}: Full four-digit year timestamp 
@@ -192,7 +193,7 @@ Types can be restricted using subtyping constraints:
     \item \textbf{Value Set Constraints:} 
     \texttt{INTEGER (1 | 2 | 4 | 8)} restricts acceptable values.
     \item \textbf{ENUMERATED Values:} A discrete set of named 
-    integer constants:
+    integer constants (Listing~\ref{lst:asn1-enumerated}):
 \begin{listing}[H]
 \caption{Enumerated Type Example}
 \label{lst:asn1-enumerated}
@@ -221,10 +222,10 @@ UserRole ::= ENUMERATED { admin(0), operator(1), auditor(2) }
 \end{itemize}
 
 \subsubsection{Structured Types}
-Structured types act as containers:
+Structured types act as containers. Listing~\ref{lst:asn1-sequence} shows the most common one, \texttt{SEQUENCE}, with a default value and an optional field.
 \begin{itemize}
     \item \texttt{SEQUENCE}: An \textbf{ordered} collection of named 
-    fields of distinct types.
+    fields, each with its own type.
     \item \texttt{SEQUENCE OF}: An ordered array of zero or more 
     items of a single uniform type.
     \item \texttt{SET}: An \textbf{unordered} collection of fields.
@@ -237,13 +238,13 @@ Structured types act as containers:
 \end{itemize}
 
 \begin{listing}[H]
-\caption{Sequency Structured Type Example}
+\caption{Example of a SEQUENCE Type}
 \label{lst:asn1-sequence}
 \begin{minted}{text}
 SimpleStructure ::= SEQUENCE {
   version INTEGER DEFAULT 0,
   created GeneralizedTime,
-  data OCTET STRING
+  data OCTET STRING,
   comment [0] UTF8String OPTIONAL
 }
 \end{minted}
@@ -283,8 +284,10 @@ using a concrete encoding rule set.
 \textbf{\gls{der}} is a strict, deterministic
 subset of \acrshort{ber} mandatory for digital signatures. 
 \acrfull{der}\glsunset{der} requires 
-definite-length encoding, exact minimum length bytes, sorted 
-\texttt{SET} elements, and omission of \texttt{DEFAULT} fields.
+definite lengths, written with as few bytes as possible, sorted 
+\texttt{SET} elements, and the omission of every field that has its 
+\texttt{DEFAULT} value. Figure~\ref{fig:asn1-ber} shows a small value, 
+a number, a flag and a name, as \gls{tlv} triplets; it is valid \gls{der} too.
 
 \begin{figure}[H]
 \centering
@@ -327,7 +330,8 @@ already defines them.
 \end{itemize}
 \textit{Decoding Process:} The receiver must possess the exact 
 compile-time schema. Reading consists of unpacking raw bit-fields 
-based on schema-defined ranges and constraints.
+based on schema-defined ranges and constraints. Figure~\ref{fig:asn1-per} 
+shows the same value in both forms.
 
 \begin{figure}[H]
 \centering
@@ -378,6 +382,7 @@ based on schema-defined ranges and constraints.
     \item \textbf{CXER (Canonical XER):} Removes whitespace 
     variations and enforces strict element ordering for deterministic hashing.
 \end{itemize}
+Figure~\ref{fig:asn1-xer} shows the value as \gls{xml}.
 
 \begin{figure}[H]
 \centering
@@ -405,7 +410,7 @@ based on schema-defined ranges and constraints.
 \acrfull{ecn}\glsunset{ecn} (X.695) allows developers to define specialized, custom 
 binary encoding layouts (such as legacy hardware formats or bit-mapped 
 fields) for standard \gls{asn1} schemas without altering the 
-underlying abstract notation.
+underlying abstract notation (Figure~\ref{fig:asn1-ecn}).
 
 \begin{figure}[H]
 \centering
@@ -544,11 +549,11 @@ Bouncy Castle provides an imperative, low-level \gls{asn1} \gls{api} inside the 
 
 \subsection{Tutorial: End-to-End Implementation}
 
-We now construct a complete, standalone Java 25 application managed 
-by Gradle. It uses Bouncy Castle to build a dual-record protocol 
-model (\texttt{UserProfile} and \texttt{UserProfileMetadata}), 
-serialises it over a network socket, outputs the \gls{xer}-encoded \gls{xml} 
-representation, and deserialises it on the receiver node.
+This tutorial builds a complete Java 25 application, managed by Gradle 
+(Listing~\ref{lst:tutorial-gradle}). It uses Bouncy Castle to model a 
+message made of two records (\texttt{UserProfile} and 
+\texttt{UserProfileMetadata}), sends it over a network socket, first as 
+\gls{der} and then as \gls{ber}, and decodes both on the other side.
 
 The example uses several modern Java features: records, pattern 
 matching for \texttt{switch}, text blocks, virtual threads, and the 
@@ -569,10 +574,10 @@ repositories {
 }
 
 dependencies {
-    // Latest Bouncy Castle Provider and PKIX APIs
-    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
-    implementation("org.bouncycastle:bcpkix-jdk18on:1.80")
-    implementation("org.bouncycastle:bcutil-jdk18on:1.80")
+    // Bouncy Castle: provider, PKIX APIs and utilities, all of one version
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
+    implementation("org.bouncycastle:bcutil-jdk18on:1.87")
 }
 
 java {
@@ -593,8 +598,9 @@ application {
 
 \subsubsection{Bouncy Castle Custom Protocol Records}
 
-We implement two records representing our domain objects: 
-\texttt{UserProfileMetadata} and \texttt{UserProfile}. A record cannot 
+Two records hold the message: \texttt{UserProfileMetadata} 
+(Listing~\ref{lst:tutorial-metadata}) and \texttt{UserProfile} 
+(Listing~\ref{lst:tutorial-profile}). A record cannot 
 extend \texttt{ASN1Object}, so both implement the \texttt{ASN1Encodable} 
 interface, which only requires \texttt{toASN1Primitive()}. Validation 
 lives in the compact constructors, and \texttt{getInstance} uses a 
@@ -673,7 +679,8 @@ public record UserProfile(String name, int age, LocalDate dateOfBirth,
                 yield new UserProfile(
                         DERUTF8String.getInstance(seq.getObjectAt(0)).getString(),
                         ASN1Integer.getInstance(seq.getObjectAt(1)).intValueExact(),
-                        LocalDate.parse(DERIA5String.getInstance(seq.getObjectAt(2)).getString()),
+                        LocalDate.parse(DERIA5String.getInstance(
+                                seq.getObjectAt(2)).getString()),
                         UserProfileMetadata.getInstance(seq.getObjectAt(3)));
             }
         };
@@ -694,7 +701,8 @@ public record UserProfile(String name, int age, LocalDate dateOfBirth,
 \subsubsection{BER Codec}
 
 The records encode themselves as \gls{der} through \texttt{toASN1Primitive()}. To show the 
-difference between the two rule sets, the \texttt{BERCodec} class builds the same value 
+difference between the two rule sets, the \texttt{BERCodec} class 
+(Listing~\ref{lst:tutorial-bercodec}) builds the same value 
 with \texttt{BERSequence}, which uses the \gls{ber} \emph{indefinite-length} form: the length
 byte is \texttt{0x80} and the contents end with two \texttt{0x00} end-of-contents bytes. 
 Decoding needs no special handling, because a \gls{ber} parser accepts both forms.
@@ -739,8 +747,8 @@ public final class BERCodec {
 
 \subsubsection{Networking Nodes and Executable Runner}
 
-We build a receiver node (server) and a sender node (client) over a \gls{tcp} socket. The r
-eceiver runs on a virtual thread. The sender transmits the same profile twice, first as a 
+Listing~\ref{lst:tutorial-noderunner} has a receiver node (server) and a sender node (client), joined by a \gls{tcp} socket. The 
+receiver runs on a virtual thread. The sender transmits the same profile twice, first as a 
 \gls{der} packet and then as a \gls{ber} packet, each as a length-prefixed frame. Both packets are 
 also printed as hex so the encodings can be compared. The entry point uses the Java 25 
 simplified \texttt{main} and \texttt{IO.println} from \texttt{java.lang.IO}.
@@ -879,10 +887,34 @@ public class NodeRunner {
 }
 \end{minted}
 
+Listing~\ref{lst:tutorial-noderunner-output} shows what the receiver prints. The \gls{der} packet starts with \texttt{30 3E}: a \texttt{SEQUENCE} of 62 bytes. The \gls{ber} packet starts with \texttt{30 80}, a \texttt{SEQUENCE} of unknown length, and ends with two pairs of zero bytes, one for the inner and one for the outer sequence. It is four bytes longer, and both give the same profile.
+
+\begin{listing}[H]
+\caption{Output of NodeRunner (the part of the receiver)}
+\label{lst:tutorial-noderunner-output}
+\begin{minted}[linenos=false,fontsize=\footnotesize]{text}
+--- [Receiver Node] Received DER Packet ---
+30 3E 0C 0B 41 6C 69 63 65 20 53 6D 69 74 68 02 01 22 16 0A 31 39 39 32 2D 30 35 2D 31 34 30 20 0C 1B 43 79 62 65 72 20 53 65 63 75 72 69 74 79 20 41 72 63 68 69 74 65 63 74 75 72 65 01 01 FF
+Name: Alice Smith
+Age: 34
+DOB: 1992-05-14
+Department: Cyber Security Architecture
+Active: true
+
+--- [Receiver Node] Received BER Packet ---
+30 80 0C 0B 41 6C 69 63 65 20 53 6D 69 74 68 02 01 22 16 0A 31 39 39 32 2D 30 35 2D 31 34 30 80 0C 1B 43 79 62 65 72 20 53 65 63 75 72 69 74 79 20 41 72 63 68 69 74 65 63 74 75 72 65 01 01 FF 00 00 00 00
+Name: Alice Smith
+Age: 34
+DOB: 1992-05-14
+Department: Cyber Security Architecture
+Active: true
+\end{minted}
+\end{listing}
+
 \subsection{Post-Quantum Keys in ASN.1}
 \label{sec:asn1-pq}
 
-A quantum computer does nothing to \gls{asn1} itself: it is a notation and a set of encodings, with no secret to attack. What changes is what the structures carry. The post-quantum algorithms of Section~\ref{sec:ch1-pq} reuse the structures that already hold \gls{rsa} and \gls{ec} keys, X.509's \texttt{SubjectPublicKeyInfo} for public keys and PKCS~\#8 (\texttt{OneAsymmetricKey}, \gls{rfc}~5958) for private keys, with new object identifiers and much larger contents. Three \glspl{rfc} define them: \gls{rfc}~9881 for \gls{mldsa}, \gls{rfc}~9935 for \gls{mlkem} and \gls{rfc}~9909 for \gls{slhdsa}.
+A quantum computer does nothing to \gls{asn1} itself: it is a notation and a set of encodings, with no secret to attack. What changes is what the structures carry. The post-quantum algorithms of Section~\ref{sec:ch1-pq} reuse the structures that already hold \gls{rsa} and \gls{ec} keys. Public keys are in X.509's \texttt{SubjectPublicKeyInfo}, and private keys in PKCS~\#8 (\texttt{OneAsymmetricKey}, \gls{rfc}~5958). Only the object identifiers are new, and the contents are much larger. Three \glspl{rfc} define them: \gls{rfc}~9881 for \gls{mldsa}, \gls{rfc}~9935 for \gls{mlkem} and \gls{rfc}~9909 for \gls{slhdsa}.
 
 \subsubsection{Object Identifiers}
 
@@ -954,7 +986,7 @@ The seed is the better form. It is small, it determines both the expanded privat
 
 \gls{slhdsa} has no seed form. Its private key is a plain \texttt{OCTET STRING} that joins four $n$-byte values, $\mathit{SK.seed} \,\|\, \mathit{SK.prf} \,\|\, \mathit{PK.seed} \,\|\, \mathit{PK.root}$, and its public key holds the last two. With $n = 16$ for the 128-bit sets, that is 64 and 32 bytes.
 
-Table~\ref{tab:asn1-pq-sizes} compares the sizes of the encoded keys, as measured with Java 25.0.5.1 and Bouncy Castle 1.87. The \gls{rsa} private key varies by a byte from key to key, because its integers vary in length.
+Table~\ref{tab:asn1-pq-sizes} compares the sizes of the encoded keys, as measured with Java 25.0.5.1 and Bouncy Castle 1.87. The \gls{rsa} private key varies by a byte or two from key to key, because its integers vary in length.
 
 \begin{table}[htbp]
 \caption{Sizes in bytes of encoded keys}
@@ -966,7 +998,7 @@ Table~\ref{tab:asn1-pq-sizes} compares the sizes of the encoded keys, as measure
 \textbf{Key} & \textbf{SubjectPublicKeyInfo} & \textbf{PKCS \#8 private key} \\ \hline\hline
 Ed25519 & 44 & 48 \\ \hline
 ECDSA P-256 & 91 & 67 \\ \hline
-RSA-3072 & 422 & 1,794 to 1,795 \\ \hline
+RSA-3072 & 422 & about 1,794 \\ \hline
 ML-KEM-768, JDK (seed) & 1,206 & 86 \\ \hline
 ML-KEM-768, BC (both) & 1,206 & 2,498 \\ \hline
 ML-DSA-65, JDK (seed) & 1,974 & 54 \\ \hline
@@ -1110,13 +1142,26 @@ JDK signature verified by BC: true
 
 The size of a post-quantum key has consequences beyond \gls{asn1}. A structure that holds several keys or signatures, such as a certificate chain, grows by kilobytes. Code that limits the length of a field, allocates a fixed buffer, or assumes that a length fits in one byte must be checked. The later chapters on certificates and key storage come back to these sizes.
 
-\subsection{Chapter Summary}
+\subsection{Choosing an Encoding}
+\label{sec:asn1-choosing}
+
+Usually the standard that you implement has already chosen. When the choice is yours:
+
+\begin{itemize}
+    \item \textbf{Write \gls{der}} for everything that is signed, hashed, compared or read by a cryptographic library. It is the rule set that these libraries expect.
+    \item \textbf{Read \gls{ber} only where a format allows it}, such as \gls{cms} messages from other programs. When a signature covers the data, verify the bytes that arrived, and do not decode and encode them again first.
+    \item \textbf{Use \gls{per} or \gls{ecn} only when a standard asks for it}, mostly in telecommunications. Neither can be read without the schema of the sender.
+    \item \textbf{Use \gls{xer} for people}, in logs and tools, not as the input of a signature.
+    \item \textbf{Keep post-quantum private keys in the seed form} when the other side can read it. The expanded form can always be computed from it, and never the other way round.
+\end{itemize}
+
+\subsection{Summary}
 \label{sec:asn1-summary}
 
 This chapter introduced \gls{asn1} as a way to describe data independently of how it is stored 
-or transmitted. We separated the \emph{abstract syntax}, which is the schema, from the 
-\emph{transfer syntax}, which is the bytes on the wire. That separation allows 
-heterogeneous systems to exchange the same structures reliably.
+or transmitted. The \emph{abstract syntax} is the schema, and the 
+\emph{transfer syntax} is the bytes on the wire. Because the two are separate, 
+different systems can exchange the same structures reliably.
 
 \begin{itemize}
     \item \textbf{Data description.} \gls{asn1} provides primitive, string, restricted and structured types, organised into modules with imports, exports, object identifiers and tagging rules.
@@ -1127,7 +1172,6 @@ heterogeneous systems to exchange the same structures reliably.
     \item \textbf{Post-quantum keys.} \gls{mlkem}, \gls{mldsa} and \gls{slhdsa} keys use the same \texttt{SubjectPublicKeyInfo} and PKCS~\#8 structures, with one \gls{oid} per parameter set and no parameters. The public key is the raw FIPS key; the private key is a \texttt{CHOICE} of seed, expanded key or both, and the \gls{jdk} and Bouncy Castle choose different forms (Section~\ref{sec:asn1-pq}).
 \end{itemize}
 
-Two practical points are worth remembering when working with real systems. First, always decode with the same schema the sender used, especially for \gls{per} and \gls{ecn}, which cannot be parsed without it. Second, whenever a value is signed or hashed, re-encode it with \gls{der}, or verify the original bytes. Never sign a structure that has been decoded and re-serialised with a more permissive rule set.
 
 \subsection{Further Reading}
 
