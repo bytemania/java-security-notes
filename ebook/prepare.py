@@ -148,7 +148,9 @@ class Pictures:
             "\\documentclass{article}\n\\usepackage{import}\n"
             "\\subimport{preamble}{preamble.tex}\n"
             "\\usepackage[active,tightpage]{preview}\n"
-            "\\setlength{\\PreviewBorder}{2pt}\n\\begin{document}\n"
+            "\\setlength{\\PreviewBorder}{2pt}\n"
+            # the figures with framed images set this themselves, outside the drawing
+            "\\setlength{\\fboxsep}{0pt}\n\\begin{document}\n"
             + "\n".join(self.pages).replace("../../img/", "img/")
             + "\\end{document}\n", "utf-8")
         run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error",
