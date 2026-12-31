@@ -1,0 +1,9 @@
+#!/bin/sh
+# Lists the commits of a range that did not touch CHANGELOG.md: check-changelog A..B
+missing=$(for c in $(git rev-list --no-merges "$1"); do
+  git diff-tree --no-commit-id --name-only -r --root "$c" | grep -qx CHANGELOG.md \
+    || git log -1 --format='%h %s' "$c"
+done)
+[ -z "$missing" ] && exit 0
+printf 'These commits have no entry in CHANGELOG.md:\n%s\n' "$missing" >&2
+exit 1

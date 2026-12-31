@@ -1,0 +1,180 @@
+# Builds the book as PDF, EPUB and MOBI. A push to main or master also publishes
+# the three files as a new release. A pull request only checks that they build.
+name: Book
+
+on:
+  push:
+    branches: [main, master]
+    paths: &book
+      - main.tex
+      - .latexmkrc
+      - build.sh
+      - build-ebooks.sh
+      - ebook/**
+      - preamble/**
+      - sections/**
+      - img/**
+      - examples/**
+      - .github/workflows/book.yml
+  pull_request:
+    paths: *book
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time for each branch. A release is never interrupted.
+concurrency:
+  group: book-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pdf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      # TeX Live 2026, complete: texlive/texlive:latest-full of 27 December 2026.
+      # The digest keeps the version fixed. To update it, take a newer digest from
+      # https://hub.docker.com/r/texlive/texlive/tags
+      image: texlive/texlive@sha256:f6230672f0f2dacc4d1a1393dfb6e70a43ee5713276d6863fb3f2197ac1ba1ef
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Choose the version
+        id: version
+        # The date and the build number, for example 2026-12-31b122
+        run: echo "version=$(date -u +%Y-%m-%d)b$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+
+      - name: Build the PDF
+        run: ./build.sh
+
+      - name: Refuse broken references
+        run: |
+          if grep -E 'undefined (references|citations)|(Reference|Citation) .* undefined|multiply.defined' main.log; then
+            echo "::error::The book has broken or repeated labels (see above)."
+            exit 1
+          fi
+
+      - name: Prepare the e-books
+        env:
+          BOOK_VERSION: ${{ steps.version.outputs.version }}
+        run: ./build-ebooks.sh --prepare
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: prepared
+          path: |
+            main.pdf
+            _ebook/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Keep the logs of a failed build
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: logs
+          path: |
+            main.log
+            _ebook/pictures.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  ebooks:
+    needs: pdf
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PANDOC: "3.15"
+      PANDOC_SHA256: 8cb01c687bb34322bbd52e8f159ef91132cba729030f047ffcb4a9cc8b2f35e4
+      EPUBCHECK: "5.4.0"
+      EPUBCHECK_SHA256: 33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: prepared
+
+      - name: Install pandoc, EPUBCheck and calibre
+        run: |
+          mkdir "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
+          curl -fsSLo pandoc.deb "https://github.com/jgm/pandoc/releases/download/$PANDOC/pandoc-$PANDOC-1-amd64.deb"
+          curl -fsSLo epubcheck.zip "https://github.com/w3c/epubcheck/releases/download/v$EPUBCHECK/epubcheck-$EPUBCHECK.zip"
+          echo "$PANDOC_SHA256  pandoc.deb" | sha256sum -c
+          echo "$EPUBCHECK_SHA256  epubcheck.zip" | sha256sum -c
+          unzip -q epubcheck.zip
+          printf '#!/bin/sh\nexec java -jar "%s" "$@"\n' "$PWD/epubcheck-$EPUBCHECK/epubcheck.jar" \
+              | sudo tee /usr/local/bin/epubcheck > /dev/null
+          sudo chmod +x /usr/local/bin/epubcheck
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends ./pandoc.deb calibre
+
+      - name: Build the EPUB and the MOBI
+        run: |
+          epubcheck --version
+          ./build-ebooks.sh --convert
+          for type in pdf epub mobi; do
+            mv "main.$type" "java-security.$type"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: book
+          path: java-security.*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: [pdf, ebooks]
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write        # to create the tag and the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0       # with all tags, to compare with the last release
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: book
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.pdf.outputs.version }}
+        run: |
+          # A second attempt of the same run replaces the files of its own release
+          tags=$(gh release list --limit 100 --json tagName --jq '.[].tagName')
+          tag=$(grep -E "b$GITHUB_RUN_NUMBER\$" <<< "$tags" || true)
+          if [ -n "$tag" ]; then
+            gh release upload "$tag" java-security.* --clobber
+            exit
+          fi
+          # The notes are the new entries of the changelog (the first release: those
+          # of the newest date)
+          last=$(head -n 1 <<< "$tags")
+          if [ -n "$last" ]; then
+            git diff "$last" HEAD -- CHANGELOG.md | sed -n '/^+++/d; s/^+//p' > notes.md
+          else
+            awk '/^## /{n++; next} n==1' CHANGELOG.md > notes.md
+          fi
+          printf '\nBuilt from commit %s.\n' "$GITHUB_SHA" >> notes.md
+          gh release create "$VERSION" java-security.* \
+            --target "$GITHUB_SHA" --latest --notes-file notes.md \
+            --title "Java Security $VERSION"

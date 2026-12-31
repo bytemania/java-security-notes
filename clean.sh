@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Remove generated files. Keeps main.pdf unless --all is given.
+# Remove generated files. Keeps the books (PDF, EPUB, MOBI) unless --all is given.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -14,8 +14,9 @@ for ext in "${exts[@]}"; do
   find . -path ./.git -prune -o -type f -name "*.$ext" -exec rm -f {} +
 done
 find . -path ./.git -prune -o -type d -name '_minted*' -prune -exec rm -rf {} +
+rm -rf _ebook
 
 if [[ "${1:-}" == "--all" ]]; then
-  rm -f main.pdf
+  rm -f main.pdf main.epub main.mobi
 fi
 echo "Clean."

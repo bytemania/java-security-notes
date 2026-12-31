@@ -1,0 +1,7 @@
+#!/bin/sh
+# Every commit needs an entry in CHANGELOG.md. Switch this hook on once per clone:
+#   git config core.hooksPath .githooks
+if git diff --cached --quiet -- CHANGELOG.md; then
+  echo "Add an entry for this commit to CHANGELOG.md, and stage it." >&2
+  exit 1
+fi

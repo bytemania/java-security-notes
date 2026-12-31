@@ -1,25 +1,28 @@
 # CLAUDE.md
 
-LaTeX study notes on Java security.
+LaTeX study notes: **Java Security**, volume 1 of a series of three (12 chapters and four appendices, all written). Volume 2 is `../java_network_programming` and volume 3 is `../java_network_protocols`. The three share the look, the pipeline and the editorial rules: keep them in step when one changes. Volumes 2 and 3 use the class `book`; this one uses `article`, so a chapter is a `\section`.
 
 ## Commands
 
 - `./build.sh` builds `main.pdf`; `./build.sh --clean` rebuilds from scratch.
 - `./clean.sh` removes generated files; `./clean.sh --all` also removes the PDF.
 - `.latexmkrc` runs `makeglossaries` for the acronym list.
+- `./build-ebooks.sh` (after `build.sh`) builds `main.epub` and `main.mobi`. `ebook/prepare.py` turns the LaTeX into simple LaTeX for pandoc: numbers come from `main.aux`, TikZ pictures and displayed formulas become PNG files, listings are coloured with Pygments. It knows only the LaTeX that the book uses. A new macro, environment, float layout or kind of table column needs a rule there; most unknown things stop it with a message, or pandoc with a warning. After such a change, look at the EPUB.
+- `.github/workflows/book.yml` builds the book on GitHub with TeX Live 2026 (image pinned by digest), pandoc and calibre. A push to `main` or `master` that changes the book publishes PDF, EPUB and MOBI as a new release (date and build number, such as `2026-12-31b1`); a pull request only builds. A broken reference or an invalid EPUB stops it. Linux is strict about upper and lower case in file names, macOS is not.
+- `.github/workflows/changelog.yml` and `.githooks/pre-commit` check that every commit has an entry in `CHANGELOG.md` (see Git).
 
 ## Layout
 
 - `main.tex`: entry point. Chapters are switched on and off with `\import` lines.
 - `preamble/`: packages, styles, title and DRAFT watermark. `covers.tex` holds what the two covers share: the colours, the Fira Sans and Fira Mono fonts (used only on the covers), the background, the lattice and the padlock.
 - **Covers.** The front cover (`sections/front/cover.tex`) and the back cover (`sections/end/backcover.tex`) are full-page TikZ drawings (`remember picture, overlay`), drawn on a page canvas in centimetres with the origin at the bottom left. Their dark background hides the DRAFT watermark, so the front cover has its own DRAFT tag. Keep both in the same style, render both after any change and check that no text is hyphenated or clipped. Use `\coverspaced` for letter-spaced labels: `soul` does not work inside TikZ nodes.
-- `sections/front/`: cover, printed acronym list, table of contents (`toc.tex`), and then the List of Figures, the List of Tables and the List of Listings (`lists.tex`, imported in `main.tex` right after `toc`). Each list starts on a new page with `\clearpage`, inside the front matter (roman page numbers). Keep them in this order. The lists are built from the captions, so every figure, table and listing needs a caption, and a caption must make sense on its own in the list. The float package sets `\parskip` to 0 in the List of Listings; `preamble/preamble.tex` writes `\parskip` back into the `.lol` file so that all lists have the same spacing as the table of contents.
+- `sections/front/`: cover, introduction, printed acronym list and table of contents (`toc.tex`). The lists of figures, tables and listings were removed, as in volume 2; every figure, table and listing still needs a caption that makes sense on its own.
 - `sections/main/`: chapters, in order: `asn1.tex`, `overview.tex`, `ciphers.tex`, `digests.tex`, `authenc.tex`, `pbkdf.tex`, `signatures.tex`, `keytransport.tex`, `x509.tex`, `keystore.tex`, `revocation.tex`, `certreq.tex`. Each new chapter follows the next chapter of the reference PDF, with one exception chosen by the user: Key and Certificate Storage (chapter 10) comes before Certificate Revocation and Paths (chapter 11).
 - `sections/back/`: appendices, included after `\appendix` and `\appendixseparator` (the "Appendices" divider page defined in `preamble/preamble.tex`) in `main.tex`. In order: `installation.tex`, `troubleshooting.tex`, `merkle.tex` and `pqtls.tex` (`app:pqtls`), a Spring Boot tutorial for mutual TLS 1.3 with X25519MLKEM768 and ML-DSA certificates, referred to from `sec:ch10-tls`.
-- **Introduction and Conclusion.** `sections/front/introduction.tex` is imported in `main.tex` right after `\mainmatter`, and `sections/end/conclusion.tex` right after the last chapter. Both use `\section*` (so the chapter numbers do not change), `\phantomsection`, `\addcontentsline` and `\markboth`. The Introduction credits the reference book (the only place where it is named), says that the text was written by Claude under the author's instructions, that it must not be sold, and that it is MIT-licensed, and gives the two GitHub projects. Keep the Conclusion on one page and update both when a chapter is added.
+- **Introduction and Conclusion.** `sections/front/introduction.tex` is imported in `main.tex` right after `\mainmatter`, and `sections/end/conclusion.tex` right after the last chapter. Both use `\section*` (so the chapter numbers do not change), `\phantomsection`, `\addcontentsline` and `\markboth`. The Introduction credits the reference book (the only place where it is named), says that the text was written by Claude under the author's instructions, that it is published under CC BY-NC 4.0 and may not be used commercially, and gives the two GitHub projects. Keep the Conclusion on one page and update both when a chapter is added.
 - **Separator pages.** `\mainseparator` (before `\mainmatter`) and `\appendixseparator` (after `\appendix`) use `\partseparator` and `\emptydoublepage` in `preamble/preamble.tex`: a title page on a right page, with an empty left page (no header) when needed.
 - `sections/end/backcover.tex`: the back cover, the last page of the document, imported in `main.tex` after the appendices. It matches the front cover and lists the chapters, numbered: add a line to its `\foreach` list for every new chapter, and move the post-quantum box down if the list grows. It must fall on a left (even) page; it adds an empty page when needed. Do not use `titlepage` for either cover, because it resets the page number and gives two pages the same name.
-- Every chapter and every appendix starts on a new page: its file begins with `\clearpage`, before anything else (the `\tikzset` block comes after it). Add it to every new chapter or appendix, and never remove it. Appendices also start on a right page, because `\backmatter` adds `\cleardoublepage` before each `\section`.
+- **Right pages.** The title page, the acronyms, the contents, the Introduction, every chapter, the Conclusion and every appendix start on a right (odd) page: `\mainmatter` and `\backmatter` add `\cleardoublepage` before each `\section`. An empty page stands only where one of them needs it, and one or two before the back cover; it shows no header (`\cleardoublepage` is `\emptydoublepage`). Each chapter file still begins with `\clearpage`, before its `\tikzset` block: keep it.
 - The reference PDF in the root is copyrighted and ignored by git. Summarise it in your own words.
 - `examples/`: files printed in the notes, such as `custom.security`.
 
@@ -37,7 +40,7 @@ The page names must stay unique, or hyperref links jump to the wrong page. After
 
 ## Writing conventions
 
-Every `minted` or `\inputminted` block goes inside a `listing`, starting with the caption and then the label. This includes program output and shell commands.
+Every `minted` or `\inputminted` block goes inside a `listing` (or after `\captionof`, if it is longer than a page), starting with the caption and then the label. This includes program output and shell commands.
 
 ```latex
 \begin{listing}[H]
@@ -51,22 +54,23 @@ Every `minted` or `\inputminted` block goes inside a `listing`, starting with th
 
 - Refer to listings from the text with `Listing~\ref{lst:...}`.
 - Use `linenos=false` for program output and shell commands.
-- Caption an output listing `Output of <ClassName>`, with the class name of its program, followed by the run details where needed, for example `Output of OaepByHand (Java 25.0.5.1, Bouncy Castle 1.87)`. Never write `Output of Listing~\ref{...}`: it reads as a bare number in the List of Listings.
+- Caption an output listing `Output of <ClassName>`, with the class name of its program, followed by the run details where needed, for example `Output of OaepByHand (Java 25.0.5.1, Bouncy Castle 1.87)`. Never write `Output of Listing~\ref{...}`.
 - A listing cannot break across pages. For code longer than a page, use `\captionof{listing}{...}` and `\label` followed by `minted`, without the `listing` environment.
 - Figures also take the caption and label first. Draw diagrams in TikZ.
-- **Float placement.** Start figures, tables and listings with `[H]`. `[H]` never moves a float, so when it does not fit at the bottom of a page, it goes to the next page and takes the text after it along. The page before it is then stretched (this document uses `twoside`, so the gap is spread between the lines and items rather than left at the bottom). For such a float, use `[htbp]` instead: the text fills the page and the float goes to the top or bottom of a later page, or to a page of floats. Do not use `[ht]` alone: floats that cannot go on a page of floats pile up until the end of the chapter. The float limits in `preamble/preamble.tex` (`\topfraction` and the others) let large floats be placed early; keep them. Keep `[H]` where nothing is wrong.
-  - To find these pages, look in the log for `Underfull \vbox (badness ...) has occurred while \output is active`. The next `[N]` in the log is the printed page number. If the next page begins with an `[H]` float, change that float to `[htbp]`, rebuild, and repeat, because each change moves the pages after it. A warning on a page that is full of code is harmless: minted lines have a fixed height.
-  - Check the result. Always refer to a float with `\ref`, never as "below" or "the next figure", because it can move. An output listing must not appear before its code: if the code listing floats, the output must float too, or stay `[H]` where it follows its code. If a float would move past the start of the next section, find another fix: turn a long code listing into the breakable `\captionof` form, move a paragraph from after a listing to before it, or keep a float `[H]` that has no stretched page before it. Do not use `\FloatBarrier`: it leaves pages that hold only floats.
+- **Float placement.** Start figures, tables and listings with `[H]`. `[H]` never moves a float, so when it does not fit at the bottom of a page, it goes to the next page and takes the text after it along. The page before it then ends early: `\raggedbottom` leaves the gap at the bottom of the page and never stretches the lines. For such a float, use `[htbp]` instead: the text fills the page and the float goes to the top or bottom of a later page, or to a page of floats. Do not use `[ht]` alone: floats that cannot go on a page of floats pile up until the end of the chapter. The float limits in `preamble/preamble.tex` (`\topfraction` and the others) let large floats be placed early; keep them. Keep `[H]` where nothing is wrong.
+  - To find these pages, run `check_pdf.py` of the skill `book-editorial-audit`, which lists the pages whose text ends early. If the next page begins with an `[H]` float, change that float to `[htbp]`, rebuild, and repeat, because each change moves the pages after it.
+  - Check the result. Always refer to a float with `\ref`, never as "below" or "the next figure", because it can move. An output listing must not appear before its code: if the code listing floats, the output must float too, or stay `[H]` where it follows its code. If a float would move past the start of the next section, find another fix: turn a long code listing into the breakable `\captionof` form, move a paragraph from after a listing to before it, or keep a float `[H]` that has no short page before it. Do not use `\FloatBarrier`: it leaves pages that hold only floats.
   - **No figure or table between listings.** A figure or table must never appear inside a long listing (the `\captionof` form, which breaks across pages) or between a program and its output. This rule comes before the `[htbp]` advice above. The usual cause: a float defined just before a long listing does not fit on the current page, waits, and is then placed at the top of the next page, in the middle of the code.
     - Fix it so that the float appears before the code: keep it `[H]` and move it up one or two paragraphs to where it fits, or move it down past the paragraph that introduces the listing, so that the text fills the page first. Never put a float between a sentence that ends with a colon and its list.
-    - If it still leaves a stretched page, change the order of the text instead of going back to `[htbp]`, or place the float after the output listing.
+    - If it still leaves a large gap, change the order of the text instead of going back to `[htbp]`, or place the float after the output listing.
     - A table or figure that a listing's output refers to may follow the output listing; it must not come between the two.
     - Check every page that holds a long listing, in the full build, after any change to floats, because each change moves the pages after it.
   - Do this with the full build (every chapter enabled), because the local build, with chapters commented out, breaks its pages differently.
 - **Page breaks.** Look at the rendered pages, not only the log:
   - **Orphan headings.** A section, subsection or subsubsection heading must not sit at the bottom of a page followed by only one or two lines of its text, with the rest on the next page. Move the heading to the next page together with its text, for example by reordering a paragraph or a float before it, or with `\needspace` (or `\Needspace`) before the heading. Do not fix it with `\newpage`, which breaks once the pages before it change.
-  - **Stretched lines.** The space between lines, paragraphs and list items must look the same on every page. When a page shows wide gaps to fill it, because the figure, table or listing after it did not fit and went to the next page, fix that float as described in Float placement. Check every page that ends just before a float.
-- Do not mention the reference book (title, authors or "the book") in chapters or appendices. It will be credited in the introduction once that is written.
+  - **Large gaps.** A page inside a chapter should not end far above the bottom. When it does because the figure, table or listing after it did not fit, fix that float as described in Float placement.
+  - **Space between paragraphs.** `preamble/preamble.tex` wraps `\captionof` so that it keeps `\parskip`. Without that, the space between paragraphs is gone after the first long listing.
+- Do not mention the reference book (title, authors or "the book") in chapters or appendices. The Introduction credits it.
 - Add acronyms whenever they are needed: any new or edited text that uses one must define it in `preamble/acronyms.tex`, if it is missing, and use `\gls{key}` or `\glspl{key}`. Do not wait to be asked. Leave headings, captions, code, diagrams and product or keyword names as plain text.
 - Show program output only from a real run, or say where it came from.
 - The user writes and publishes the example programs in a separate GitHub project. Print chapter code inline with `minted`. Do not add example source folders or run scripts here, or refer to them in the text. Compile and test code in a temporary folder.
@@ -89,7 +93,20 @@ These are the practices the existing chapters follow. Use them for every new cha
   - Print short, labelled results (`true`/`false`, lengths, counts) rather than long values, so that the output is easy to read.
   - Show the JDK way first, then Bouncy Castle when it adds something. Where possible, also do the operation by hand and compare it with the library or a test vector.
   - Timings come from a real run on the user's machine; say which machine in the caption.
-- **Checks before reporting.** The build must finish with no errors, no new overfull boxes, no undefined references (except to chapters that are commented out locally) and no `destination with the same identifier`. No page may be stretched by a float that did not fit, and no heading may be left at the bottom of a page with only one or two lines of its text (see Float placement and Page breaks). Also build once with every chapter enabled, in a copy of the project.
+- **Checks before reporting.** The build must finish with no errors, no new overfull boxes, no undefined references (except to chapters that are commented out locally) and no `destination with the same identifier`. No page may end far above the bottom because a float did not fit, and no heading may be left at the bottom of a page with only one or two lines of its text (see Float placement and Page breaks). Also build once with every chapter enabled, in a copy of the project.
+
+## Editorial rules (from the audit of December 2026)
+
+- **One voice.** Short sentences (about 15 words on average, rarely over 35) and "you". Split a long sentence when you edit near it; do not rewrite the paragraph.
+- **When a chapter is added, removed or moved**, update everything that `\ref` does not reach: the outline in the Introduction, the Conclusion, both covers, `README.md` and this file.
+- **Mention every figure, table and listing in the text**, output listings too, and vary the wording.
+- **Claims.** Check every version, date, RFC number and "only" against the primary source or a real run. When a new RFC replaces one, search the whole book for the old number.
+- **Spelling:** British spelling in the text (licence, colour), but the names of the APIs as they are.
+- **Example programs show the check, not only the call.** `OcspRoundTrip` checks the CertID, the times and the responder's certificate; `EstEnrol` refuses a bad signature and a name that is not the device's; `make-stores.sh` passes the password with `-storepass:env`, because an argument is visible in the process list. Keep these when you change the programs.
+- **Two places for one program.** The listings and [java-security-study](https://github.com/bytemania/java-security-study) hold the same programs, there in the style of Java 25. Change both, and run the program again for its output.
+- **Links, videos and courses:** the Introduction says once that they were found but not followed in full. Do not repeat it in the chapters.
+- **Audit status:** the Introduction, chapters 1-12, the Conclusion, the four appendices and the covers were read in full and repaired (December 2026), and the programs that print an output in the book were run again. Not done: about 330 lines of code are longer than 86 characters and wrap with an arrow.
+- **Skills:** `write-book-chapter` for new text and `book-editorial-audit` for the audit and its scripts (`check_latex.py`, `check_pdf.py`, `apply_edits.py`).
 
 ## Post-quantum cryptography
 
@@ -144,6 +161,14 @@ Search for current resources and check each link and title before adding it. Nev
 - TikZ: do not name a style `in`, `cap` or `step`, which are reserved keys. Inside a node, do not put `\\` inside a font group such as `{\scriptsize ...}`; give each line its own group.
 - Parts of the reference PDF have no text layer. Plan from its table of contents and the pages that can be read; the chapter is written in your own words anyway.
 
+## Licence
+
+CC BY-NC 4.0, as in volume 2 (it was MIT before December 2026). It is stated in `LICENSE`, `README.md` and `sections/front/introduction.tex`: change the three together.
+
 ## Git
 
-Remote: `origin` (private GitHub repository), branch `main`. Commit or push only when asked.
+Remote: `origin` (public GitHub repository `bytemania/java-security-notes`), branch `main`. Commit or push only when asked. A push to `main` that changes the book publishes a release that everyone can see: say so before you push.
+
+`main.pdf` is not in the repository any more: the releases have it.
+
+**Changelog (user requirement):** every commit adds an entry to `CHANGELOG.md`, in the same commit, newest first under its date: the subject of the commit as a `###` heading, then what changed for the reader in one to four short lines. A commit cannot contain its own hash, so leave it out; you may add the hash of the commit before. The new entries become the notes of the next release. `.githooks/pre-commit` refuses a commit without an entry; switch it on once per clone with `git config core.hooksPath .githooks`. Do not go around it with `--no-verify`.

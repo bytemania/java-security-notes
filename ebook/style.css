@@ -1,0 +1,25 @@
+body { line-height: 1.4; }
+h1 { font-size: 1.6em; margin: 1.5em 0 1em; }
+h2 { font-size: 1.3em; margin: 1.4em 0 0.6em; }
+h3 { font-size: 1.1em; margin: 1.2em 0 0.5em; }
+h1, h2, h3, h4 { line-height: 1.2; page-break-after: avoid; break-after: avoid; }
+a { text-decoration: none; }
+code { font-family: monospace; font-size: 0.9em; overflow-wrap: anywhere; }
+
+.figurebox, .tablebox, .listingbox { margin: 1.3em 0; }
+.figurebox > p:first-child, .tablebox > p:first-child, .listingbox > p:first-child {
+  font-size: 0.9em; margin: 0 0 0.6em; page-break-after: avoid; break-after: avoid; }
+.figurebox { page-break-inside: avoid; break-inside: avoid; }
+img.drawing { max-width: 100%; height: auto; }
+
+pre.code { font-size: 0.72em; line-height: 1.35; margin: 0.6em 0; padding: 0.5em;
+  background: #f7f7f7; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.code code { font-size: 1em; }
+pre.code .ln { color: #8a8a8a; }
+
+table { border-collapse: collapse; font-size: 0.85em; width: 100%; }
+th, td { border-bottom: 1px solid #999; padding: 0.35em 0.5em; text-align: left;
+  vertical-align: top; }
+thead th { border-top: 1px solid #333; border-bottom: 2px solid #333; }
+dt { font-weight: bold; margin-top: 0.5em; }
+dd { margin-left: 1.5em; }

@@ -36,6 +36,9 @@ _minted*/
 
 # Build output
 /main.pdf
+/main.epub
+/main.mobi
+/_ebook/
 
 # OS and editors
 .DS_Store

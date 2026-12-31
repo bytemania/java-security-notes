@@ -4,6 +4,13 @@ Every commit adds one entry here, newest first: a heading with the subject of th
 
 ## 2026-12-31
 
+### Publish the book as PDF, EPUB and MOBI, and start this changelog
+
+- GitHub builds the book on each push to `main` and publishes the three files as a release. The version is the date and the build number, such as `2026-12-31b1`.
+- New e-book versions with the same numbers, links, drawings and coloured code as the PDF: `build-ebooks.sh` and the folder `ebook/`.
+- Every commit needs an entry in this file. A git hook and a check on GitHub look for it.
+- `main.pdf` is no longer in the repository: the releases have it.
+
 ### Apply the editorial audit, change the licence and tidy the front matter
 
 - The whole volume was read from cover to cover: about 200 long sentences split, 59 figures, tables and listings that the text never mentioned now introduced, and wrong or outdated facts corrected (among them the Java updates that changed the crypto policy, and RFC 9846, which replaces RFC 8446).
